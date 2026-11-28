@@ -219,7 +219,10 @@ description: Use after repo-onboarding or Explore when moving from orientation i
 - For masked citation markers, test multibyte digits and segmented labels across
   Markdown, HTML and rebuilt EmDash WASM. Check the literal text, sentence
   measurements, following source coordinates and CMS UTF-16 offsets: equal
-  byte lengths alone do not preserve character positions.
+  byte lengths alone do not preserve character positions. For syntax-adapter
+  masking, also test compact Markdown reference targets, definitions, escaped
+  labels and ambiguous spaced references: inspecting only the suffix misses
+  labels whose link context precedes the numeric marker.
 - For sentence segmentation and opening gates, test whitespace-delimited and
   no-space scripts with every configured opening length, including one word,
   on both consecutive and windowed paths. Assert unsupported boundaries yield
