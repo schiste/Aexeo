@@ -90,6 +90,27 @@ class PortableComparison(unittest.TestCase):
             with self.subTest(finding=finding), self.assertRaises(VerificationError):
                 verify_host_candidate_projection(policy, verdict, after)
 
+    def test_host_native_projection_keeps_citations_and_rejects_invalid_annotations(self):
+        source = json.loads(Path(__file__).with_name('emdash-citation-projection.json').read_text())
+        item = {'entity_id': 'a', 'media_type': 'application/vnd.aexeo.content-adapter+json',
+                'source': json.dumps(source, ensure_ascii=False)}
+        policy = {'gates': [{'kind': 'word_count', 'id': 'words', 'min': 2}]}
+        verdict = {'checks': [{'id': 'gate:1:a:words', 'status': 'passed'}], 'findings': []}
+        self.assertTrue(verify_host_candidate_projection(policy, verdict, [item]))
+        for field, value in [('literal_text', 2), ('link_destinations', [3]),
+                             ('lists', [{'item_count': True, 'depth': 0}]),
+                             ('native_source_map', {'spans': [{'start': 1, 'end': 2, 'path': ['x']}]}),
+                             ('native_source_map', {'spans': [], 'link_paths': []}),
+                             ('native_source_map', {'spans': [{'start': 0, 'end': 2, 'path': [True]}]}),
+                             ('native_source_map', {'spans': [{'start': 0, 'end': 2, 'path': ['x'], 'utf16_start': 9007199254740991}]})]:
+            invalid = dict(source, **{field: value})
+            with self.subTest(field=field, value=value), self.assertRaises(VerificationError):
+                verify_host_candidate_projection(policy, verdict, [dict(item, source=json.dumps(invalid, ensure_ascii=False))])
+        forged = copy.deepcopy(verdict)
+        forged['checks'][0]['status'] = 'failed'
+        with self.assertRaises(VerificationError):
+            verify_host_candidate_projection(policy, forged, [item])
+
     def test_resolved_heading_gate_validation_matches_rust_constraints(self):
         gates = [
             {'kind': 'required_headings', 'id': 'h', 'severity': 'warning', 'blocking': True,

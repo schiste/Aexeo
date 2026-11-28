@@ -2483,6 +2483,11 @@ field = "slug"
             }]
         })).unwrap();
         let projected = content_adapter_projection(&document, [true; 4], true).unwrap();
+        let shared_fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/specs/content-gate/v2/emdash-citation-projection.json"
+        ))
+        .unwrap();
+        assert_eq!(projected, shared_fixture);
         assert_eq!(projected["text"], "Élan.     Next.");
         assert_eq!(projected["literal_text"], "Élan.[17] Next.");
         assert_eq!(projected["paragraphs"][0]["start"], 0);

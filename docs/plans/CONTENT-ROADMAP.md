@@ -939,6 +939,14 @@ registry before considering the release delivered.
   Ambiguous, hidden or malformed markup remains unmapped; this does not assert
   rendered visibility or assess the meaning of code examples.
 - [ ] Expand collection and adapter capabilities, including cross-adapter source mapping.
+  The Rust and Python experimental candidate verifiers accept bounded literal
+  citation text, link destinations, list observations and native paths in host
+  projections for their existing supported gates. Their regression fixture is
+  emitted by the EmDash adapter. They validate the annotations' structure and
+  ranges but do not prove they match the CMS, check link semantics, or establish
+  provenance, freshness, snapshot completeness or publication authorization.
+  Native Aethyme compatibility with this expanded projection remains unverified;
+  unsupported gates and other projection shapes remain fail-closed.
   Experimental v2 verification now recomputes word, character and paragraph
   counts, paragraph lengths, and required-heading, heading-length and
   heading-hierarchy outcomes for strictly bounded host projections, including validated UTF-8 block and

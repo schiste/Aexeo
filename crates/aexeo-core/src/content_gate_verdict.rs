@@ -1489,6 +1489,10 @@ fn verify_host_candidate_projection(
                     | "paragraphs"
                     | "metadata"
                     | "observed_metadata_fields"
+                    | "literal_text"
+                    | "link_destinations"
+                    | "lists"
+                    | "native_source_map"
             )
         }) || object.get("schema").and_then(|v| v.as_str()) != Some("aexeo.content-adapter/v1")
         {
@@ -1496,7 +1500,7 @@ fn verify_host_candidate_projection(
         }
         // Validate host metadata and its declared coverage even though this
         // deliberately narrow profile does not verify metadata gates.
-        crate::content_adapter::parse(item.entity_id.clone(), &item.source)?;
+        let adapted = crate::content_adapter::parse(item.entity_id.clone(), &item.source)?;
         let text = object
             .get("text")
             .and_then(|v| v.as_str())
@@ -1508,10 +1512,8 @@ fn verify_host_candidate_projection(
             bail!("invalid host paragraphs");
         }
         // Reuse the adapter's UTF-8, ordering, overlap and observation-limit checks.
-        // Avoid a second parse when no paragraph observations were supplied.
         let mut paragraph_lengths = None;
         if object.contains_key("paragraphs") {
-            let adapted = crate::content_adapter::parse(item.entity_id.clone(), &item.source)?;
             if let Some(paragraphs) = adapted.context.paragraphs {
                 paragraph_counts.insert(item.entity_id.clone(), paragraphs.len());
                 if needs_paragraph_words || needs_paragraph_chars {
@@ -9873,6 +9875,51 @@ mod tests {
             assert_eq!(
                 verify_host_candidate_projection(&verdict, &policy, &[candidate]).is_ok(),
                 valid
+            );
+        }
+        // The same structured observations are emitted by the EmDash adapter.
+        let projection: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/specs/content-gate/v2/emdash-citation-projection.json"
+        ))
+        .unwrap();
+        let mut projected = item.clone();
+        projected.source = projection.to_string();
+        assert!(
+            verify_host_candidate_projection(&verdict, &policy, std::slice::from_ref(&projected))
+                .is_ok()
+        );
+        for (field, value) in [
+            ("literal_text", serde_json::json!(2)),
+            ("link_destinations", serde_json::json!([3])),
+            ("lists", serde_json::json!([{"item_count":true,"depth":0}])),
+            (
+                "native_source_map",
+                serde_json::json!({"spans":[{"start":1,"end":2,"path":["x"]}]}),
+            ),
+            (
+                "native_source_map",
+                serde_json::json!({"spans":[],"link_paths":[]}),
+            ),
+            (
+                "native_source_map",
+                serde_json::json!({"spans":[{"start":0,"end":2,"path":[true]}]}),
+            ),
+            (
+                "native_source_map",
+                serde_json::json!({"spans":[{"start":0,"end":2,"path":["x"],"utf16_start":9007199254740991u64}]}),
+            ),
+        ] {
+            let mut invalid = projection.clone();
+            invalid[field] = value;
+            projected.source = invalid.to_string();
+            assert!(
+                verify_host_candidate_projection(
+                    &verdict,
+                    &policy,
+                    std::slice::from_ref(&projected)
+                )
+                .is_err(),
+                "{field}"
             );
         }
         let mut forged = verdict.clone();
