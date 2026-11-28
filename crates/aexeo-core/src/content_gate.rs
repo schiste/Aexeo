@@ -204,9 +204,16 @@ fn is_simple_latin_sentence(text: &str) -> bool {
 
 // This is an explicit whitespace-token heuristic, not Arabic morphology or
 // language detection. Unsupported characters keep affected windows unchecked.
-fn has_supported_word_boundaries(text: &str, allow_arabic: bool) -> bool {
+fn has_supported_word_boundaries(
+    text: &str,
+    allow_arabic: bool,
+    allow_greek_cyrillic: bool,
+) -> bool {
     text.chars().all(|ch| {
         is_simple_latin_char(ch)
+            || (allow_greek_cyrillic
+                && (ch.is_alphanumeric() || is_combining_mark(ch))
+                && matches!(ch, '\u{0370}'..='\u{03ff}' | '\u{1f00}'..='\u{1fff}' | '\u{0400}'..='\u{052f}' | '\u{2de0}'..='\u{2dff}' | '\u{a640}'..='\u{a69f}'))
             || (allow_arabic
                 && ((matches!(ch, '\u{0600}'..='\u{06ff}' | '\u{0750}'..='\u{077f}' | '\u{08a0}'..='\u{08ff}' | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
                     && (ch.is_alphanumeric() || is_combining_mark(ch)))
@@ -648,6 +655,9 @@ pub enum ContentGate {
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
         #[serde(default, skip_serializing_if = "is_false")]
         allow_arabic_word_boundaries: bool,
+        /// Opt in to whitespace-token counting for recognized Greek and Cyrillic characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_greek_cyrillic_word_boundaries: bool,
         #[serde(default = "default_sentence_delimiters")]
         delimiters: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -670,6 +680,9 @@ pub enum ContentGate {
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
         #[serde(default, skip_serializing_if = "is_false")]
         allow_arabic_word_boundaries: bool,
+        /// Opt in to whitespace-token counting for recognized Greek and Cyrillic characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_greek_cyrillic_word_boundaries: bool,
         #[serde(default = "default_sentence_delimiters")]
         delimiters: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -738,6 +751,9 @@ pub enum ContentGate {
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
         #[serde(default, skip_serializing_if = "is_false")]
         allow_arabic_word_boundaries: bool,
+        /// Opt in to whitespace-token counting for recognized Greek and Cyrillic characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_greek_cyrillic_word_boundaries: bool,
         #[serde(default = "default_sentence_delimiters")]
         delimiters: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -765,6 +781,9 @@ pub enum ContentGate {
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
         #[serde(default, skip_serializing_if = "is_false")]
         allow_arabic_word_boundaries: bool,
+        /// Opt in to whitespace-token counting for recognized Greek and Cyrillic characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_greek_cyrillic_word_boundaries: bool,
         #[serde(default = "default_sentence_delimiters")]
         delimiters: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -792,6 +811,9 @@ pub enum ContentGate {
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
         #[serde(default, skip_serializing_if = "is_false")]
         allow_arabic_word_boundaries: bool,
+        /// Opt in to whitespace-token counting for recognized Greek and Cyrillic characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_greek_cyrillic_word_boundaries: bool,
         #[serde(default = "default_sentence_delimiters")]
         delimiters: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3485,6 +3507,7 @@ impl ContentPreset {
                     delimiters,
                     abbreviations,
                     allow_arabic_word_boundaries,
+                    allow_greek_cyrillic_word_boundaries,
                     ..
                 }
                 | ContentGate::ProseSentenceLengthVariance {
@@ -3497,6 +3520,7 @@ impl ContentPreset {
                     delimiters,
                     abbreviations,
                     allow_arabic_word_boundaries,
+                    allow_greek_cyrillic_word_boundaries,
                     ..
                 } => {
                     let prose_only =
@@ -3580,6 +3604,7 @@ impl ContentPreset {
                                     if !has_supported_word_boundaries(
                                         segment,
                                         *allow_arabic_word_boundaries,
+                                        *allow_greek_cyrillic_word_boundaries,
                                     ) {
                                         lengths.clear();
                                         sum = 0;
@@ -3681,6 +3706,7 @@ impl ContentPreset {
                     delimiters,
                     abbreviations,
                     allow_arabic_word_boundaries,
+                    allow_greek_cyrillic_word_boundaries,
                     ..
                 } => {
                     measurements.insert("run_length".into(), *run_length);
@@ -3739,6 +3765,7 @@ impl ContentPreset {
                                     if !has_supported_word_boundaries(
                                         segment,
                                         *allow_arabic_word_boundaries,
+                                        *allow_greek_cyrillic_word_boundaries,
                                     ) {
                                         lengths.clear();
                                         uncertain += 1;
@@ -4015,6 +4042,7 @@ impl ContentPreset {
                     opening_words,
                     max_consecutive,
                     allow_arabic_word_boundaries,
+                    allow_greek_cyrillic_word_boundaries,
                     delimiters,
                     abbreviations,
                     ..
@@ -4052,6 +4080,7 @@ impl ContentPreset {
                                     if !has_supported_word_boundaries(
                                         segment,
                                         *allow_arabic_word_boundaries,
+                                        *allow_greek_cyrillic_word_boundaries,
                                     ) {
                                         skipped += 1;
                                         previous = None;
@@ -4132,6 +4161,7 @@ impl ContentPreset {
                     delimiters,
                     abbreviations,
                     allow_arabic_word_boundaries,
+                    allow_greek_cyrillic_word_boundaries,
                     ..
                 } => {
                     measurements.insert("opening_words".into(), *opening_words);
@@ -4186,6 +4216,7 @@ impl ContentPreset {
                                     if !has_supported_word_boundaries(
                                         segment,
                                         *allow_arabic_word_boundaries,
+                                        *allow_greek_cyrillic_word_boundaries,
                                     ) {
                                         skipped += 1;
                                         window.push_back(None);
@@ -4220,6 +4251,7 @@ impl ContentPreset {
                                         && has_supported_word_boundaries(
                                             segment,
                                             *allow_arabic_word_boundaries,
+                                            *allow_greek_cyrillic_word_boundaries,
                                         )
                                         && words.iter().all(|word| !word.is_empty())
                                     {
@@ -8762,6 +8794,67 @@ terms = ["bad"]
             );
             assert_eq!(report.gates[0].findings.len(), expected);
         }
+    }
+
+    #[test]
+    fn greek_cyrillic_whitespace_is_explicit_and_unsupported_scripts_stay_unchecked() {
+        let source = "version=1\nname='scripts'\n[[gates]]\nid='variance'\nkind='sentence_length_variance'\nwindow_size=3\nmin_stddev_words=1\n[[gates]]\nid='rhythm'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\n[[gates]]\nid='opening'\nkind='sentence_opening_window'\nopening_words=1\nwindow_size=3\nmax_occurrences=1\n[[gates]]\nid='repeated'\nkind='repeated_sentence_openings'\nopening_words=1\nmax_consecutive=1\n";
+        let enabled = source.replace(
+            "kind='",
+            "allow_greek_cyrillic_word_boundaries=true\nkind='",
+        );
+        let default = ContentPreset::from_toml(source).unwrap();
+        let opted_in = ContentPreset::from_toml(&enabled).unwrap();
+        let input = ContentInput {
+            text: Some(String::new()),
+            ..Default::default()
+        };
+        for text in [
+            "Это один пример. Это второй пример. Это третий пример.",
+            "Αυτό είναι παράδειγμα. Αυτό είναι δεύτερο. Αυτό είναι τρίτο.",
+        ] {
+            let mut context = ContentContext {
+                paragraphs: Some(vec![ContentParagraph {
+                    text: text.into(),
+                    line: 1,
+                    column: 1,
+                }]),
+                ..Default::default()
+            };
+            let evaluate = |preset: &ContentPreset, ctx: &ContentContext| {
+                preset
+                    .evaluate_with_context(&input, None, None, Some(ctx))
+                    .unwrap()
+            };
+            assert!(
+                evaluate(&default, &context)
+                    .gates
+                    .iter()
+                    .all(|g| g.status == GateStatus::NotChecked)
+            );
+            assert!(
+                evaluate(&opted_in, &context)
+                    .gates
+                    .iter()
+                    .all(|g| g.status == GateStatus::Failed && !g.blocking)
+            );
+            context.paragraphs.as_mut().unwrap()[0]
+                .text
+                .push_str(" 你好世界。");
+            assert!(
+                evaluate(&opted_in, &context)
+                    .gates
+                    .iter()
+                    .all(|g| g.status == GateStatus::NotChecked)
+            );
+        }
+        assert!(!has_supported_word_boundaries("Ελληνικά ☃", false, true));
+        assert!(!has_supported_word_boundaries("عربي", false, true));
+        assert!(has_supported_word_boundaries(
+            "Ελληνικά русский",
+            false,
+            true
+        ));
     }
 
     #[test]
