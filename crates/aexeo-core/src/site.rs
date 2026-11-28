@@ -9,7 +9,7 @@ mod sitemap;
 use crate::error::UserContext;
 use aexeo_contracts::{AuditCrawlMeta, AuditPageSnapshot, AuditSiteSnapshot};
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -613,22 +613,27 @@ fn apply_crawled_links(page: &mut Page) {
             }
         }
     }
-    for crate::link_evidence::CrawlLink {
-        href,
-        anchor,
-        route,
-    } in crawled_links
-    {
-        let mut located = false;
-        for link in page.links.iter_mut().filter(|link| link.href == href) {
-            located = true;
-            link.target.get_or_insert_with(|| route.clone());
+    // Multiple observations can share an href. Index each distinct href once,
+    // then visit each parsed link once instead of scanning the page for every
+    // observation. Keep the first observed route and original parsed locations.
+    let mut observed = HashMap::with_capacity(crawled_links.len());
+    for link in &crawled_links {
+        observed
+            .entry(link.href.as_str())
+            .or_insert((link.route.as_str(), false));
+    }
+    for link in &mut page.links {
+        if let Some((route, located)) = observed.get_mut(link.href.as_str()) {
+            *located = true;
+            link.target.get_or_insert_with(|| (*route).to_owned());
         }
-        if !located {
+    }
+    for link in &crawled_links {
+        if let Some((route, false)) = observed.remove(link.href.as_str()) {
             page.links.push(Link {
-                href,
-                target: Some(route),
-                text: anchor,
+                href: link.href.clone(),
+                target: Some(route.to_owned()),
+                text: link.anchor.clone(),
                 line: 1,
                 column: 1,
             });
@@ -949,6 +954,71 @@ mod tests {
                 .pages
                 .iter()
                 .any(|page| page.raw_html.contains('\u{fffd}'))
+        );
+    }
+
+    #[test]
+    fn crawled_duplicate_links_keep_locations_and_all_targets() {
+        let mut page = super::build_page_from_source(
+            "crawl/index.html".into(),
+            "index.html".into(),
+            "<a href='child'>First</a>\n<a href='child'>Second</a>\n<a href='/root'>Root</a>"
+                .into(),
+            Default::default(),
+        );
+        page.crawl_response = Some(aexeo_contracts::CrawlResponseProvenance {
+            observed_url: Some("https://example.org/section/".into()),
+            ..Default::default()
+        });
+        super::apply_crawled_links(&mut page);
+        let links: Vec<_> = page
+            .links
+            .iter()
+            .map(|link| (link.href.as_str(), link.target.as_deref(), link.line))
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("child", Some("section/child"), 1),
+                ("child", Some("section/child"), 2),
+                ("/root", Some("root"), 3)
+            ]
+        );
+        assert_eq!(
+            page.internal_links,
+            ["section/child", "section/child", "root"]
+        );
+    }
+
+    #[test]
+    fn crawled_unlocated_duplicate_links_append_once_in_observation_order() {
+        let mut page = super::build_page_from_source(
+            "crawl/index.html".into(),
+            "index.html".into(),
+            "<a href='b'>First</a><a href='a'>Other</a><a href='b'>Last</a>".into(),
+            Default::default(),
+        );
+        // Model links the DOM observed but the source parser could not locate.
+        page.links.clear();
+        page.crawl_response = Some(aexeo_contracts::CrawlResponseProvenance {
+            observed_url: Some("https://example.org/".into()),
+            ..Default::default()
+        });
+        super::apply_crawled_links(&mut page);
+        let links: Vec<_> = page
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    link.href.as_str(),
+                    link.text.as_str(),
+                    link.target.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            links,
+            vec![("b", "First", Some("b")), ("a", "Other", Some("a"))]
         );
     }
 
