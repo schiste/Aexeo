@@ -483,3 +483,68 @@ fn rhythm_excludes_observed_markdown_lists_and_withholds_unknown_structure() {
         assert!(!String::from_utf8_lossy(&output.stderr).contains("Seven eight"));
     }
 }
+
+#[test]
+fn prose_rhythm_starters_are_discoverable_and_run_on_markdown_and_html() {
+    let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+        .args(["content", "--list-presets", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let names: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    let starters = [
+        "prose-rhythm-review",
+        "prose-asymmetry-review",
+        "prose-medium-sentence-pairs-review",
+    ];
+    for name in starters {
+        assert!(names.iter().any(|item| item == name), "{name}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let article = dir.path().join("article");
+    let sentence =
+        "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.";
+    let prose = std::iter::repeat_n(sentence, 4)
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (format, content) in [
+        ("markdown", format!("{prose}\n\n- {prose}\n")),
+        (
+            "html",
+            format!("<p>{prose}</p><ul><li><p>{prose}</p></li></ul>"),
+        ),
+        ("text", prose.clone()),
+    ] {
+        fs::write(&article, content).unwrap();
+        for name in starters {
+            let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+                .args([
+                    "content",
+                    article.to_str().unwrap(),
+                    "--input-format",
+                    format,
+                    "--preset",
+                    name,
+                    "--format",
+                    "json",
+                    "--telemetry",
+                ])
+                .output()
+                .unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let gate = &report["gates"][0];
+            assert_eq!(gate["required_capability"], "classified_paragraphs");
+            if format == "text" {
+                assert_eq!(gate["status"], "not_checked", "{name}");
+                assert!(gate["findings"].as_array().unwrap().is_empty());
+            } else {
+                assert_eq!(gate["status"], "failed", "{name}: {format}");
+                assert_eq!(gate["measurements"]["list_paragraphs_excluded"], 1);
+                assert!(!gate["findings"].as_array().unwrap().is_empty());
+                let event: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(event["prose_rhythm"]["measured_gates"], 1);
+                assert!(!String::from_utf8_lossy(&output.stderr).contains(sentence));
+            }
+        }
+    }
+}

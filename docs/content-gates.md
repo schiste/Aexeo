@@ -2113,6 +2113,24 @@ min_difference_percent = 30
 exclude_list_paragraphs = true
 ```
 
+Three advisory starters make this option composable without redefining gates:
+`prose-rhythm-review`, `prose-asymmetry-review`, and
+`prose-medium-sentence-pairs-review`. They retain the settings and gate IDs of
+`sentence-rhythm-review`, `sentence-asymmetry-review`, and
+`medium-sentence-pairs-review`, respectively, while excluding observed list
+paragraphs. Place a prose starter **after** the corresponding existing starter
+or style profile in `extends` to replace that gate. For example:
+
+```toml
+version = 1
+name = "News with prose-only rhythm"
+extends = ["news-style-en", "prose-rhythm-review", "prose-variance-review"]
+```
+
+These starters require complete adapter list classification, just like
+`prose-variance-review`; unknown classification does not mean no lists.
+They do not change existing presets or automatically select a locale.
+
 Opt-in CLI and EmDash telemetry expose aggregate `prose_rhythm` counts;
 the sidecar emits them under its existing `CONTENT_PROSE_VARIANCE_TELEMETRY`
 opt-in. They contain no paragraph text or document identifiers.

@@ -1,0 +1,10 @@
+version = 1
+name = "Prose-only sentence rhythm review"
+
+[[gates]]
+id = "editorial.sentence_rhythm"
+kind = "similar_sentence_lengths"
+run_length = 4
+tolerance_words = 2
+exclude_list_paragraphs = true
+blocking = false

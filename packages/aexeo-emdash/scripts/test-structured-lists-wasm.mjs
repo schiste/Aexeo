@@ -104,6 +104,23 @@ assert.equal(starterReport.gates[0].status, "failed");
 assert.equal(starterReport.gates[0].measurements.list_paragraphs_excluded, 1);
 console.log("WASM built-in prose variance preset test passed");
 
+// Built-in starters replace their matching gates and require observed list structure.
+const sentence = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.";
+const fourSentences = Array(4).fill(sentence).join(" ");
+const proseRhythmDocument = { route: "/private-rhythm", title: "Private", body: [prose(fourSentences), block(fourSentences)] };
+for (const name of ["prose-rhythm-review", "prose-asymmetry-review", "prose-medium-sentence-pairs-review"]) {
+  const unknown = await evaluateContent(proseRhythmDocument, name);
+  assert.equal(unknown.gates[0].status, "not_checked", name);
+  let event;
+  const report = await evaluateContent({ ...proseRhythmDocument, list_structure_complete: true }, name, {}, undefined, value => { event = value; });
+  assert.equal(report.gates[0].status, "failed", name);
+  assert.equal(report.gates[0].required_capability, "classified_paragraphs", name);
+  assert.equal(report.gates[0].measurements.list_paragraphs_excluded, 1, name);
+  assert.equal(event.prose_rhythm.measured_gates, 1, name);
+  assert.ok(!JSON.stringify(event).includes("private-rhythm"), name);
+}
+console.log("WASM built-in prose rhythm starters test passed");
+
 // Same cases run through the Markdown and HTML CLI adapters.
 const parity = JSON.parse(await readFile(new URL("../../../crates/aexeo-cli/tests/fixtures/cross-adapter-lists.json", import.meta.url), "utf8"));
 for (const scenario of parity.cases) {
