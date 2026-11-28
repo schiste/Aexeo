@@ -60,6 +60,51 @@ class TestSyntaxAdapter(unittest.TestCase):
                 "column": len(prefix.rsplit("\n", 1)[-1]) + 1,
             })
 
+    def test_opt_in_numeric_citations_are_masked_only_for_analysis(self):
+        text = "Été. [12] Second."
+        parsed = "Été.      Second."
+        class RecordingModel(Model):
+            def __call__(self, value):
+                self.seen = value
+                return super().__call__(value)
+        model = RecordingModel([Sentence(0, 4, 0), Sentence(10, len(text), 2)])
+        params = {**PARAMS, "mask_numeric_citations": "true"}
+        result = review.evaluate({"text": text}, params, model)
+        self.assertEqual(model.seen, parsed)
+        self.assertEqual(result[0]["input"]["text"], text)
+        self.assertEqual(result[0]["diagnostics"][0]["column"], 11)
+        self.assertEqual(review.mask_numeric_citations("[1] [a] [1,2] [3](url)"), "    [a] [1,2] [3](url)")
+        for value in ("false", "yes", "1"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                review.parameters({**PARAMS, "mask_numeric_citations": value})
+
+    def test_citation_masking_telemetry_is_aggregate(self):
+        text = "Été. [12] Second."
+        model = Model([Sentence(0, 4, 0), Sentence(10, len(text), 2)])
+        fake = type("Fake", (), {"load": staticmethod(lambda name: model)})()
+        session = review.SyntaxReviewSession(lambda: fake, telemetry=True)
+        response = session.observe({"text": text}, {**PARAMS, "mask_numeric_citations": "true"}, text_complete=True)
+        self.assertEqual(response["status"], "processed")
+        self.assertEqual(session.telemetry["masked_citation_results"], 1)
+        self.assertNotIn(text, json.dumps(session.telemetry))
+
+    def test_citation_masking_and_unmasked_batch_do_not_share_parse(self):
+        text = "Été. [12] Second."
+        class AdaptiveModel(Model):
+            def __init__(self):
+                self.seen = []
+            def __call__(self, value):
+                self.seen.append(value)
+                first_end = 9 if "[12]" in value else 4
+                return Doc([Sentence(0, first_end, 0), Sentence(10, len(value), 2)])
+        model = AdaptiveModel()
+        fake = type("Fake", (), {"load": staticmethod(lambda name: model)})()
+        params = [{**PARAMS, "mask_numeric_citations": "true"}, PARAMS]
+        result = review.evaluate_batch({"text": text}, review.parameter_batch(params), fake)
+        self.assertEqual(model.seen, ["Été.      Second.", text])
+        self.assertEqual(len(result), 2)
+        self.assertTrue(all(item["input"]["text"] == text for item in result))
+
     def test_linguistic_starter_uses_syntax_adapter_contract(self):
         root = Path(review.__file__).resolve().parents[2]
         preset_path = root / "crates/aexeo-core/presets/linguistic-observations.toml"

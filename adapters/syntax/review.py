@@ -36,6 +36,10 @@ def parameters(raw):
         required.update({"coordination_labels", "min_items"})
     elif mode != "opening_pos":
         raise ValueError("unsupported analysis")
+    if "mask_numeric_citations" in raw:
+        required.add("mask_numeric_citations")
+        if raw["mask_numeric_citations"] != "true":
+            raise ValueError("mask_numeric_citations must be true when supplied")
     if "analysis" in raw:
         required.add("analysis")
     if mode == "coordinated_nouns":
@@ -211,6 +215,11 @@ class SourcePositions:
         return {"line": self.line, "column": offset - self.line_start + 1}
 
 
+def mask_numeric_citations(text):
+    """Mask explicit numeric labels without changing Unicode offsets or the input."""
+    return re.sub(r"\[[0-9]+\](?![\[(])", lambda match: " " * len(match.group()), text)
+
+
 def evaluate(input_data, raw_parameters, nlp):
     threshold, minimum, max_tokens = parameters(raw_parameters)
     if not isinstance(input_data, dict) or not isinstance(input_data.get("text"), str):
@@ -225,7 +234,8 @@ def evaluate(input_data, raw_parameters, nlp):
         raise Unavailable("model identity, version or language differs from configuration")
     if "parser" not in nlp.pipe_names:
         raise Unavailable("dependency parser unavailable")
-    doc = nlp(text)
+    projected_text = mask_numeric_citations(text) if raw_parameters.get("mask_numeric_citations") == "true" else text
+    doc = nlp(projected_text)
     if not doc.has_annotation("DEP", require_complete=True) or not doc.has_annotation("POS", require_complete=True) or not doc.has_annotation("SENT_START", require_complete=True):
         raise Unavailable("required annotations unavailable")
     sentences = list(doc.sents)
@@ -234,9 +244,9 @@ def evaluate(input_data, raw_parameters, nlp):
     if any(len(sentence) > max_tokens for sentence in sentences):
         raise Unavailable("sentence exceeds configured token limit")
     if isinstance(nlp, CachedModel):
-        trees, bounds = nlp.structure(text, sentences)
+        trees, bounds = nlp.structure(projected_text, sentences)
     else:
-        trees, bounds = sentence_structure(text, sentences)
+        trees, bounds = sentence_structure(projected_text, sentences)
     findings = []
     positions = SourcePositions(text)
     mode = raw_parameters.get("analysis", "similarity")
@@ -281,7 +291,7 @@ def evaluate(input_data, raw_parameters, nlp):
         labels = set(raw_parameters["subordinate_labels"].split(","))
         for sentence, (start, end) in zip(sentences, bounds):
             marked = any(token.dep_ in labels for token in sentence)
-            words = len(re.findall(r"\b\w+(?:[\u2019'-]\w+)*\b", text[start:end], re.UNICODE))
+            words = len(re.findall(r"\b\w+(?:[\u2019'-]\w+)*\b", projected_text[start:end], re.UNICODE))
             if words == 0:
                 raise Unavailable("sentence has no countable words")
             clause_shapes.append((marked, words))
@@ -460,7 +470,7 @@ class SyntaxReviewSession:
         self._spacy = None
         self._requests = 0
         self._telemetry = ({"requests": 0, "processed": 0, "not_checked": 0,
-                            "invalid": 0, "results": 0, "elapsed_ms": 0.0}
+                            "invalid": 0, "results": 0, "masked_citation_results": 0, "elapsed_ms": 0.0}
                            if telemetry else None)
 
     @property
@@ -476,6 +486,10 @@ class SyntaxReviewSession:
             self._telemetry["requests"] += 1
             self._telemetry[result["status"]] += 1
             self._telemetry["results"] += len(result["results"])
+            self._telemetry["masked_citation_results"] += sum(
+                item.get("parameters", {}).get("mask_numeric_citations") == "true"
+                for item in result["results"]
+            )
             self._telemetry["elapsed_ms"] += (time.perf_counter() - started) * 1000
         return result
 

@@ -39,6 +39,13 @@ rendered metadata, full editorial quality, or a matching site snapshot.
 
 ## Agent revision loops from CMS content — 2026-11-23
 
+The optional local syntax adapter can mask standalone bracketed ASCII numeric
+markers in its parser input when explicitly configured, preserving the original
+bound text and Unicode positions. This assumes those markers are citations;
+link labels and other forms are not masked. Offline contract tests cover mixed
+masked and unmasked batch requests. A real-model and representative corpus
+assessment remains necessary before claiming improved accuracy.
+
 The revision loop supports an explicit set of gate IDs for targeted editorial
 repairs while retaining the full report. A selected unavailable gate remains
 incomplete; a satisfied outcome covers only the selected gates and is not
