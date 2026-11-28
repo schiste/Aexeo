@@ -991,6 +991,38 @@ mod tests {
     }
 
     #[test]
+    fn crawled_unlocated_duplicate_links_append_once_in_observation_order() {
+        let mut page = super::build_page_from_source(
+            "crawl/index.html".into(),
+            "index.html".into(),
+            "<a href='b'>First</a><a href='a'>Other</a><a href='b'>Last</a>".into(),
+            Default::default(),
+        );
+        // Model links the DOM observed but the source parser could not locate.
+        page.links.clear();
+        page.crawl_response = Some(aexeo_contracts::CrawlResponseProvenance {
+            observed_url: Some("https://example.org/".into()),
+            ..Default::default()
+        });
+        super::apply_crawled_links(&mut page);
+        let links: Vec<_> = page
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    link.href.as_str(),
+                    link.text.as_str(),
+                    link.target.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            links,
+            vec![("b", "First", Some("b")), ("a", "Other", Some("a"))]
+        );
+    }
+
+    #[test]
     fn crawled_page_does_not_claim_external_base_links_are_local() {
         for base in [
             "https://other.example/",
