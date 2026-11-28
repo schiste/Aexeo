@@ -217,7 +217,7 @@ class SourcePositions:
 
 def mask_numeric_citations(text):
     """Mask explicit numeric labels without changing Unicode offsets or the input."""
-    return re.sub(r"\[[0-9]+\](?![\[(])", lambda match: " " * len(match.group()), text)
+    return re.sub(r"(?<![\\\[\]!])\[[0-9]+\](?![\[(:])", lambda match: " " * len(match.group()), text)
 
 
 def evaluate(input_data, raw_parameters, nlp):
