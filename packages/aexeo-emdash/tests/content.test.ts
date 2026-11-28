@@ -74,6 +74,18 @@ describe("portable content API", () => {
     expect(onTelemetry.mock.calls[1]?.[0].prose_variance).toBeUndefined();
   });
 
+  it("separates aggregate prose rhythm from variance metrics", async () => {
+    const rhythm = { gate_id: "private", status: "failed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 2, windows_assessed: 3 } };
+    const variance = { gate_id: "private", status: "passed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 1, windows_checked: 4 } };
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [rhythm, variance] }));
+    const onTelemetry = vi.fn();
+    await evaluateContent({ route: "/private", title: "Private", body: [] }, "custom", {}, undefined, onTelemetry);
+    const event = onTelemetry.mock.calls[0]?.[0];
+    expect(event.prose_rhythm).toEqual({ measured_gates: 1, list_paragraphs_excluded: 2, windows_assessed: 3 });
+    expect(event.prose_variance).toEqual({ measured_gates: 1, list_paragraphs_excluded: 1, windows_checked: 4 });
+    expect(JSON.stringify(event)).not.toContain("private");
+  });
+
   it("passes the document and preset sources to the bridge", async () => {
     const document = { route: "/sample", title: "Sample", body: [] };
     const sources = { custom: "version = 1" };

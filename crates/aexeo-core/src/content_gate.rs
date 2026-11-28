@@ -724,6 +724,9 @@ pub enum ContentGate {
         blocking: bool,
         run_length: usize,
         tolerance_words: usize,
+        /// Exclude list paragraphs when complete adapter classification is available.
+        #[serde(default, skip_serializing_if = "is_false")]
+        exclude_list_paragraphs: bool,
         /// Minimum adjacent length difference as a percentage of the longer sentence.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_difference_percent: Option<usize>,
@@ -1237,11 +1240,15 @@ impl ContentGate {
             | Self::SentenceOpeningTerms { .. }
             | Self::RepeatedPunctuation { .. }
             | Self::TrailingIngClause { .. }
-            | Self::SimilarSentenceLengths { .. }
             | Self::SentenceLengthVariance { .. }
             | Self::InlineTripleCandidates { .. }
             | Self::DuplicateParagraphs { .. } => "paragraphs",
-            Self::ProseSentenceLengthVariance { .. } => "classified_paragraphs",
+            Self::SimilarSentenceLengths {
+                exclude_list_paragraphs: true,
+                ..
+            }
+            | Self::ProseSentenceLengthVariance { .. } => "classified_paragraphs",
+            Self::SimilarSentenceLengths { .. } => "paragraphs",
             Self::HeadingHierarchy { .. } => "heading_levels",
             Self::RequiredHeadings { .. }
             | Self::DuplicateHeadings { .. }
@@ -3667,6 +3674,7 @@ impl ContentPreset {
                 ContentGate::SimilarSentenceLengths {
                     run_length,
                     tolerance_words,
+                    exclude_list_paragraphs,
                     min_difference_percent,
                     range_min_words,
                     range_max_words,
@@ -3684,14 +3692,26 @@ impl ContentPreset {
                         measurements.insert("range_min_words".into(), *lo);
                         measurements.insert("range_max_words".into(), *hi);
                     }
-                    if let Some(paragraphs) =
-                        context.and_then(|context| context.paragraphs.as_ref())
-                    {
+                    let paragraphs = context.and_then(|context| context.paragraphs.as_ref());
+                    let classification = paragraph_list_items
+                        .filter(|items| paragraphs.is_some_and(|p| items.len() == p.len()));
+                    if *exclude_list_paragraphs && classification.is_none() {
+                        reason = Some("complete paragraph list classification is unavailable from this adapter".into());
+                    } else if let Some(paragraphs) = paragraphs {
                         let mut bytes_seen = 0usize;
                         let mut flagged = 0usize;
                         let mut uncertain = 0usize;
                         let mut pairs_assessed = 0usize;
-                        for paragraph in paragraphs.iter().take(MAX_PARAGRAPH_OPENINGS) {
+                        let mut excluded_list_paragraphs = 0usize;
+                        for (index, paragraph) in
+                            paragraphs.iter().take(MAX_PARAGRAPH_OPENINGS).enumerate()
+                        {
+                            if *exclude_list_paragraphs
+                                && classification.is_some_and(|items| items[index])
+                            {
+                                excluded_list_paragraphs += 1;
+                                continue;
+                            }
                             bytes_seen = bytes_seen.saturating_add(paragraph.text.len());
                             if bytes_seen > MAX_CONTENT_INPUT_BYTES {
                                 reason =
@@ -3769,6 +3789,12 @@ impl ContentPreset {
                             }
                         }
                         measurements.insert("paragraph_count".into(), paragraphs.len());
+                        if *exclude_list_paragraphs {
+                            measurements.insert(
+                                "list_paragraphs_excluded".into(),
+                                excluded_list_paragraphs,
+                            );
+                        }
                         measurements.insert("similar_runs".into(), flagged);
                         if range_min_words.is_some() {
                             measurements.insert("range_pairs".into(), flagged);
@@ -8493,6 +8519,108 @@ terms = ["bad"]
             );
             assert_eq!(report.gates[0].findings.len(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn rhythm_can_exclude_list_paragraphs_only_with_complete_classification() {
+        let config = "version=1\nname='t'\n[[gates]]\nid='r'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\n";
+        let preset = ContentPreset::from_toml(config).unwrap();
+        let context = ContentContext {
+            paragraphs: Some(vec![
+                ContentParagraph {
+                    text: "One two. Three four.".into(),
+                    line: 1,
+                    column: 1,
+                },
+                ContentParagraph {
+                    text: "List one. List two.".into(),
+                    line: 2,
+                    column: 1,
+                },
+                ContentParagraph {
+                    text: "Seven eight. Nine ten.".into(),
+                    line: 3,
+                    column: 1,
+                },
+            ]),
+            ..Default::default()
+        };
+        let capabilities = ContentEvaluationContext {
+            adapter: Some(&context),
+            ..Default::default()
+        };
+        let input = ContentInput::default();
+        let run = |classification: Option<&[bool]>| {
+            preset
+                .evaluate_with_paragraph_list_items(
+                    &input,
+                    &capabilities,
+                    None,
+                    None,
+                    true,
+                    None,
+                    None,
+                    classification,
+                )
+                .unwrap()
+        };
+        for classification in [None, Some(&[false][..])] {
+            let gate = &run(classification).gates[0];
+            assert_eq!(gate.required_capability, "classified_paragraphs");
+            assert_eq!(gate.status, GateStatus::NotChecked);
+            assert!(gate.findings.is_empty());
+        }
+        let report = run(Some(&[false, true, false]));
+        let gate = &report.gates[0];
+        assert_eq!(gate.status, GateStatus::Failed);
+        assert_eq!(gate.measurements["list_paragraphs_excluded"], 1);
+        assert_eq!(gate.measurements["windows_assessed"], 2);
+        assert_eq!(
+            gate.findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        let report = run(Some(&[true, true, true]));
+        assert_eq!(report.gates[0].status, GateStatus::NotChecked);
+        assert_eq!(report.gates[0].measurements["list_paragraphs_excluded"], 3);
+        assert!(report.gates[0].findings.is_empty());
+        for mode in [
+            "min_difference_percent=30\n",
+            "range_min_words=2\nrange_max_words=2\n",
+        ] {
+            let configured = ContentPreset::from_toml(&format!("{config}{mode}")).unwrap();
+            let result = configured
+                .evaluate_with_paragraph_list_items(
+                    &input,
+                    &capabilities,
+                    None,
+                    None,
+                    true,
+                    None,
+                    None,
+                    Some(&[false, true, false]),
+                )
+                .unwrap();
+            assert_eq!(result.gates[0].status, GateStatus::Failed);
+            assert_eq!(result.gates[0].measurements["list_paragraphs_excluded"], 1);
+            assert_eq!(result.gates[0].measurements["windows_assessed"], 2);
+        }
+        let legacy =
+            ContentPreset::from_toml(&config.replace("exclude_list_paragraphs=true\n", ""))
+                .unwrap();
+        assert_eq!(legacy.gates[0].required_capability(), "paragraphs");
+        let report = legacy
+            .evaluate_with_paragraph_list_items(
+                &input,
+                &capabilities,
+                None,
+                None,
+                true,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(report.gates[0].findings.len(), 3);
     }
 
     #[test]

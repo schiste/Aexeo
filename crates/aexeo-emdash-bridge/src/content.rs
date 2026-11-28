@@ -1188,7 +1188,7 @@ pub fn evaluate_content_with_list_completeness(
     let paragraph_list_items = preset
         .gates
         .iter()
-        .any(|gate| matches!(gate, ContentGate::ProseSentenceLengthVariance { .. }))
+        .any(|gate| gate.required_capability() == "classified_paragraphs")
         .then(|| portable_text_paragraph_list_items(document, list_structure_complete))
         .flatten();
     let [text, headings, paragraphs, links] = capabilities;
@@ -1479,6 +1479,40 @@ mod tests {
         assert_eq!(report.gates[0].status, GateStatus::Failed);
         assert_eq!(report.gates[0].measurements["list_paragraphs_excluded"], 1);
         assert_eq!(report.gates[0].measurements["windows_checked"], 2);
+        let locations = source_locations(&document, &preset, &report);
+        assert_eq!(
+            locations
+                .iter()
+                .map(|item| item.block_index)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+    }
+
+    #[test]
+    fn rhythm_excludes_portable_text_lists_only_when_classification_is_complete() {
+        let document: EmdashDocument = serde_json::from_str(r#"{"route":"/x","title":"T","body":[{"children":[{"_type":"span","text":"One two. Three four."}]},{"listItem":"bullet","level":1,"children":[{"_type":"span","text":"List one. List two."}]},{"children":[{"_type":"span","text":"Seven eight. Nine ten."}]}]}"#).unwrap();
+        let preset = ContentPreset::from_toml("version=1\nname='test'\n[[gates]]\nid='r'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\n").unwrap();
+        let run = |complete, capabilities| {
+            evaluate_content_with_list_completeness(
+                &document,
+                &preset,
+                None,
+                capabilities,
+                None,
+                None,
+                complete,
+            )
+            .unwrap()
+        };
+        for report in [run(false, [true; 4]), run(true, [true, true, false, true])] {
+            assert_eq!(report.gates[0].status, GateStatus::NotChecked);
+            assert!(report.gates[0].findings.is_empty());
+        }
+        let report = run(true, [true; 4]);
+        assert_eq!(report.gates[0].status, GateStatus::Failed);
+        assert_eq!(report.gates[0].measurements["list_paragraphs_excluded"], 1);
+        assert_eq!(report.gates[0].measurements["windows_assessed"], 2);
         let locations = source_locations(&document, &preset, &report);
         assert_eq!(
             locations

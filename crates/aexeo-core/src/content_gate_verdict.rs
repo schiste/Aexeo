@@ -1288,6 +1288,10 @@ fn verify_candidate_policy_coverage_with_evidence(
                         | crate::content_gate::ContentGate::HeadingHierarchy { .. }
                         | crate::content_gate::ContentGate::DuplicateHeadings { .. }
                         | crate::content_gate::ContentGate::ProseSentenceLengthVariance { .. }
+                        | crate::content_gate::ContentGate::SimilarSentenceLengths {
+                            exclude_list_paragraphs: true,
+                            ..
+                        }
                 )
                 && check.status != CheckStatus::NotChecked
             {
@@ -4887,6 +4891,7 @@ mod tests {
             "kind='heading_hierarchy'\n",
             "kind='duplicate_headings'\n",
             "kind='prose_sentence_length_variance'\nwindow_size=3\nmin_stddev_words=6\n",
+            "kind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\n",
         ] {
             for blocking in [true, false] {
                 let policy = ContentPreset::from_toml(&format!(

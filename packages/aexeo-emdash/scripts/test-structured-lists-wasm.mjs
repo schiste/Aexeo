@@ -78,6 +78,27 @@ assert.deepEqual(telemetry.prose_variance, { measured_gates: 1, list_paragraphs_
 assert.ok(!JSON.stringify(telemetry).includes("/prose"));
 console.log("WASM prose variance list boundaries test passed");
 
+const rhythmPreset = `${prosePreset}
+[[gates]]
+id="rhythm"
+kind="similar_sentence_lengths"
+run_length=2
+tolerance_words=0
+exclude_list_paragraphs=true
+`;
+let combinedTelemetry;
+const rhythmReport = await evaluateContent({ ...mixed, list_structure_complete: true }, "prose", { prose: rhythmPreset }, undefined, event => { combinedTelemetry = event; });
+assert.equal(rhythmReport.gates[1].status, "failed");
+assert.equal(rhythmReport.gates[1].required_capability, "classified_paragraphs");
+assert.equal(rhythmReport.gates[1].measurements.list_paragraphs_excluded, 1);
+assert.equal(rhythmReport.gates[1].measurements.windows_assessed, 4);
+assert.deepEqual(combinedTelemetry.prose_rhythm, { measured_gates: 1, list_paragraphs_excluded: 1, windows_assessed: 4 });
+assert.deepEqual(combinedTelemetry.prose_variance, { measured_gates: 1, list_paragraphs_excluded: 1, windows_checked: 2 });
+const unknownRhythm = await evaluateContent(mixed, "prose", { prose: rhythmPreset });
+assert.equal(unknownRhythm.gates[1].status, "not_checked");
+assert.equal(unknownRhythm.gates[1].findings.length, 0);
+console.log("WASM list-aware rhythm and aggregate telemetry test passed");
+
 const starterReport = await evaluateContent({ ...mixed, list_structure_complete: true, body: [prose("One two. Three four. Five six. Seven eight. Nine ten. Eleven twelve."), block("List one. List two. List three.")] }, "prose-variance-review");
 assert.equal(starterReport.gates[0].status, "failed");
 assert.equal(starterReport.gates[0].measurements.list_paragraphs_excluded, 1);

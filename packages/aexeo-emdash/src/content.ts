@@ -1,4 +1,4 @@
-import { addProseVarianceMeasurements, emitTelemetry, listReviewMeasurements } from "./telemetry.js";
+import { addProseRhythmMeasurements, addProseVarianceMeasurements, emitTelemetry, listReviewMeasurements } from "./telemetry.js";
 import type { ListReviewTelemetry } from "./telemetry.js";
 import { evaluateContent as evaluateContentWasm, evaluateContentCollection as evaluateCollectionWasm, projectContentInput as projectContentInputWasm, projectContentAdapter as projectContentAdapterWasm, projectLinkDestinations as projectLinkDestinationsWasm } from "./wasm-init.js";
 import type { EmdashDocument, Finding } from "./types.js";
@@ -54,6 +54,8 @@ export interface ContentEvaluationTelemetry {
   link_reachability?: { checked: number; not_found: number; unchecked: number; not_applicable?: number };
   /** Aggregate counts, omitted when no prose-variance gate was measured. */
   prose_variance?: { measured_gates: number; list_paragraphs_excluded: number; windows_checked: number };
+  /** Aggregate counts, omitted when no list-aware rhythm gate was measured. */
+  prose_rhythm?: { measured_gates: number; list_paragraphs_excluded: number; windows_assessed: number };
   /** List observations are summed per gate; measured counts are absent if no gate measured them. */
   list_review?: ListReviewTelemetry;
 }
@@ -233,6 +235,8 @@ export async function evaluateContent(
     if (listReview !== undefined) event.list_review = listReview;
     const proseVariance = addProseVarianceMeasurements(report.gates);
     if (proseVariance !== undefined) event.prose_variance = proseVariance;
+    const proseRhythm = addProseRhythmMeasurements(report.gates);
+    if (proseRhythm !== undefined) event.prose_rhythm = proseRhythm;
     let notApplicableTotal = 0;
     let notApplicableComplete = true;
     for (const gate of report.gates) {

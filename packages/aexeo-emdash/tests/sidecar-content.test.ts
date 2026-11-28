@@ -112,6 +112,10 @@ describe("sandbox content presets", () => {
       expect(logger).toHaveBeenCalledOnce();
       expect(JSON.parse(logger.mock.calls[0]![0] as string)).toEqual({ event: "content_prose_variance", status: "success", prose_variance: { measured_gates: 1, list_paragraphs_excluded: 2, windows_checked: 3 } });
       logger.mockClear();
+      const rhythm = { required_capability: "classified_paragraphs", status: "failed", findings: [], measurements: { list_paragraphs_excluded: 4, windows_assessed: 5 } };
+      await contentPresetFindings([{ route: "/private" }], undefined, { CONTENT_PRESET: "article", CONTENT_PROSE_VARIANCE_TELEMETRY: "true" }, () => JSON.stringify({ gates: [gate, rhythm] }), undefined, {});
+      expect(JSON.parse(logger.mock.calls[0]![0] as string)).toEqual({ event: "content_prose_variance", status: "success", prose_variance: { measured_gates: 1, list_paragraphs_excluded: 2, windows_checked: 3 }, prose_rhythm: { measured_gates: 1, list_paragraphs_excluded: 4, windows_assessed: 5 } });
+      logger.mockClear();
       await contentPresetFindings([{ route: "/private" }], undefined, { CONTENT_PRESET: "article", CONTENT_PROSE_VARIANCE_TELEMETRY: "true" }, () => JSON.stringify({ gates: [{ required_capability: "classified_paragraphs", status: "not_checked", findings: [] }] }), undefined, {});
       expect(JSON.parse(logger.mock.calls[0]![0] as string)).toEqual({ event: "content_prose_variance", status: "success" });
       logger.mockImplementation(() => { throw new Error("logger unavailable"); });

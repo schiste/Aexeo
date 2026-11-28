@@ -248,7 +248,7 @@ fn evaluate_item(
     let classify_prose = preset
         .gates
         .iter()
-        .any(|gate| matches!(gate, ContentGate::ProseSentenceLengthVariance { .. }));
+        .any(|gate| gate.required_capability() == "classified_paragraphs");
     let wants_heading_levels = preset
         .gates
         .iter()
@@ -5583,7 +5583,7 @@ mod tests {
             item.source = source.into();
             item.sha256 = format!("{:x}", Sha256::digest(source.as_bytes()));
         }
-        let preset = ContentPreset::from_toml("version=1\nname='prose'\n[[gates]]\nid='v'\nkind='prose_sentence_length_variance'\nwindow_size=3\nmin_stddev_words=2\n[[gates]]\nid='hierarchy'\nkind='heading_hierarchy'\n").unwrap();
+        let preset = ContentPreset::from_toml("version=1\nname='prose'\n[[gates]]\nid='v'\nkind='prose_sentence_length_variance'\nwindow_size=3\nmin_stddev_words=2\n[[gates]]\nid='rhythm'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\n[[gates]]\nid='hierarchy'\nkind='heading_hierarchy'\n").unwrap();
         let mut next = snapshot.items[0].clone();
         next.source = format!(
             "{}\nAnother sentence. Another short sentence. Another last sentence.\n",

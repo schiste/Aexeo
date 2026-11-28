@@ -413,3 +413,73 @@ fn combined_list_and_destination_checks_keep_locations_and_withhold_opaque_html(
         assert!(!String::from_utf8_lossy(&output.stderr).contains(source));
     }
 }
+
+#[test]
+fn rhythm_excludes_observed_markdown_lists_and_withholds_unknown_structure() {
+    let dir = tempfile::tempdir().unwrap();
+    let preset = dir.path().join("preset.toml");
+    fs::write(&preset, "version=1\nname='rhythm'\n[[gates]]\nid='rhythm'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\n").unwrap();
+    for (format, content, status) in [
+        (
+            "markdown",
+            "One two. Three four.\n\n- List one. List two.\n\nSeven eight. Nine ten.\n",
+            "failed",
+        ),
+        (
+            "markdown",
+            "One two. Three four.\n\n- \n\nSeven eight. Nine ten.\n",
+            "not_checked",
+        ),
+        ("text", "One two. Three four.", "not_checked"),
+    ] {
+        let article = dir.path().join("article");
+        fs::write(&article, content).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+            .args([
+                "content",
+                article.to_str().unwrap(),
+                "--input-format",
+                format,
+                "--preset",
+                "custom",
+                "--preset-source",
+                &format!("custom={}", preset.display()),
+                "--format",
+                "json",
+                "--telemetry",
+            ])
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["gates"][0]["status"], status, "{format}: {content}");
+        assert_eq!(
+            report["gates"][0]["required_capability"],
+            "classified_paragraphs"
+        );
+        if status == "failed" {
+            assert_eq!(
+                report["gates"][0]["measurements"]["list_paragraphs_excluded"],
+                1
+            );
+            assert_eq!(report["gates"][0]["measurements"]["windows_assessed"], 2);
+            assert_eq!(report["source_locations"][0]["line"], 1);
+            assert_eq!(report["source_locations"][1]["line"], 5);
+        } else {
+            assert!(
+                report["gates"][0]["findings"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let telemetry: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        if status == "failed" {
+            assert_eq!(telemetry["prose_rhythm"]["measured_gates"], 1);
+            assert_eq!(telemetry["prose_rhythm"]["list_paragraphs_excluded"], 1);
+            assert_eq!(telemetry["prose_rhythm"]["windows_assessed"], 2);
+        } else {
+            assert!(telemetry.get("prose_rhythm").is_none());
+        }
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("Seven eight"));
+    }
+}

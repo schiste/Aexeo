@@ -2092,11 +2092,32 @@ words, inclusive. Configure `range_min_words` and `range_max_words` together
 The report includes the configured range, `pairs_assessed` and `range_pairs`. Missing paragraphs,
 unsupported word boundaries or no comparable pair are `not_checked`.
 Quote handling, segmentation and Arabic opt-in are the same as the adjacent
-length review. Paragraph classification is not inferred: lists may be observed
-as paragraphs. This advisory starter is not calibrated and does not establish
-quality, authorship or a detector result. Rust callers constructing the enum
-variant must supply the two optional fields; existing serialized presets retain
-their previous behavior.
+length review. By default, lists may be observed as paragraphs. Set
+`exclude_list_paragraphs = true` on any `similar_sentence_lengths` gate to
+review only classified prose. This requires a complete paragraph/list
+classification from the adapter: if classification is missing or incomplete,
+the gate is `not_checked`, including for plain text input. The report includes
+`list_paragraphs_excluded` and retains aggregate telemetry. If no eligible
+sentences remain, the gate is also `not_checked`. The option does not infer
+rendered structure or quality. Existing serialized presets keep their behavior.
+Rust callers constructing this enum variant must supply the new boolean field.
+For example, a project can compose a list-aware asymmetry gate:
+
+```toml
+[[gates]]
+id = "editorial.prose_asymmetry"
+kind = "similar_sentence_lengths"
+run_length = 2
+tolerance_words = 0
+min_difference_percent = 30
+exclude_list_paragraphs = true
+```
+
+Opt-in CLI and EmDash telemetry expose aggregate `prose_rhythm` counts;
+the sidecar emits them under its existing `CONTENT_PROSE_VARIANCE_TELEMETRY`
+opt-in. They contain no paragraph text or document identifiers.
+This advisory starter is not calibrated and does not establish quality,
+authorship or a detector result.
 
 ### English trailing clause review
 

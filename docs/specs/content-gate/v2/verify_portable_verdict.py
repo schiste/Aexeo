@@ -220,7 +220,7 @@ def validate_similar_sentence_lengths_gate(gate):
         return
     required = {'kind', 'id', 'severity', 'blocking', 'run_length', 'tolerance_words', 'delimiters'}
     optional = {'min_difference_percent', 'range_min_words', 'range_max_words',
-                'allow_arabic_word_boundaries', 'abbreviations'}
+                'allow_arabic_word_boundaries', 'abbreviations', 'exclude_list_paragraphs'}
     if (not required <= set(gate) or set(gate) - required - optional
             or gate['severity'] not in ('warning', 'error')
             or type(gate['blocking']) is not bool):
@@ -232,6 +232,8 @@ def validate_similar_sentence_lengths_gate(gate):
     text(gate['delimiters'], empty=False)
     if 'allow_arabic_word_boundaries' in gate and type(gate['allow_arabic_word_boundaries']) is not bool:
         raise VerificationError('invalid sentence rhythm boundary option')
+    if 'exclude_list_paragraphs' in gate and type(gate['exclude_list_paragraphs']) is not bool:
+        raise VerificationError('invalid sentence rhythm list exclusion')
     if 'min_difference_percent' in gate:
         percent = gate['min_difference_percent']
         if (type(percent) is not int or not 1 <= percent <= 100
@@ -918,9 +920,10 @@ def require_policy_coverage(policy, change, has_collection, verdict, has_link_ob
                     and check.get('status') != 'not_checked'):
                 raise VerificationError('candidate evaluator cannot inspect literal Markdown links in this media type')
             if (item_media.get(entity) == 'text/plain'
-                    and kind in {'list_item_count', 'link_count', 'link_destinations',
+                    and (kind in {'list_item_count', 'link_count', 'link_destinations',
                                  'required_headings', 'heading_length', 'heading_hierarchy',
                                  'duplicate_headings', 'prose_sentence_length_variance'}
+                    or (kind == 'similar_sentence_lengths' and gate.get('exclude_list_paragraphs') is True))
                     and check.get('status') != 'not_checked'):
                 raise VerificationError('candidate evaluator cannot inspect structure in plain text')
             paragraph_gate = (kind in {'paragraph_count', 'paragraph_length', 'paragraph_character_length',

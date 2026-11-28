@@ -133,7 +133,7 @@ class PortableComparison(unittest.TestCase):
     def test_sentence_rhythm_policy_validation(self):
         gate = {'kind': 'similar_sentence_lengths', 'id': 'rhythm', 'severity': 'warning',
                 'blocking': False, 'run_length': 2, 'tolerance_words': 0, 'delimiters': '.!?'}
-        for options in ({}, {'min_difference_percent': 30}, {'range_min_words': 15, 'range_max_words': 22},
+        for options in ({}, {'exclude_list_paragraphs': True}, {'min_difference_percent': 30}, {'range_min_words': 15, 'range_max_words': 22},
                         {'allow_arabic_word_boundaries': True, 'abbreviations': ['Dr.', 'e.g.']}):
             validate_similar_sentence_lengths_gate(dict(gate, **options))
         for options in ({'run_length': True}, {'run_length': 1}, {'tolerance_words': -1},
@@ -142,10 +142,25 @@ class PortableComparison(unittest.TestCase):
                         {'min_difference_percent': 30, 'tolerance_words': 1},
                         {'range_min_words': 15}, {'range_min_words': 23, 'range_max_words': 22},
                         {'range_min_words': 15, 'range_max_words': 22, 'min_difference_percent': 30},
-                        {'allow_arabic_word_boundaries': 1}, {'abbreviations': ['Dr.', 'Dr.']},
+                        {'allow_arabic_word_boundaries': 1}, {'exclude_list_paragraphs': 1}, {'abbreviations': ['Dr.', 'Dr.']},
                         {'abbreviations': ['no period']}, {'extra': 1}):
             with self.subTest(options=options), self.assertRaises(VerificationError):
                 validate_similar_sentence_lengths_gate(dict(gate, **options))
+
+    def test_plain_text_cannot_claim_list_aware_rhythm(self):
+        policy = json.loads(self.artifacts['resolved_policy'])
+        change = json.loads(self.artifacts['change'])
+        verdict = copy.deepcopy(self.previous['verdict'])
+        policy['gates'][0] = {'kind': 'similar_sentence_lengths', 'id': 'words',
+                              'severity': 'warning', 'blocking': True, 'run_length': 2,
+                              'tolerance_words': 0, 'delimiters': '.!?', 'exclude_list_paragraphs': True}
+        for status in ('passed', 'failed', 'not_checked'):
+            verdict['checks'][0]['status'] = status
+            if status == 'not_checked':
+                require_policy_coverage(policy, change, False, verdict, True)
+            else:
+                with self.assertRaises(VerificationError):
+                    require_policy_coverage(policy, change, False, verdict, True)
 
     def test_unchecked_sentence_rhythm_still_validates_policy(self):
         policy = json.loads(self.artifacts['resolved_policy'])
