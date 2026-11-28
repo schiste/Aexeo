@@ -220,7 +220,7 @@ def validate_similar_sentence_lengths_gate(gate):
         return
     required = {'kind', 'id', 'severity', 'blocking', 'run_length', 'tolerance_words', 'delimiters'}
     optional = {'min_difference_percent', 'range_min_words', 'range_max_words',
-                'allow_arabic_word_boundaries', 'abbreviations', 'exclude_list_paragraphs'}
+                'allow_arabic_word_boundaries', 'allow_greek_cyrillic_word_boundaries', 'abbreviations', 'exclude_list_paragraphs'}
     if (not required <= set(gate) or set(gate) - required - optional
             or gate['severity'] not in ('warning', 'error')
             or type(gate['blocking']) is not bool):
@@ -231,6 +231,8 @@ def validate_similar_sentence_lengths_gate(gate):
         raise VerificationError('invalid sentence rhythm bounds')
     text(gate['delimiters'], empty=False)
     if 'allow_arabic_word_boundaries' in gate and type(gate['allow_arabic_word_boundaries']) is not bool:
+        raise VerificationError('invalid sentence rhythm boundary option')
+    if 'allow_greek_cyrillic_word_boundaries' in gate and type(gate['allow_greek_cyrillic_word_boundaries']) is not bool:
         raise VerificationError('invalid sentence rhythm boundary option')
     if 'exclude_list_paragraphs' in gate and type(gate['exclude_list_paragraphs']) is not bool:
         raise VerificationError('invalid sentence rhythm list exclusion')

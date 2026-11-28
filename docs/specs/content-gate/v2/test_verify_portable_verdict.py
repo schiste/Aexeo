@@ -134,7 +134,7 @@ class PortableComparison(unittest.TestCase):
         gate = {'kind': 'similar_sentence_lengths', 'id': 'rhythm', 'severity': 'warning',
                 'blocking': False, 'run_length': 2, 'tolerance_words': 0, 'delimiters': '.!?'}
         for options in ({}, {'exclude_list_paragraphs': True}, {'min_difference_percent': 30}, {'range_min_words': 15, 'range_max_words': 22},
-                        {'allow_arabic_word_boundaries': True, 'abbreviations': ['Dr.', 'e.g.']}):
+                        {'allow_arabic_word_boundaries': True, 'allow_greek_cyrillic_word_boundaries': True, 'abbreviations': ['Dr.', 'e.g.']}):
             validate_similar_sentence_lengths_gate(dict(gate, **options))
         for options in ({'run_length': True}, {'run_length': 1}, {'tolerance_words': -1},
                         {'delimiters': ''}, {'min_difference_percent': 0},
@@ -142,7 +142,7 @@ class PortableComparison(unittest.TestCase):
                         {'min_difference_percent': 30, 'tolerance_words': 1},
                         {'range_min_words': 15}, {'range_min_words': 23, 'range_max_words': 22},
                         {'range_min_words': 15, 'range_max_words': 22, 'min_difference_percent': 30},
-                        {'allow_arabic_word_boundaries': 1}, {'exclude_list_paragraphs': 1}, {'abbreviations': ['Dr.', 'Dr.']},
+                        {'allow_arabic_word_boundaries': 1}, {'allow_greek_cyrillic_word_boundaries': 1}, {'exclude_list_paragraphs': 1}, {'abbreviations': ['Dr.', 'Dr.']},
                         {'abbreviations': ['no period']}, {'extra': 1}):
             with self.subTest(options=options), self.assertRaises(VerificationError):
                 validate_similar_sentence_lengths_gate(dict(gate, **options))

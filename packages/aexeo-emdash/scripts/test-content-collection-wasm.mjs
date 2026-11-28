@@ -464,6 +464,25 @@ for (const preset of ["news-style-ar", "opinion-style-ar"]) {
     assert.equal(mixedReport.gates.find(gate => gate.gate_id === id)?.status, "not_checked", `${preset}: ${id}`);
   }
 }
+// Explicit script opt-in must survive the real Portable Text / WASM boundary.
+const scriptPolicy = `version=1
+name='workflow'
+[[gates]]
+id='rhythm'
+kind='similar_sentence_lengths'
+run_length=2
+tolerance_words=0
+allow_greek_cyrillic_word_boundaries=true
+`;
+for (const text of ["Это один пример. Это второй пример. Это третий пример.", "Αυτό είναι παράδειγμα. Αυτό είναι δεύτερο. Αυτό είναι τρίτο."]) {
+  const document = { route: "/scripts", body: [{ children: [{ _type: "span", text }] }] };
+  const report = await evaluateContent(document, "workflow", { workflow: scriptPolicy });
+  assert.equal(report.gates[0].status, "failed");
+  assert.equal(report.gates[0].blocking, false);
+  assert(report.source_locations.some(location => location.gate_id === "rhythm" && location.block_index === 0));
+  const mixed = { ...document, body: [{ children: [{ _type: "span", text: `${text} 你好世界。` }] }] };
+  assert.equal((await evaluateContent(mixed, "workflow", { workflow: scriptPolicy })).gates[0].status, "not_checked");
+}
 console.log("WASM localized transition starters preserve source locations");
 
 // Identical fixtures exercise Unicode normalization and location mapping across
