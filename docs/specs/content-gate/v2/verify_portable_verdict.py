@@ -994,7 +994,7 @@ def require_policy_coverage(policy, change, has_collection, verdict, has_link_ob
                     and (kind in {'list_item_count', 'link_count', 'link_destinations',
                                  'required_headings', 'heading_length', 'heading_hierarchy',
                                  'duplicate_headings', 'prose_sentence_length_variance'}
-                    or (kind == 'similar_sentence_lengths' and gate.get('exclude_list_paragraphs') is True))
+                    or (kind in ('similar_sentence_lengths', 'sentence_opening_window') and gate.get('exclude_list_paragraphs') is True))
                     and check.get('status') != 'not_checked'):
                 raise VerificationError('candidate evaluator cannot inspect structure in plain text')
             paragraph_gate = (kind in {'paragraph_count', 'paragraph_length', 'paragraph_character_length',

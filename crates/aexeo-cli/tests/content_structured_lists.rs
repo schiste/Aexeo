@@ -496,6 +496,7 @@ fn prose_rhythm_starters_are_discoverable_and_run_on_markdown_and_html() {
         "prose-rhythm-review",
         "prose-asymmetry-review",
         "prose-medium-sentence-pairs-review",
+        "prose-opening-window-review",
     ];
     for name in starters {
         assert!(names.iter().any(|item| item == name), "{name}");

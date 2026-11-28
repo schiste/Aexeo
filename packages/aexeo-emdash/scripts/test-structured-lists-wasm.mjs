@@ -108,7 +108,7 @@ console.log("WASM built-in prose variance preset test passed");
 const sentence = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.";
 const fourSentences = Array(4).fill(sentence).join(" ");
 const proseRhythmDocument = { route: "/private-rhythm", title: "Private", body: [prose(fourSentences), block(fourSentences)] };
-for (const name of ["prose-rhythm-review", "prose-asymmetry-review", "prose-medium-sentence-pairs-review"]) {
+for (const name of ["prose-rhythm-review", "prose-asymmetry-review", "prose-medium-sentence-pairs-review", "prose-opening-window-review"]) {
   const unknown = await evaluateContent(proseRhythmDocument, name);
   assert.equal(unknown.gates[0].status, "not_checked", name);
   let event;

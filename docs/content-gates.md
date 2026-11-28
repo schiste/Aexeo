@@ -1974,6 +1974,20 @@ The phrase list uses literal matching, not grammatical or semantic analysis.
 To review possible inline enumerations, compose the appropriate
 `inline-triples-*` preset or configure its conjunction for the language.
 
+### Prose-only sentence opening windows
+
+`prose-opening-window-review` overrides the standard opening-window gate with
+`exclude_list_paragraphs = true`. It reviews prose only when the adapter supplies
+complete paragraph/list classification. Missing or mismatched classification and
+insufficient eligible sentences are `not_checked`. Excluded list paragraphs
+break the window even when `window_across_paragraphs` is enabled, so prose on
+opposite sides of a list is not compared. Reports include
+`list_paragraphs_excluded` and `windows_assessed`; opt-in aggregate prose-rhythm
+telemetry includes these measurements without content. The default gate remains
+unchanged. Compose the prose starter after the style preset whose opening gate
+it should replace. Its thresholds remain advisory, not evidence of authorship.
+Rust callers constructing `SentenceOpeningWindow` must supply the new field.
+
 ### Repeated transition openings
 
 The opt-in `transition-review-en`, `transition-review-fr`, `transition-review-de`,

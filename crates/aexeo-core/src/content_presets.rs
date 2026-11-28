@@ -386,6 +386,10 @@ pub fn builtin_content_presets() -> BTreeMap<String, String> {
             include_str!("../presets/sentence-openings-review.toml").into(),
         ),
         (
+            "prose-opening-window-review".into(),
+            include_str!("../presets/prose-opening-window-review.toml").into(),
+        ),
+        (
             "sentence-opening-window-review".into(),
             include_str!("../presets/sentence-opening-window-review.toml").into(),
         ),
