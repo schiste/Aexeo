@@ -127,8 +127,11 @@ class TestSyntaxAdapter(unittest.TestCase):
         expected = r"See [report][1] and \[2] plus [3]: /target and [4](url).    "
         self.assertEqual(review.mask_numeric_citations(text), expected)
         self.assertEqual(len(review.mask_numeric_citations(text)), len(text))
-        self.assertEqual(review.mask_numeric_citations("![1] [[2]] [3][ref] [4]"), "![1] [[2]] [3][ref]    ")
+        self.assertEqual(review.mask_numeric_citations("![1] [[2]] [3][ref] [4]"), "![1] [[2]] [3][ref] [4]")
         self.assertEqual(review.mask_numeric_citations("[7] \n[8]"), "    \n   ")
+        self.assertEqual(review.mask_numeric_citations("[report] [12] and [report]\t[13]"), "[report] [12] and [report]\t[13]")
+        self.assertEqual(review.mask_numeric_citations("[1] [2] then [3]"), "    [2] then    ")
+        self.assertEqual(review.mask_numeric_citations("text [12]"), "text     ")
 
     def test_citation_masking_telemetry_is_aggregate(self):
         text = "Été. [12] Second."

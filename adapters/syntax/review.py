@@ -217,7 +217,17 @@ class SourcePositions:
 
 def mask_numeric_citations(text):
     """Mask explicit numeric labels without changing Unicode offsets or the input."""
-    return re.sub(r"(?<![\\\[\]!])\[[0-9]+\](?![\[(:])", lambda match: " " * len(match.group()), text)
+    def mask(match):
+        # A spaced reference such as [report] [12] is ambiguous with a
+        # citation after a bracketed phrase. Preserve it in either case.
+        previous = match.start() - 1
+        while previous >= 0 and text[previous] in " \t":
+            previous -= 1
+        if previous >= 0 and text[previous] == "]":
+            return match.group()
+        return " " * len(match.group())
+
+    return re.sub(r"(?<![\\\[\]!])\[[0-9]+\](?![\[(:])", mask, text)
 
 
 def evaluate(input_data, raw_parameters, nlp):
