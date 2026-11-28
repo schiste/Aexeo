@@ -214,6 +214,13 @@ def validate_inline_list_gate(gate):
             text(abbreviation)
 
 
+def validate_opening_window_list_exclusion(gate):
+    if (gate.get('kind') == 'sentence_opening_window'
+            and 'exclude_list_paragraphs' in gate
+            and type(gate['exclude_list_paragraphs']) is not bool):
+        raise VerificationError('invalid opening-window list exclusion')
+
+
 def validate_similar_sentence_lengths_gate(gate):
     """Validate resolved rhythm parameters; this does not re-evaluate prose."""
     if gate.get('kind') != 'similar_sentence_lengths':
@@ -920,6 +927,7 @@ def require_policy_coverage(policy, change, has_collection, verdict, has_link_ob
         validate_forbidden_terms_gate(gate)
         validate_inline_list_gate(gate)
         validate_similar_sentence_lengths_gate(gate)
+        validate_opening_window_list_exclusion(gate)
         validate_duplicate_paragraph_gate(gate)
         if kind == 'unique_collection_metadata':
             required = {'kind', 'id', 'severity', 'blocking', 'field'}
@@ -1044,6 +1052,7 @@ def compare(previous_bytes, fresh_bytes, base_bytes, after_bytes, artifacts,
             validate_heading_gate(gate)
             validate_paragraph_length_gate(gate)
             validate_similar_sentence_lengths_gate(gate)
+            validate_opening_window_list_exclusion(gate)
             validate_duplicate_paragraph_gate(gate)
     if not isinstance(policy, dict) or 'name' not in policy:
         raise VerificationError('resolved policy name is unavailable')

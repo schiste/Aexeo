@@ -198,6 +198,11 @@ class PortableComparison(unittest.TestCase):
             else:
                 with self.assertRaises(VerificationError):
                     require_policy_coverage(policy, change, False, verdict, True)
+        verdict['checks'][0]['status'] = 'not_checked'
+        for invalid in (None, 1, 'true'):
+            policy['gates'][0]['exclude_list_paragraphs'] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(VerificationError):
+                require_policy_coverage(policy, change, False, verdict, True)
 
     def test_unchecked_sentence_rhythm_still_validates_policy(self):
         policy = json.loads(self.artifacts['resolved_policy'])
