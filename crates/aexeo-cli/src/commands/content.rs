@@ -1395,6 +1395,9 @@ fn print_telemetry(
             ContentGate::SimilarSentenceLengths {
                 exclude_list_paragraphs: true,
                 ..
+            } | ContentGate::SentenceOpeningWindow {
+                exclude_list_paragraphs: true,
+                ..
             }
         ) && let Some(&excluded) = result.measurements.get("list_paragraphs_excluded")
         {

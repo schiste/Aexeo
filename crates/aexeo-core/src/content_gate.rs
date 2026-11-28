@@ -675,6 +675,9 @@ pub enum ContentGate {
         max_occurrences: usize,
         #[serde(default, skip_serializing_if = "is_false")]
         window_across_paragraphs: bool,
+        /// Exclude observed list items and break the window at each one.
+        #[serde(default, skip_serializing_if = "is_false")]
+        exclude_list_paragraphs: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ignored_words: Vec<String>,
         /// Opt in to whitespace-token counting for recognized Arabic script characters.
@@ -1258,19 +1261,24 @@ impl ContentGate {
             | Self::ParagraphCharacterLength { .. }
             | Self::RepeatedParagraphOpenings { .. }
             | Self::RepeatedSentenceOpenings { .. }
-            | Self::SentenceOpeningWindow { .. }
             | Self::SentenceOpeningTerms { .. }
             | Self::RepeatedPunctuation { .. }
             | Self::TrailingIngClause { .. }
             | Self::SentenceLengthVariance { .. }
             | Self::InlineTripleCandidates { .. }
             | Self::DuplicateParagraphs { .. } => "paragraphs",
-            Self::SimilarSentenceLengths {
+            Self::SentenceOpeningWindow {
+                exclude_list_paragraphs: true,
+                ..
+            }
+            | Self::SimilarSentenceLengths {
                 exclude_list_paragraphs: true,
                 ..
             }
             | Self::ProseSentenceLengthVariance { .. } => "classified_paragraphs",
-            Self::SimilarSentenceLengths { .. } => "paragraphs",
+            Self::SimilarSentenceLengths { .. } | Self::SentenceOpeningWindow { .. } => {
+                "paragraphs"
+            }
             Self::HeadingHierarchy { .. } => "heading_levels",
             Self::RequiredHeadings { .. }
             | Self::DuplicateHeadings { .. }
@@ -4156,6 +4164,7 @@ impl ContentPreset {
                     opening_words,
                     window_size,
                     window_across_paragraphs,
+                    exclude_list_paragraphs,
                     max_occurrences,
                     ignored_words,
                     delimiters,
@@ -4171,9 +4180,12 @@ impl ContentPreset {
                         .iter()
                         .map(|word| opening_word_key(word))
                         .collect();
-                    if let Some(paragraphs) =
-                        context.and_then(|context| context.paragraphs.as_ref())
-                    {
+                    let paragraphs = context.and_then(|context| context.paragraphs.as_ref());
+                    let classification = paragraph_list_items
+                        .filter(|items| paragraphs.is_some_and(|p| items.len() == p.len()));
+                    if *exclude_list_paragraphs && classification.is_none() {
+                        reason = Some("complete paragraph list classification is unavailable from this adapter".into());
+                    } else if let Some(paragraphs) = paragraphs {
                         let mut evaluated = 0usize;
                         let mut assessable_windows = 0usize;
                         let mut skipped = 0usize;
@@ -4181,8 +4193,18 @@ impl ContentPreset {
                         let mut too_short = 0usize;
                         let mut exceeding = 0usize;
                         let mut bytes_seen = 0usize;
+                        let mut excluded_list_paragraphs = 0usize;
                         let mut window = std::collections::VecDeque::<Option<Vec<String>>>::new();
-                        for paragraph in paragraphs.iter().take(MAX_PARAGRAPH_OPENINGS) {
+                        for (index, paragraph) in
+                            paragraphs.iter().take(MAX_PARAGRAPH_OPENINGS).enumerate()
+                        {
+                            if *exclude_list_paragraphs
+                                && classification.is_some_and(|items| items[index])
+                            {
+                                excluded_list_paragraphs += 1;
+                                window.clear();
+                                continue;
+                            }
                             if !window_across_paragraphs {
                                 window.clear();
                             }
@@ -4312,6 +4334,13 @@ impl ContentPreset {
                         measurements.insert("paragraph_count".into(), paragraphs.len());
                         measurements.insert("sentences_evaluated".into(), evaluated);
                         measurements.insert("assessable_windows".into(), assessable_windows);
+                        if *exclude_list_paragraphs {
+                            measurements.insert(
+                                "list_paragraphs_excluded".into(),
+                                excluded_list_paragraphs,
+                            );
+                            measurements.insert("windows_assessed".into(), assessable_windows);
+                        }
                         measurements.insert("sentences_skipped".into(), skipped);
                         measurements.insert("sentences_quoted".into(), quoted);
                         measurements.insert("sentences_too_short".into(), too_short);
@@ -8551,6 +8580,82 @@ terms = ["bad"]
             );
             assert_eq!(report.gates[0].findings.len(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn opening_window_excludes_lists_and_breaks_cross_paragraph_windows() {
+        let config = "version=1\nname='t'\n[[gates]]\nid='w'\nkind='sentence_opening_window'\nopening_words=1\nwindow_size=6\nmax_occurrences=1\nwindow_across_paragraphs=true\nexclude_list_paragraphs=true\n";
+        let preset = ContentPreset::from_toml(config).unwrap();
+        let context = ContentContext {
+            paragraphs: Some(vec![
+                ContentParagraph {
+                    text: "Same first.".into(),
+                    line: 1,
+                    column: 1,
+                },
+                ContentParagraph {
+                    text: "Same list. Same again.".into(),
+                    line: 2,
+                    column: 1,
+                },
+                ContentParagraph {
+                    text: "Same third. Different last.".into(),
+                    line: 3,
+                    column: 1,
+                },
+            ]),
+            ..Default::default()
+        };
+        let capabilities = ContentEvaluationContext {
+            adapter: Some(&context),
+            ..Default::default()
+        };
+        let input = ContentInput::default();
+        let run = |items: Option<&[bool]>| {
+            preset
+                .evaluate_with_paragraph_list_items(
+                    &input,
+                    &capabilities,
+                    None,
+                    None,
+                    true,
+                    None,
+                    None,
+                    items,
+                )
+                .unwrap()
+        };
+        for items in [None, Some(&[false][..])] {
+            let report = run(items);
+            assert_eq!(report.gates[0].required_capability, "classified_paragraphs");
+            assert_eq!(report.gates[0].status, GateStatus::NotChecked);
+            assert!(report.gates[0].findings.is_empty());
+        }
+        let report = run(Some(&[false, true, false]));
+        assert_eq!(report.gates[0].status, GateStatus::Passed);
+        assert_eq!(report.gates[0].measurements["list_paragraphs_excluded"], 1);
+        assert_eq!(report.gates[0].measurements["windows_assessed"], 1);
+        assert!(report.gates[0].findings.is_empty());
+        let report = run(Some(&[true, true, true]));
+        assert_eq!(report.gates[0].status, GateStatus::NotChecked);
+        assert_eq!(report.gates[0].measurements["list_paragraphs_excluded"], 3);
+        let legacy =
+            ContentPreset::from_toml(&config.replace("exclude_list_paragraphs=true\n", ""))
+                .unwrap();
+        let report = legacy
+            .evaluate_with_paragraph_list_items(
+                &input,
+                &capabilities,
+                None,
+                None,
+                true,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(report.gates[0].required_capability, "paragraphs");
+        assert_eq!(report.gates[0].status, GateStatus::Failed);
     }
 
     #[test]
