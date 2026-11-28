@@ -1386,6 +1386,36 @@ fn print_telemetry(
             "windows_checked": prose_windows,
         });
     }
+    let mut rhythm_gates = 0usize;
+    let mut rhythm_excluded = 0usize;
+    let mut rhythm_windows = 0usize;
+    for (result, gate) in report.gates.iter().zip(&preset.gates) {
+        if matches!(
+            gate,
+            ContentGate::SimilarSentenceLengths {
+                exclude_list_paragraphs: true,
+                ..
+            }
+        ) && let Some(&excluded) = result.measurements.get("list_paragraphs_excluded")
+        {
+            rhythm_gates += 1;
+            rhythm_excluded = rhythm_excluded.saturating_add(excluded);
+            rhythm_windows = rhythm_windows.saturating_add(
+                result
+                    .measurements
+                    .get("windows_assessed")
+                    .copied()
+                    .unwrap_or(0),
+            );
+        }
+    }
+    if rhythm_gates > 0 {
+        event["prose_rhythm"] = serde_json::json!({
+            "measured_gates": rhythm_gates,
+            "list_paragraphs_excluded": rhythm_excluded,
+            "windows_assessed": rhythm_windows,
+        });
+    }
     if let Some((input_load_ms, adapter_ms, external_load_ms)) = stages {
         event["stages"] =
             serde_json::json!({"input_load_ms": input_load_ms, "adapter_ms": adapter_ms});

@@ -1,4 +1,4 @@
-import { addProseVarianceMeasurements } from "../../aexeo-emdash/src/telemetry.js";
+import { addProseRhythmMeasurements, addProseVarianceMeasurements } from "../../aexeo-emdash/src/telemetry.js";
 import { emptyPresetSelectionCounts, selectContentPreset } from "../../aexeo-emdash/src/preset-selection.js";
 /** Optional content evaluation for the sandbox sidecar. */
 export interface ContentPresetEnv {
@@ -86,6 +86,7 @@ export async function contentPresetFindings(
   const counts = env.CONTENT_PRESET_SELECTION_TELEMETRY === "true" ? emptyPresetSelectionCounts() : undefined;
   let status = "error";
   let proseVariance: ReturnType<typeof addProseVarianceMeasurements>;
+  let proseRhythm: ReturnType<typeof addProseRhythmMeasurements>;
   try {
     for (const [index, document] of documents.entries()) {
       const collection = Array.isArray(collections) ? collections[index] as string | undefined : undefined;
@@ -123,6 +124,7 @@ export async function contentPresetFindings(
       }
       if (env.CONTENT_PROSE_VARIANCE_TELEMETRY === "true") {
         proseVariance = addProseVarianceMeasurements(report.gates, proseVariance);
+        proseRhythm = addProseRhythmMeasurements(report.gates, proseRhythm);
       }
       if (assessments !== undefined) {
         if (typeof document !== "object" || document === null || !("route" in document) || typeof document.route !== "string") throw new Error("document route is required for assessments");
@@ -149,7 +151,7 @@ export async function contentPresetFindings(
     return findings;
   } finally {
     if (env.CONTENT_PROSE_VARIANCE_TELEMETRY === "true") {
-      try { console.info(JSON.stringify({ event: "content_prose_variance", status, ...(proseVariance === undefined ? {} : { prose_variance: proseVariance }) })); } catch { /* best-effort telemetry */ }
+      try { console.info(JSON.stringify({ event: "content_prose_variance", status, ...(proseVariance === undefined ? {} : { prose_variance: proseVariance }), ...(proseRhythm === undefined ? {} : { prose_rhythm: proseRhythm }) })); } catch { /* best-effort telemetry */ }
     }
     if (counts) {
       try { console.info(JSON.stringify({ event: "content_preset_selection", status, counts })); } catch { /* best-effort telemetry */ }

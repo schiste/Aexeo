@@ -16,11 +16,28 @@ export function addProseVarianceMeasurements(
 ): { measured_gates: number; list_paragraphs_excluded: number; windows_checked: number } | undefined {
   for (const gate of gates) {
     const excluded = gate.measurements?.list_paragraphs_excluded;
-    if (gate.required_capability !== "classified_paragraphs" || excluded === undefined) continue;
+    if (gate.required_capability !== "classified_paragraphs" || excluded === undefined || gate.measurements?.windows_checked === undefined) continue;
     totals ??= { measured_gates: 0, list_paragraphs_excluded: 0, windows_checked: 0 };
     totals.measured_gates += 1;
     totals.list_paragraphs_excluded += excluded;
     totals.windows_checked += gate.measurements?.windows_checked ?? 0;
+  }
+  return totals;
+}
+
+/** Aggregate measured list-aware rhythm gates without retaining document data. */
+export function addProseRhythmMeasurements(
+  gates: ReadonlyArray<{ required_capability: string; measurements?: Record<string, number> }>,
+  totals?: { measured_gates: number; list_paragraphs_excluded: number; windows_assessed: number },
+): { measured_gates: number; list_paragraphs_excluded: number; windows_assessed: number } | undefined {
+  for (const gate of gates) {
+    const excluded = gate.measurements?.list_paragraphs_excluded;
+    const windows = gate.measurements?.windows_assessed;
+    if (gate.required_capability !== "classified_paragraphs" || excluded === undefined || windows === undefined) continue;
+    totals ??= { measured_gates: 0, list_paragraphs_excluded: 0, windows_assessed: 0 };
+    totals.measured_gates += 1;
+    totals.list_paragraphs_excluded += excluded;
+    totals.windows_assessed += windows;
   }
   return totals;
 }
