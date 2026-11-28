@@ -1513,23 +1513,21 @@ fn verify_host_candidate_projection(
         }
         // Reuse the adapter's UTF-8, ordering, overlap and observation-limit checks.
         let mut paragraph_lengths = None;
-        if object.contains_key("paragraphs") {
-            if let Some(paragraphs) = adapted.context.paragraphs {
-                paragraph_counts.insert(item.entity_id.clone(), paragraphs.len());
-                if needs_paragraph_words || needs_paragraph_chars {
-                    let mut longest_words = 0;
-                    let mut longest_chars = 0;
-                    for paragraph in &paragraphs {
-                        if needs_paragraph_words {
-                            longest_words =
-                                longest_words.max(paragraph.text.split_whitespace().count());
-                        }
-                        if needs_paragraph_chars {
-                            longest_chars = longest_chars.max(paragraph.text.chars().count());
-                        }
+        if let Some(paragraphs) = adapted.context.paragraphs {
+            paragraph_counts.insert(item.entity_id.clone(), paragraphs.len());
+            if needs_paragraph_words || needs_paragraph_chars {
+                let mut longest_words = 0;
+                let mut longest_chars = 0;
+                for paragraph in &paragraphs {
+                    if needs_paragraph_words {
+                        longest_words =
+                            longest_words.max(paragraph.text.split_whitespace().count());
                     }
-                    paragraph_lengths = Some((longest_words, longest_chars));
+                    if needs_paragraph_chars {
+                        longest_chars = longest_chars.max(paragraph.text.chars().count());
+                    }
                 }
+                paragraph_lengths = Some((longest_words, longest_chars));
             }
         }
         for gate in &preset.gates {
