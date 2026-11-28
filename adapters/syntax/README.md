@@ -29,6 +29,16 @@ citation validity, prevent every parser error, or change the original content.
 The Python session’s optional telemetry counts results using this option; it
 does not include the content or citation markers.
 
+To run the optional real-model citation regression, install spaCy and the
+English `en_core_web_sm` 3.8.0 model in an isolated environment, then run
+`AEXEO_TEST_SPACY_EN=1 python3 -m unittest discover -s adapters/syntax -p test_review.py -k real_english_model -v`.
+When explicitly requested, a missing or incompatible model fails the test. The
+normal offline suite skips it. To also test the end-to-end CLI workflow, set
+`AEXEO_TEST_CLI` to an absolute path to the CLI built from the revision under
+test and run with `-k real_` and `AEXEO_TEST_SPACY_EN=1`. The synthetic
+cases check source binding, locations and a known segmentation difference;
+they are not a measure of editorial accuracy or model quality.
+
 Run `python3 -m unittest discover -s adapters/syntax -v` for offline contract tests. For an end-to-end check, explicitly provision a compatible spaCy model and execute the three commands above; the offline tests do not assess parser accuracy.
 
 ## Optional opening part-of-speech review

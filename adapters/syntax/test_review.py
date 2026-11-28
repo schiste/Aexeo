@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,49 @@ class TestSyntaxAdapter(unittest.TestCase):
                 "line": prefix.count("\n") + 1,
                 "column": len(prefix.rsplit("\n", 1)[-1]) + 1,
             })
+
+    @unittest.skipUnless(os.environ.get("AEXEO_TEST_SPACY_EN") == "1", "real spaCy model not requested")
+    def test_real_english_model_preserves_openings_around_numeric_citations(self):
+        # This deliberately requires the documented pinned model when requested.
+        import spacy
+        model = spacy.load("en_core_web_sm")
+        params = {"analysis": "opening_pos", "model": "en_core_web_sm", "model_version": "3.8.0", "language": "en", "min_sentences": "2", "max_tokens": "80"}
+        original = "The report was published. The study continued."
+        cited = "The report was published. [1] The study continued. [2]"
+        baseline = review.evaluate({"text": original}, params, model)[0]
+        raw = review.evaluate({"text": cited}, params, model)[0]
+        masked = review.evaluate({"text": cited}, {**params, "mask_numeric_citations": "true"}, model)[0]
+        self.assertEqual(len(baseline["diagnostics"]), 1)
+        self.assertNotEqual(raw["diagnostics"][0]["message"], baseline["diagnostics"][0]["message"])
+        self.assertEqual(masked["diagnostics"][0]["message"], baseline["diagnostics"][0]["message"])
+        self.assertEqual(masked["diagnostics"][0]["column"], cited.index("The study") + 1)
+        self.assertEqual(masked["input"]["text"], cited)
+
+    @unittest.skipUnless(os.environ.get("AEXEO_TEST_SPACY_EN") == "1" and os.environ.get("AEXEO_TEST_CLI"), "real spaCy model and CLI not requested")
+    def test_real_model_and_cli_citation_workflow(self):
+        cli = os.environ["AEXEO_TEST_CLI"]
+        adapter = Path(review.__file__).resolve().parent
+        text = "The report was published. [1] The study continued. [2]"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content, preset, params = root / "content.txt", root / "preset.toml", root / "params.json"
+            exported, results = root / "input.json", root / "results.json"
+            content.write_text(text, encoding="utf-8")
+            preset.write_text((adapter / "opening-pos-example.toml").read_text(encoding="utf-8") + 'mask_numeric_citations = "true"\n', encoding="utf-8")
+            options = json.loads((adapter / "opening-pos-parameters.json").read_text(encoding="utf-8"))
+            options["mask_numeric_citations"] = "true"
+            params.write_text(json.dumps(options), encoding="utf-8")
+            command = [cli, "content", str(content), "--preset", "test", "--preset-source", f"test={preset}"]
+            source = subprocess.run(command + ["--export-adapter-input"], capture_output=True, text=True, check=True)
+            exported.write_text(source.stdout, encoding="utf-8")
+            provider = subprocess.run([sys.executable, str(adapter / "review.py"), str(exported), str(params), "--text-complete"], capture_output=True, text=True, check=True)
+            results.write_text(provider.stdout, encoding="utf-8")
+            self.assertEqual(json.loads(provider.stdout)[0]["input"], json.loads(source.stdout))
+            report = subprocess.run(command + ["--extension-results", str(results), "--format", "json"], capture_output=True, text=True, check=True)
+            gate = json.loads(report.stdout)["gates"][0]
+            self.assertEqual(gate["status"], "failed")
+            self.assertEqual(gate["findings"][0]["column"], text.index("The study") + 1)
+            self.assertEqual(content.read_text(encoding="utf-8"), text)
 
     def test_opt_in_numeric_citations_are_masked_only_for_analysis(self):
         text = "Été. [12] Second."
