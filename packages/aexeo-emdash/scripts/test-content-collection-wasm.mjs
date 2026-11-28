@@ -475,7 +475,7 @@ tolerance_words=0
 allow_greek_cyrillic_word_boundaries=true
 `;
 for (const text of ["Это один пример. Это второй пример. Это третий пример.", "Αυτό είναι παράδειγμα. Αυτό είναι δεύτερο. Αυτό είναι τρίτο."]) {
-  const document = { route: "/scripts", body: [{ children: [{ _type: "span", text }] }] };
+  const document = { route: "/scripts", title: "Script review", body: [{ children: [{ _type: "span", text }] }] };
   const report = await evaluateContent(document, "workflow", { workflow: scriptPolicy });
   assert.equal(report.gates[0].status, "failed");
   assert.equal(report.gates[0].blocking, false);
