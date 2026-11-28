@@ -627,6 +627,74 @@ def collection_uniqueness_status(projection, field, group):
     return 'failed' if duplicate else 'passed'
 
 
+def validate_host_native_observations(projection):
+    """Validate bounded native annotations without treating them as host provenance."""
+    literal = projection.get('literal_text')
+    if literal is not None:
+        text(literal)
+    links = projection.get('link_destinations')
+    if links is not None:
+        if not isinstance(links, list) or len(links) > 100_000:
+            raise VerificationError('invalid host links')
+        for link in links:
+            text(link)
+    lists = projection.get('lists')
+    if lists is not None:
+        if not isinstance(lists, list) or len(lists) > 100_000:
+            raise VerificationError('invalid host lists')
+        for item in lists:
+            if (not isinstance(item, dict) or set(item) != {'item_count', 'depth'}
+                    or any(type(item[k]) is not int or not 0 <= item[k] <= (1 << 64) - 1
+                           for k in ('item_count', 'depth'))):
+                raise VerificationError('invalid host list')
+    native = projection.get('native_source_map')
+    if native is None:
+        return
+    if (not isinstance(native, dict) or not {'spans'} <= set(native)
+            or set(native) - {'spans', 'heading_paths', 'link_paths', 'list_paths'}):
+        raise VerificationError('invalid native source map')
+    def valid_path(path):
+        if not isinstance(path, list) or not 1 <= len(path) <= 32:
+            return False
+        for part in path:
+            if isinstance(part, str):
+                if not 1 <= len(text(part)) <= 256:
+                    return False
+            elif type(part) is not int or not 0 <= part <= 9_007_199_254_740_991:
+                return False
+        return True
+    for key, observations in (('heading_paths', projection.get('headings')),
+                              ('link_paths', links), ('list_paths', lists)):
+        paths = native.get(key)
+        if paths is not None and (not isinstance(paths, list) or not isinstance(observations, list)
+                                  or len(paths) != len(observations) or len(paths) > 100_000
+                                  or any(path is not None and not valid_path(path) for path in paths)):
+            raise VerificationError('invalid native structure paths')
+    spans = native['spans']
+    if not isinstance(spans, list) or len(spans) > 100_000:
+        raise VerificationError('invalid native spans')
+    projected = text(projection['text'])
+    previous_end = 0
+    for span in spans:
+        if (not isinstance(span, dict) or not {'start', 'end', 'path'} <= set(span)
+                or set(span) - {'start', 'end', 'path', 'utf16_start'}
+                or type(span['start']) is not int or type(span['end']) is not int
+                or span['start'] < previous_end or span['end'] <= span['start']
+                or span['end'] > len(projected) or not valid_path(span['path'])):
+            raise VerificationError('invalid native span')
+        offset = span.get('utf16_start', 0)
+        if type(offset) is not int or not 0 <= offset <= 9_007_199_254_740_991:
+            raise VerificationError('invalid native UTF-16 offset')
+        try:
+            projected[previous_end:span['start']].decode('utf-8')
+            fragment = projected[span['start']:span['end']].decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise VerificationError('invalid native span range') from exc
+        if offset + len(fragment.encode('utf-16-le')) // 2 > 9_007_199_254_740_991:
+            raise VerificationError('invalid native UTF-16 offset')
+        previous_end = span['end']
+
+
 def verify_host_candidate_projection(policy, verdict, after):
     """Recompute a deliberately narrow host profile; reject all other observations."""
     media = 'application/vnd.aexeo.content-adapter+json'
@@ -645,11 +713,12 @@ def verify_host_candidate_projection(policy, verdict, after):
     needs_paragraph_chars = any(gate['kind'] == 'paragraph_character_length' for gate in policy['gates'])
     for item in host:
         projection = parse(item['source'].encode('utf-8'))
-        if (not isinstance(projection, dict) or not {'schema', 'text'} <= set(projection) or not set(projection) <= {'schema', 'text', 'block_ends', 'headings', 'heading_levels', 'paragraphs', 'metadata', 'observed_metadata_fields'}
+        if (not isinstance(projection, dict) or not {'schema', 'text'} <= set(projection) or not set(projection) <= {'schema', 'text', 'block_ends', 'headings', 'heading_levels', 'paragraphs', 'metadata', 'observed_metadata_fields', 'literal_text', 'link_destinations', 'lists', 'native_source_map'}
                 or projection['schema'] != 'aexeo.content-adapter/v1'
                 or not isinstance(projection['text'], str)):
             raise VerificationError('unsupported portable host projection')
         text(projection['text'])
+        validate_host_native_observations(projection)
         metadata = projection.get('metadata')
         if metadata is not None:
             if (not isinstance(metadata, dict) or len(metadata) > 100_000
