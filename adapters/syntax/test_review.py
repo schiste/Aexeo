@@ -122,6 +122,14 @@ class TestSyntaxAdapter(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 review.parameters({**PARAMS, "mask_numeric_citations": value})
 
+    def test_numeric_mask_preserves_reference_link_syntax_and_escapes(self):
+        text = r"See [report][1] and \[2] plus [3]: /target and [4](url). [5]"
+        expected = r"See [report][1] and \[2] plus [3]: /target and [4](url).    "
+        self.assertEqual(review.mask_numeric_citations(text), expected)
+        self.assertEqual(len(review.mask_numeric_citations(text)), len(text))
+        self.assertEqual(review.mask_numeric_citations("![1] [[2]] [3][ref] [4]"), "![1] [[2]] [3][ref]    ")
+        self.assertEqual(review.mask_numeric_citations("[7] \n[8]"), "    \n   ")
+
     def test_citation_masking_telemetry_is_aggregate(self):
         text = "Été. [12] Second."
         model = Model([Sentence(0, 4, 0), Sentence(10, len(text), 2)])

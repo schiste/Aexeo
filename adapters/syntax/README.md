@@ -23,8 +23,12 @@ adapter parameters. The adapter replaces `[12]`-style labels with spaces only
 in the parser input, preserving Unicode character offsets and the original
 text in the bound result. This is an explicit host assumption: standalone
 bracketed numbers may instead be meaningful content, so leave the option unset
-unless that convention is established. Markdown links such as `[12](url)` and
-other marker formats are not masked. This is a heuristic and does not establish
+unless that convention is established. Inline links such as `[12](url)`, compact
+reference links such as `[label][12]`, reference definitions and escaped labels
+are left intact. This is not a Markdown parser: spaced reference labels and
+other ambiguous forms may be masked, so do not enable it for those inputs unless
+the host has separately established that the matched labels are citations.
+Other marker formats are not masked. This heuristic does not establish
 citation validity, prevent every parser error, or change the original content.
 The Python session’s optional telemetry counts results using this option; it
 does not include the content or citation markers.
