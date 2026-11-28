@@ -290,6 +290,18 @@ pub fn builtin_content_presets() -> BTreeMap<String, String> {
             include_str!("../presets/sentence-variance-review.toml").into(),
         ),
         (
+            "prose-rhythm-review".into(),
+            include_str!("../presets/prose-rhythm-review.toml").into(),
+        ),
+        (
+            "prose-asymmetry-review".into(),
+            include_str!("../presets/prose-asymmetry-review.toml").into(),
+        ),
+        (
+            "prose-medium-sentence-pairs-review".into(),
+            include_str!("../presets/prose-medium-sentence-pairs-review.toml").into(),
+        ),
+        (
             "prose-variance-review".into(),
             include_str!("../presets/prose-variance-review.toml").into(),
         ),
@@ -805,6 +817,84 @@ register="standard-b2b"
             assert_eq!(preset.gates.len(), 1, "{name}");
             assert!(!preset.gates[0].blocking(), "{name}");
         }
+    }
+
+    #[test]
+    fn prose_rhythm_starters_override_only_their_matching_style_gate() {
+        let mut sources = builtin_content_presets();
+        for (starter, original, id) in [
+            (
+                "prose-rhythm-review",
+                "sentence-rhythm-review",
+                "editorial.sentence_rhythm",
+            ),
+            (
+                "prose-asymmetry-review",
+                "sentence-asymmetry-review",
+                "editorial.sentence_asymmetry",
+            ),
+            (
+                "prose-medium-sentence-pairs-review",
+                "medium-sentence-pairs-review",
+                "editorial.medium_sentence_pairs",
+            ),
+        ] {
+            let key = format!("composed-{starter}");
+            sources.insert(
+                key.clone(),
+                format!("version=1\nname='composed'\nextends=['{original}', '{starter}']\n"),
+            );
+            let preset = resolve_content_preset(&key, &sources).unwrap();
+            assert_eq!(preset.gates.len(), 1, "{starter}");
+            assert_eq!(preset.gates[0].id(), id);
+            assert!(!preset.gates[0].blocking());
+            assert!(matches!(
+                preset.gates[0],
+                ContentGate::SimilarSentenceLengths {
+                    exclude_list_paragraphs: true,
+                    ..
+                }
+            ));
+            let legacy = resolve_content_preset(original, &sources).unwrap();
+            let mut actual = serde_json::to_value(&preset.gates[0]).unwrap();
+            actual
+                .as_object_mut()
+                .unwrap()
+                .remove("exclude_list_paragraphs");
+            assert_eq!(
+                actual,
+                serde_json::to_value(&legacy.gates[0]).unwrap(),
+                "{starter}"
+            );
+            assert!(matches!(
+                legacy.gates[0],
+                ContentGate::SimilarSentenceLengths {
+                    exclude_list_paragraphs: false,
+                    ..
+                }
+            ));
+        }
+        sources.insert(
+            "news-prose-rhythm".into(),
+            "version=1\nname='news'\nextends=['news-style-en','prose-rhythm-review']\n".into(),
+        );
+        let news = resolve_content_preset("news-prose-rhythm", &sources).unwrap();
+        let rhythm: Vec<_> = news
+            .gates
+            .iter()
+            .filter(|gate| gate.id() == "editorial.sentence_rhythm")
+            .collect();
+        assert_eq!(rhythm.len(), 1);
+        assert!(matches!(
+            rhythm[0],
+            ContentGate::SimilarSentenceLengths {
+                exclude_list_paragraphs: true,
+                run_length: 4,
+                tolerance_words: 2,
+                ..
+            }
+        ));
+        assert!(news.gates.len() > 1);
     }
 
     #[test]
