@@ -243,6 +243,10 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   visible paragraphs. An omitted block can hide a boundary; withhold completeness
   unless the consumer can preserve that boundary, and distinguish unknown from
   an observed empty structure.
+  When an existing gate gains an option requiring this classification, update
+  adapter and incremental projection selection as well as independent verdict
+  verifiers. Test complete and unavailable observations end to end, verify
+  incremental parity, and keep aggregate telemetry distinct across gate kinds.
 - For Markdown source scans over parser text-node slices, test escapes and
   image prefixes at node boundaries against the original source: the parser can
   split away the preceding character. Include code-marked text and verify the
