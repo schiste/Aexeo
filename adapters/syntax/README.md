@@ -17,6 +17,18 @@ Use exactly the same parameter strings in the preset and adapter JSON. Any input
 
 The distance is a normalized, ordered **subtree-edit** cost using dependency and part-of-speech labels, with subtree insertion/deletion and relabeling; it is not general tree-edit distance and is not comparable to another algorithm's threshold. The output points to the second sentence in projected Unicode-scalar coordinates. Whitespace blank lines separate paragraphs. Inputs are read with a 32 MiB JSON limit and a 16 KiB parameter-file limit; output is capped at 32 MiB. Up to 200,000 UTF-8 text bytes, 1,000 sentences, 100 tokens per sentence, and 1,000 findings are allowed; lower token bounds may be set in the preset. No output is published automatically.
 
+For texts where standalone bracketed ASCII numbers are known citation markers,
+set `mask_numeric_citations = "true"` in both the preset gate parameters and
+adapter parameters. The adapter replaces `[12]`-style labels with spaces only
+in the parser input, preserving Unicode character offsets and the original
+text in the bound result. This is an explicit host assumption: standalone
+bracketed numbers may instead be meaningful content, so leave the option unset
+unless that convention is established. Markdown links such as `[12](url)` and
+other marker formats are not masked. This is a heuristic and does not establish
+citation validity, prevent every parser error, or change the original content.
+The Python session’s optional telemetry counts results using this option; it
+does not include the content or citation markers.
+
 Run `python3 -m unittest discover -s adapters/syntax -v` for offline contract tests. For an end-to-end check, explicitly provision a compatible spaCy model and execute the three commands above; the offline tests do not assess parser accuracy.
 
 ## Optional opening part-of-speech review
