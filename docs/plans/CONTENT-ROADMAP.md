@@ -44,7 +44,13 @@ markers in its parser input when explicitly configured, preserving the original
 bound text and Unicode positions. This assumes those markers are citations;
 link labels and other forms are not masked. Offline contract tests cover mixed
 masked and unmasked batch requests. A real-model and representative corpus
-assessment remains necessary before claiming improved accuracy.
+assessment remains necessary before claiming improved accuracy. A real English
+spaCy 3.8.11 / `en_core_web_sm` 3.8.0 regression now exercises a synthetic
+citation example: masking restores the original opening finding and locates it
+in the cited source, while an unmasked control differs. An optional full CLI
+regression also exports the input, invokes the real parser and imports its bound
+finding. These synthetic examples do not establish performance on real articles
+or other models and languages.
 
 The revision loop supports an explicit set of gate IDs for targeted editorial
 repairs while retaining the full report. A selected unavailable gate remains
