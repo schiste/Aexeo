@@ -239,32 +239,38 @@ fn sentence_is_quoted(
 // This counts whitespace-delimited tokens, not grammatical words. It is a
 // review candidate only: a short prefix need not be a framing expression.
 fn short_colon_opening(segment: &str, max_tokens: usize) -> bool {
-    let Some((prefix, tail)) = segment.split_once([':', '：']) else {
-        return false;
-    };
-    let prefix = prefix.trim();
-    let mut tokens = prefix.split_whitespace();
-    let count = tokens.by_ref().take(max_tokens + 1).count();
-    if count == 0 || count > max_tokens || !prefix.chars().any(char::is_alphabetic) {
-        return false;
+    let mut token_count = 0usize;
+    let mut in_token = false;
+    let mut token_start = 0usize;
+    let mut has_letter = false;
+    let mut previous = None;
+    for (offset, ch) in segment.char_indices() {
+        if matches!(ch, ':' | '：') {
+            if token_count > max_tokens {
+                return false;
+            }
+            let tail = &segment[offset + ch.len_utf8()..];
+            let url_scheme = in_token
+                && tail.starts_with("//")
+                && (segment[token_start..offset].eq_ignore_ascii_case("http")
+                    || segment[token_start..offset].eq_ignore_ascii_case("https"));
+            let clock = previous.is_some_and(|c: char| c.is_ascii_digit())
+                && tail.chars().next().is_some_and(|c| c.is_ascii_digit());
+            if token_count > 0 && has_letter && !url_scheme && !clock {
+                return true;
+            }
+        }
+        if ch.is_whitespace() {
+            in_token = false;
+        } else if !in_token {
+            token_count += 1;
+            token_start = offset;
+            in_token = true;
+        }
+        has_letter |= ch.is_alphabetic();
+        previous = Some(ch);
     }
-    // A URL scheme is not a prose colon; numeric clock-like forms are excluded.
-    if tail.starts_with("//")
-        && prefix.split_whitespace().last().is_some_and(|word| {
-            word.eq_ignore_ascii_case("http") || word.eq_ignore_ascii_case("https")
-        })
-    {
-        return false;
-    }
-    if prefix
-        .chars()
-        .next_back()
-        .is_some_and(|ch| ch.is_ascii_digit())
-        && tail.chars().next().is_some_and(|ch| ch.is_ascii_digit())
-    {
-        return false;
-    }
-    true
+    false
 }
 
 /// Whether a fragment identifies a supported reference target. This only
@@ -9180,6 +9186,9 @@ terms = ["bad"]
             assert_eq!(report.status, GateStatus::Failed, "{text}");
             assert_eq!(report.measurements["max_colon_prefix_tokens"], 4);
             assert!(!report.blocking);
+        }
+        for text in ["At 10:30 our goal: act.", "Visit https://x and go: now."] {
+            assert_eq!(evaluate(text).status, GateStatus::Failed, "{text}");
         }
         for text in [
             "A longer opening with five tokens: text.",

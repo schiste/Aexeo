@@ -828,6 +828,45 @@ register="standard-b2b"
     }
 
     #[test]
+    fn short_colon_starter_can_be_composed_and_threshold_overridden() {
+        use crate::content_gate::{ContentContext, ContentInput, ContentParagraph, GateStatus};
+        let mut sources = builtin_content_presets();
+        sources.insert(
+            "custom-colon".into(),
+            "version=1\nname='custom'\nextends=['short-colon-openings-review']\n[[gates]]\nid='editorial.short_colon_opening'\nkind='sentence_opening_terms'\nterms=[]\nrequire_colon=true\nmax_colon_prefix_tokens=3\nmax_per_paragraph=0\nblocking=false\n".into(),
+        );
+        let text = "Our approach is clear: act.";
+        let input = ContentInput {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        let context = ContentContext {
+            paragraphs: Some(vec![ContentParagraph {
+                text: text.into(),
+                line: 1,
+                column: 1,
+            }]),
+            ..Default::default()
+        };
+        for (name, status, limit) in [
+            ("short-colon-openings-review", GateStatus::Failed, 4),
+            ("custom-colon", GateStatus::Passed, 3),
+        ] {
+            let preset = resolve_content_preset(name, &sources).unwrap();
+            assert_eq!(preset.gates.len(), 1);
+            let report = preset
+                .evaluate_with_context(&input, None, None, Some(&context))
+                .unwrap();
+            assert_eq!(report.gates[0].status, status, "{name}");
+            assert_eq!(
+                report.gates[0].measurements["max_colon_prefix_tokens"],
+                limit
+            );
+            assert!(!report.gates[0].blocking);
+        }
+    }
+
+    #[test]
     fn prose_rhythm_starters_override_only_their_matching_style_gate() {
         let mut sources = builtin_content_presets();
         for (starter, original, id) in [
