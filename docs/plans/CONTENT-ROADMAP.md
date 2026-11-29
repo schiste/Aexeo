@@ -191,6 +191,13 @@ publishing 0.9.5 and host-side validation remain open.
     tested package, then repeat revision and candidate audits and retrieve their
     reports through the connected MCP. Verify the actual deployment and rendered
     host separately; no successful report was observed in this probe.
+  - Connected Preview retest, 2026-11-29: revision listing returned the
+    existing evidence-room article revision `01M59ZV24D25M3AW25QC4SEQ8G`, but
+    `audit_revision` again returned `INTERNAL_ERROR` for that revision. No
+    content was changed. The error does not identify the cause or deployed
+    package bytes, and no report or rendered-page assessment was obtained.
+    Installation, host diagnostics and a successful end-to-end retest remain
+    necessary before treating the connected workflow as verified.
   - Release candidate update, 2026-11-28: [#1025](https://github.com/schiste/Aexeo/pull/1025)
     merged the 0.9.8 package version and the composable writing-review presets.
     TypeScript, 428 plugin tests, the real-WASM suite, an isolated installed
