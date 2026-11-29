@@ -12,6 +12,11 @@ description: Use after repo-onboarding or Explore when moving from orientation i
 
 ## Debugging Checklist
 
+- For prose-only sentence gates across adapters, test both complete and missing
+  list classification. In the current HTML projection, list items with
+  explicit paragraph elements can be classified, while bare text directly in
+  list items can leave classification unavailable; expect `not_checked` rather
+  than a pass. A window with too few eligible sentences is also not checked.
 - Load repo-onboarding first if the repository or area is unfamiliar.
 - Run Aethyme Explore on the user task before broad manual search.
 - Verify answer candidates before concluding when trust_policy is not answer-safe.
