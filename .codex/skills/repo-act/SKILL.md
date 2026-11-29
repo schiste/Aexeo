@@ -118,6 +118,9 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   To check build provenance, rebuild the same Git tree in a second worktree
   with a clean output directory and compare archive hashes. A match on one
   machine with shared tooling or caches is not independent attestation.
+  Install dependencies in each clean tree instead of symlinking another tree’s
+  `node_modules`: bundler comments can embed the symlink target path and change
+  the archive hash even when executable code is equivalent.
 - When preparing an installed-package smoke test, stop on any script-generation
   or copy failure, verify the intended script is nonempty, and assert a known
   success marker. A shell can otherwise run an empty script successfully after
