@@ -17,6 +17,9 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   explicit paragraph elements can be classified, while bare text directly in
   list items can leave classification unavailable; expect `not_checked` rather
   than a pass. A window with too few eligible sentences is also not checked.
+- For multilingual sentence delimiters, put a finding after `。`, `！`, `？`
+  and `؟` and assert its exact location in Markdown, HTML and EmDash WASM.
+  A finding count alone can hide a location in the preceding sentence.
 - Load repo-onboarding first if the repository or area is unfamiliar.
 - Run Aethyme Explore on the user task before broad manual search.
 - Verify answer candidates before concluding when trust_policy is not answer-safe.
