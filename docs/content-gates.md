@@ -2084,6 +2084,8 @@ has at most four whitespace-delimited tokens before `:` or `：`. It is a
 language-independent surface scan, not an identification of framing phrases,
 parts of speech or meaning. Languages without spaces can appear as a single
 token; configure and evaluate the heuristic for the actual content and locale.
+The starter treats `.`, `!`, `?`, `。`, `！`, `？` and `؟` as sentence
+boundaries; these punctuation rules are not full linguistic segmentation.
 Legitimate headings, labels and other constructions can be flagged. Review each
 finding; the gate does not rewrite text or establish authorship or quality.
 
@@ -2098,6 +2100,7 @@ kind = "sentence_opening_terms"
 terms = []
 require_colon = true
 max_colon_prefix_tokens = 3
+delimiters = ".!?。！？؟"
 max_per_paragraph = 0
 blocking = false
 ```

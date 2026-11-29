@@ -264,6 +264,11 @@ assert.ok(!JSON.stringify(colonEvents).includes("ambition"));
 const unavailableColon = await evaluateContent({ ...colonDocument, body_capabilities: [] }, "colon", { colon: colonPreset });
 assert.equal(unavailableColon.gates[0].status, "not_checked");
 assert.deepEqual(unavailableColon.gates[0].findings, []);
+for (const [text, expectedOffset] of [["前の文。目標：行動。", 4], ["هل نبدأ؟ هدفنا: العمل.", 9]]) {
+  const multilingual = await evaluateContent({ route: "/colon-locale", title: "Colon", body: [{ children: [{ _type: "span", text }] }] }, "short-colon-openings-review");
+  assert.equal(multilingual.gates[0].status, "failed");
+  assert.equal(multilingual.source_locations[0].utf16_offset, expectedOffset);
+}
 console.log("WASM short colon review preserves source mapping and coverage");
 
 const linkPreset = `version=1
