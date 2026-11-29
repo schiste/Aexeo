@@ -8,6 +8,29 @@ adapters for different content sources, and fast feedback for agents. Source
 and fact checking remain later priorities. A passed preset means its configured
 checks passed; it is not an overall quality score.
 
+## Recent editorial and interoperability status
+
+- [x] [#1123](https://github.com/schiste/Aexeo/pull/1123) adds an opt-in
+  prose-only sentence-opening window, a composable preset and aggregate
+  telemetry. It requires complete adapter-supplied list classification, resets
+  at list paragraphs and leaves missing observations not checked. The Rust
+  workspace, independent Python comparator, CLI Markdown/HTML and freshly built
+  EmDash/WASM tests passed; this is not validation of a deployed package, source
+  factuality or language-specific editorial quality.
+- [x] [#1121](https://github.com/schiste/Aexeo/pull/1121) accepts bounded
+  EmDash projection annotations in Aexeo's candidate checks and independent
+  Python comparator. This checks structural binding, not provenance, freshness
+  or publication permission.
+- [ ] Finish and test the native Aethyme comparator against real EmDash
+  projections ([Aethyme #2094](https://github.com/schiste/Aethyme/pull/2094)).
+  The previously installed comparator rejected a valid annotated projection;
+  a passing simple-projection control did not exercise these annotations.
+- [ ] Verify the native comparator rejects checked list-aware opening and rhythm
+  results when plain text supplies no complete list classification
+  ([Aethyme #2096](https://github.com/schiste/Aethyme/pull/2096)). The fix is
+  a draft; tests and merge are not established by this tracker. Neither a
+  comparator match nor an advisory style pass authorizes publication.
+
 ## Evidence from the Aeptus article
 
 A real EmDash article evaluated with `article-editorial` passed its three gates:
