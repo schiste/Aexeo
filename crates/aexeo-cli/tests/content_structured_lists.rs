@@ -549,3 +549,60 @@ fn prose_rhythm_starters_are_discoverable_and_run_on_markdown_and_html() {
         }
     }
 }
+
+#[test]
+fn mixed_html_list_text_withholds_prose_gates() {
+    let dir = tempfile::tempdir().unwrap();
+    let preset = dir.path().join("preset.toml");
+    fs::write(&preset, "version=1\nname='prose'\n[[gates]]\nid='opening'\nkind='sentence_opening_window'\nopening_words=1\nwindow_size=2\nmax_occurrences=1\nexclude_list_paragraphs=true\nblocking=false\n[[gates]]\nid='rhythm'\nkind='similar_sentence_lengths'\nrun_length=2\ntolerance_words=0\nexclude_list_paragraphs=true\nblocking=false\n[[gates]]\nid='variance'\nkind='prose_sentence_length_variance'\nwindow_size=2\nmin_stddev_words=2\nblocking=false\n").unwrap();
+    let article = dir.path().join("article.html");
+    for (content, unavailable) in [
+        (
+            "<p>Alpha starts. Alpha continues.</p><ul><li><p>Listed text.</p></li></ul><p>Omega ends. Omega rests.</p>",
+            false,
+        ),
+        (
+            "<p>Alpha starts. Alpha continues.</p><ul><li>Direct text.<p>Listed text.</p></li></ul><p>Omega ends. Omega rests.</p>",
+            true,
+        ),
+        (
+            "<p>Alpha starts. Alpha continues.</p><ul><li>Direct text.<ul><li><p>Nested text.</p></li></ul></li></ul><p>Omega ends. Omega rests.</p>",
+            true,
+        ),
+    ] {
+        fs::write(&article, content).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+            .args([
+                "content",
+                article.to_str().unwrap(),
+                "--input-format",
+                "html",
+                "--preset",
+                "custom",
+                "--preset-source",
+                &format!("custom={}", preset.display()),
+                "--format",
+                "json",
+                "--telemetry",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "status={:?} stdout={} stderr={}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        for gate in report["gates"].as_array().unwrap() {
+            if unavailable {
+                assert_eq!(gate["status"], "not_checked", "{}", gate["gate_id"]);
+                assert!(gate["findings"].as_array().unwrap().is_empty());
+            } else {
+                assert_ne!(gate["status"], "not_checked", "{}", gate["gate_id"]);
+            }
+        }
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("Direct text"));
+    }
+}
