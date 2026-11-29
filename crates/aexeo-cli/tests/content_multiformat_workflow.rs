@@ -400,6 +400,55 @@ fn unicode_openings_match_across_markdown_and_html() {
 }
 
 #[test]
+fn prose_opening_windows_match_across_markdown_and_html() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/cross-adapter-prose-openings.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let draft = dir.path().join("draft");
+    let preset = dir.path().join("workflow.toml");
+    fs::write(&preset, fixture["preset"].as_str().unwrap()).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        for format in ["markdown", "html"] {
+            fs::write(&draft, case[format].as_str().unwrap()).unwrap();
+            let (report, telemetry) = evaluate(&draft, &preset, format);
+            let gate = &report["gates"][0];
+            assert_eq!(gate["status"], case["status"], "{} {format}", case["name"]);
+            assert_eq!(
+                gate["measurements"]["list_paragraphs_excluded"], 2,
+                "{} {format}",
+                case["name"]
+            );
+            assert!(!telemetry.to_string().contains("Alpha"));
+            if case["status"] == "failed" {
+                assert_eq!(gate["findings"].as_array().unwrap().len(), 1);
+                let locations = report["source_locations"].as_array().unwrap();
+                assert_eq!(locations.len(), 1);
+                let (line, column) = if format == "markdown" {
+                    (6, 16)
+                } else {
+                    (3, 19)
+                };
+                assert_eq!(locations[0]["line"], line);
+                assert_eq!(locations[0]["column"], column);
+            } else {
+                assert!(gate["findings"].as_array().unwrap().is_empty());
+            }
+        }
+    }
+    // Bare text directly in list items does not supply a complete paragraph
+    // classification in this conservative HTML projection.
+    fs::write(&draft, "<p>Alpha starts. Beta ends.</p><ul><li>Alpha item.</li></ul><p>Alpha returns. Alpha continues.</p>").unwrap();
+    let (unavailable, _) = evaluate(&draft, &preset, "html");
+    assert_eq!(unavailable["gates"][0]["status"], "not_checked");
+    assert!(
+        unavailable["gates"][0]["findings"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn url_sentence_boundaries_match_shared_cross_adapter_cases() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/cross-adapter-urls.json")).unwrap();
