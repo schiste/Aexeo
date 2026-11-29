@@ -714,3 +714,44 @@ fn markdown_html_preserves_independent_composition_unavailability_reason() {
     assert_eq!(telemetry["summary"]["not_checked"], 1);
     assert!(!telemetry.to_string().contains("Text in HTML"));
 }
+
+#[test]
+fn short_colon_opening_starter_reviews_markdown_and_html() {
+    let dir = tempfile::tempdir().unwrap();
+    let draft = dir.path().join("draft");
+    for (format, text, expected_column) in [
+        ("markdown", "Leur ambition est simple : agir.\n", 1),
+        ("html", "<p>Leur ambition est simple : agir.</p>", 4),
+    ] {
+        fs::write(&draft, text).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+            .args([
+                "content",
+                draft.to_str().unwrap(),
+                "--input-format",
+                format,
+                "--preset",
+                "short-colon-openings-review",
+                "--format",
+                "json",
+                "--telemetry",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["gates"][0]["status"], "failed");
+        assert_eq!(report["gates"][0]["blocking"], false);
+        assert_eq!(
+            report["gates"][0]["measurements"]["max_colon_prefix_tokens"],
+            4
+        );
+        assert_eq!(report["source_locations"][0]["line"], 1);
+        assert_eq!(report["source_locations"][0]["column"], expected_column);
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("ambition"));
+    }
+}
