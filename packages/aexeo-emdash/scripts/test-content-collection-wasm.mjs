@@ -541,6 +541,24 @@ assert.deepEqual(unavailableReport.source_locations, []);
 assert.ok(unavailableReport.gates.every((gate) => gate.findings.length === 0));
 console.log("WASM, Markdown and HTML CLI share an editorial fixture");
 
+// The same prose/list boundaries are exercised by the Markdown and HTML CLI.
+const proseOpenings = JSON.parse(await readFile(new URL("../../../crates/aexeo-cli/tests/fixtures/cross-adapter-prose-openings.json", import.meta.url), "utf8"));
+for (const scenario of proseOpenings.cases) {
+  const events = [];
+  const report = await evaluateContent(scenario.document, "workflow", { workflow: proseOpenings.preset }, undefined, event => events.push(event));
+  assert.equal(report.gates[0].status, scenario.status, scenario.name);
+  assert.equal(report.gates[0].measurements.list_paragraphs_excluded, 2, scenario.name);
+  assert.equal(report.gates[0].findings.length, scenario.status === "failed" ? 1 : 0, scenario.name);
+  if (scenario.status === "failed") {
+    assert.equal(report.source_locations.length, 1);
+    assert.deepEqual(report.source_locations[0], { gate_id: "prose", finding_index: 0, block_index: 3, span_index: 0, utf16_offset: 15 });
+  }
+  assert.ok(!JSON.stringify(events).includes("Alpha"));
+}
+const unobservedProseLists = await evaluateContent({ ...proseOpenings.cases[0].document, list_structure_complete: false }, "workflow", { workflow: proseOpenings.preset });
+assert.equal(unobservedProseLists.gates[0].status, "not_checked");
+console.log("WASM prose opening windows match shared CLI list cases");
+
 // Shared with the CLI integration test: deterministic threshold across adapters.
 const varianceFixture = JSON.parse(await readFile(new URL("../../../crates/aexeo-cli/tests/fixtures/cross-adapter-variance.json", import.meta.url), "utf8"));
 const varianceReport = await evaluateContent(varianceFixture.document, "cross", { cross: varianceFixture.preset });
