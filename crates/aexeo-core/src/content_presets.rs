@@ -266,6 +266,10 @@ pub fn builtin_content_presets() -> BTreeMap<String, String> {
             include_str!("../presets/inline-triples-fr.toml").into(),
         ),
         (
+            "short-colon-openings-review".into(),
+            include_str!("../presets/short-colon-openings-review.toml").into(),
+        ),
+        (
             "framing-colon-review-en".into(),
             include_str!("../presets/framing-colon-review-en.toml").into(),
         ),

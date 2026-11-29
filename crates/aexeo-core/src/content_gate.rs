@@ -236,6 +236,37 @@ fn sentence_is_quoted(
             .any(|ch| matches!(ch, '"' | '«' | '»' | '“' | '”' | '‘'))
 }
 
+// This counts whitespace-delimited tokens, not grammatical words. It is a
+// review candidate only: a short prefix need not be a framing expression.
+fn short_colon_opening(segment: &str, max_tokens: usize) -> bool {
+    let Some((prefix, tail)) = segment.split_once([':', '：']) else {
+        return false;
+    };
+    let prefix = prefix.trim();
+    let mut tokens = prefix.split_whitespace();
+    let count = tokens.by_ref().take(max_tokens + 1).count();
+    if count == 0 || count > max_tokens || !prefix.chars().any(char::is_alphabetic) {
+        return false;
+    }
+    // A URL scheme is not a prose colon; numeric clock-like forms are excluded.
+    if tail.starts_with("//")
+        && prefix.split_whitespace().last().is_some_and(|word| {
+            word.eq_ignore_ascii_case("http") || word.eq_ignore_ascii_case("https")
+        })
+    {
+        return false;
+    }
+    if prefix
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_ascii_digit())
+        && tail.chars().next().is_some_and(|ch| ch.is_ascii_digit())
+    {
+        return false;
+    }
+    true
+}
+
 /// Whether a fragment identifies a supported reference target. This only
 /// recognizes target conventions; it does not establish that the source exists.
 pub fn numeric_reference_destination(href: &str) -> bool {
@@ -702,6 +733,9 @@ pub enum ContentGate {
         /// Match an opening only when its configured text is followed by a colon.
         #[serde(default, skip_serializing_if = "is_false")]
         require_colon: bool,
+        /// Review short whitespace-token prefixes before a colon instead of configured terms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_colon_prefix_tokens: Option<usize>,
         #[serde(default)]
         max_per_paragraph: usize,
         #[serde(default = "default_sentence_delimiters")]
@@ -1368,6 +1402,12 @@ fn editorial_suggestion(gate: &ContentGate) -> Option<&'static str> {
         }
         ContentGate::RepeatedPunctuation { .. } => Some(
             "Review punctuation in context; retain it when it serves the author's meaning or voice.",
+        ),
+        ContentGate::SentenceOpeningTerms {
+            max_colon_prefix_tokens: Some(_),
+            ..
+        } => Some(
+            "Review this colon opening in context; retain it if it fits the meaning and voice.",
         ),
         ContentGate::SentenceOpeningTerms { .. } => Some(
             "Review the connective in context; retain it when it conveys a meaningful relationship.",
@@ -2175,8 +2215,15 @@ impl ContentPreset {
                     );
                 }
                 ContentGate::SentenceOpeningTerms {
-                    terms, delimiters, ..
-                } if terms.is_empty()
+                    terms,
+                    delimiters,
+                    require_colon,
+                    max_colon_prefix_tokens,
+                    ..
+                } if (terms.is_empty() && max_colon_prefix_tokens.is_none())
+                    || (max_colon_prefix_tokens.is_some()
+                        && (!terms.is_empty() || !require_colon))
+                    || max_colon_prefix_tokens.is_some_and(|limit| !(1..=16).contains(&limit))
                     || terms.len() > 128
                     || delimiters.is_empty()
                     || terms.iter().any(|term| {
@@ -2187,7 +2234,7 @@ impl ContentPreset {
                     }) =>
                 {
                     bail!(
-                        "sentence opening terms need 1 to 128 nonempty bounded terms and delimiters for {}",
+                        "sentence openings need bounded terms or an exclusive 1 to 16 token colon prefix with require_colon and delimiters for {}",
                         gate.id()
                     );
                 }
@@ -3962,12 +4009,16 @@ impl ContentPreset {
                 ContentGate::SentenceOpeningTerms {
                     terms,
                     require_colon,
+                    max_colon_prefix_tokens,
                     max_per_paragraph,
                     delimiters,
                     abbreviations,
                     ..
                 } => {
                     measurements.insert("max_per_paragraph".into(), *max_per_paragraph);
+                    if let Some(limit) = max_colon_prefix_tokens {
+                        measurements.insert("max_colon_prefix_tokens".into(), *limit);
+                    }
                     if let Some(paragraphs) =
                         context.and_then(|context| context.paragraphs.as_ref())
                     {
@@ -4003,29 +4054,38 @@ impl ContentPreset {
                                     if segment.starts_with(['"', '\'', '«', '“', '‘']) {
                                         return;
                                     }
-                                    let folded: String =
-                                        segment.nfc().flat_map(char::to_lowercase).nfc().collect();
-                                    if normalized.iter().any(|term| {
-                                        folded.strip_prefix(term).is_some_and(|tail| {
-                                            if *require_colon {
-                                                tail.trim_start().starts_with(':')
-                                            } else {
-                                                tail.chars().next().is_none_or(|ch| {
-                                                    !ch.is_alphanumeric() && ch != '_'
-                                                })
-                                            }
+                                    let matched = if let Some(limit) = max_colon_prefix_tokens {
+                                        short_colon_opening(segment, *limit)
+                                    } else {
+                                        let folded: String = segment
+                                            .nfc()
+                                            .flat_map(char::to_lowercase)
+                                            .nfc()
+                                            .collect();
+                                        normalized.iter().any(|term| {
+                                            folded.strip_prefix(term).is_some_and(|tail| {
+                                                if *require_colon {
+                                                    tail.trim_start().starts_with(':')
+                                                } else {
+                                                    tail.chars().next().is_none_or(|ch| {
+                                                        !ch.is_alphanumeric() && ch != '_'
+                                                    })
+                                                }
+                                            })
                                         })
-                                    }) {
+                                    };
+                                    if matched {
                                         matches += 1;
                                         in_paragraph += 1;
                                         if in_paragraph > *max_per_paragraph {
-                                            emit(
+                                            let message = if max_colon_prefix_tokens.is_some() {
+                                                "A short opening is followed by a colon; review it in context".to_string()
+                                            } else {
                                                 format!(
                                                     "Configured sentence-opening expression occurs {in_paragraph} times in this paragraph; review the wording in context"
-                                                ),
-                                                line,
-                                                column,
-                                            );
+                                                )
+                                            };
+                                            emit(message, line, column);
                                         }
                                     }
                                 },
@@ -9087,6 +9147,63 @@ terms = ["bad"]
             .gates[0];
         assert_eq!(gate.status, GateStatus::Failed);
         assert_eq!(gate.measurements["windows_assessed"], 1);
+    }
+
+    #[test]
+    fn short_colon_openings_are_configurable_advisory_candidates() {
+        let preset = ContentPreset::from_toml("version=1\nname='t'\n[[gates]]\nid='colon'\nkind='sentence_opening_terms'\nterms=[]\nrequire_colon=true\nmax_colon_prefix_tokens=4\n").unwrap();
+        let input = ContentInput {
+            text: Some(String::new()),
+            ..Default::default()
+        };
+        let evaluate = |text: &str| {
+            let context = ContentContext {
+                paragraphs: Some(vec![ContentParagraph {
+                    text: text.into(),
+                    line: 1,
+                    column: 1,
+                }]),
+                ..Default::default()
+            };
+            preset
+                .evaluate_with_context(&input, None, None, Some(&context))
+                .unwrap()
+                .gates
+                .remove(0)
+        };
+        for text in [
+            "Leur ambition est simple : agir.",
+            "Our approach is clear: act.",
+            "私たちの目標：行動する。",
+        ] {
+            let report = evaluate(text);
+            assert_eq!(report.status, GateStatus::Failed, "{text}");
+            assert_eq!(report.measurements["max_colon_prefix_tokens"], 4);
+            assert!(!report.blocking);
+        }
+        for text in [
+            "A longer opening with five tokens: text.",
+            "Visit https://example.org/path for details.",
+            "At 10:30 we begin.",
+            "He wrote \"Mission: complete\" yesterday.",
+            "No colon here.",
+        ] {
+            assert_eq!(evaluate(text).status, GateStatus::Passed, "{text}");
+        }
+        let no_context = preset.evaluate(&input).unwrap();
+        assert_eq!(no_context.gates[0].status, GateStatus::NotChecked);
+        for extra in [
+            "max_colon_prefix_tokens=0\nrequire_colon=true\nterms=[]",
+            "max_colon_prefix_tokens=17\nrequire_colon=true\nterms=[]",
+            "max_colon_prefix_tokens=4\nrequire_colon=false\nterms=[]",
+            "max_colon_prefix_tokens=4\nrequire_colon=true\nterms=['x']",
+            "terms=[]",
+        ] {
+            let policy = format!(
+                "version=1\nname='t'\n[[gates]]\nid='x'\nkind='sentence_opening_terms'\n{extra}\n"
+            );
+            assert!(ContentPreset::from_toml(&policy).is_err(), "{extra}");
+        }
     }
 
     #[test]

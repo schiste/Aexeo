@@ -2077,6 +2077,41 @@ and French phrases are illustrative, not universal bans; review each finding
 in context. When `require_colon` is absent, previous opening-term behavior is
 unchanged. Rust callers constructing this variant must supply the new field.
 
+### Short colon-opening candidates
+
+The opt-in `short-colon-openings-review` preset flags a sentence whose opening
+has at most four whitespace-delimited tokens before `:` or `：`. It is a
+language-independent surface scan, not an identification of framing phrases,
+parts of speech or meaning. Languages without spaces can appear as a single
+token; configure and evaluate the heuristic for the actual content and locale.
+Legitimate headings, labels and other constructions can be flagged. Review each
+finding; the gate does not rewrite text or establish authorship or quality.
+
+To choose a different limit, define or extend a preset with a gate such as:
+
+```toml
+version = 1
+name = "Short openings"
+[[gates]]
+id = "editorial.short_colon_opening"
+kind = "sentence_opening_terms"
+terms = []
+require_colon = true
+max_colon_prefix_tokens = 3
+max_per_paragraph = 0
+blocking = false
+```
+
+The token limit must be between 1 and 16. This mode requires an empty `terms`
+array and `require_colon = true`; configured term matching remains a separate
+mode. Quoted sentences are skipped. Recognized HTTP(S) schemes and ASCII
+clock-like digit pairs are excluded, but other non-prose uses can be reported.
+Unavailable paragraphs remain `not_checked`; static HTML and adapter projections
+only describe observed content. The measurement records the effective token
+limit. Adding this optional field changes Rust source compatibility for callers
+that construct `ContentGate::SentenceOpeningTerms` with exhaustive struct
+literals; serialized older policies keep their existing behavior.
+
 ### Adjacent sentence length review
 
 The optional `sentence-asymmetry-review` preset compares adjacent eligible

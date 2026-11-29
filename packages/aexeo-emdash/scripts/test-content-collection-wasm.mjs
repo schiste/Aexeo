@@ -242,6 +242,30 @@ for (const gate of incompleteStyle.gates) {
 }
 console.log("WASM style gates honor source locations and incomplete content");
 
+const colonPreset = `version=1
+name="colon"
+[[gates]]
+id="colon"
+kind="sentence_opening_terms"
+terms=[]
+require_colon=true
+max_colon_prefix_tokens=4
+max_per_paragraph=0
+blocking=false
+`;
+const colonDocument = { route: "/colon", title: "Colon", body: [{ children: [{ _type: "span", text: "Leur ambition est simple : agir." }] }] };
+const colonEvents = [];
+const colonReport = await evaluateContent(colonDocument, "colon", { colon: colonPreset }, undefined, (event) => colonEvents.push(event));
+assert.equal(colonReport.gates[0].status, "failed");
+assert.equal(colonReport.gates[0].blocking, false);
+assert.equal(colonReport.gates[0].measurements.max_colon_prefix_tokens, 4);
+assert.equal(colonReport.source_mapping.mapped, 1);
+assert.ok(!JSON.stringify(colonEvents).includes("ambition"));
+const unavailableColon = await evaluateContent({ ...colonDocument, body_capabilities: [] }, "colon", { colon: colonPreset });
+assert.equal(unavailableColon.gates[0].status, "not_checked");
+assert.deepEqual(unavailableColon.gates[0].findings, []);
+console.log("WASM short colon review preserves source mapping and coverage");
+
 const linkPreset = `version=1
 name="links"
 [[gates]]

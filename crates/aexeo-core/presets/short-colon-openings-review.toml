@@ -1,0 +1,11 @@
+version = 1
+name = "Short colon openings review"
+
+[[gates]]
+id = "editorial.short_colon_opening"
+kind = "sentence_opening_terms"
+terms = []
+require_colon = true
+max_colon_prefix_tokens = 4
+max_per_paragraph = 0
+blocking = false
