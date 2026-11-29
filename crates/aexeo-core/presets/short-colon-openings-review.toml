@@ -7,5 +7,6 @@ kind = "sentence_opening_terms"
 terms = []
 require_colon = true
 max_colon_prefix_tokens = 4
+delimiters = ".!?。！？؟"
 max_per_paragraph = 0
 blocking = false

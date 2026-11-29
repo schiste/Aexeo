@@ -722,6 +722,13 @@ fn short_colon_opening_starter_reviews_markdown_and_html() {
     for (format, text, expected_column) in [
         ("markdown", "Leur ambition est simple : agir.\n", 1),
         ("html", "<p>Leur ambition est simple : agir.</p>", 4),
+        ("markdown", "前の文。目標：行動。", 5),
+        ("html", "<p>前の文。目標：行動。</p>", 8),
+        ("markdown", "前文！目標：行動。", 4),
+        ("markdown", "前文？目標：行動。", 4),
+        ("markdown", "one two three four five。目標：行動。", 25),
+        ("markdown", "هل نبدأ؟ هدفنا: العمل.", 10),
+        ("html", "<p>هل نبدأ؟ هدفنا: العمل.</p>", 13),
     ] {
         fs::write(&draft, text).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
@@ -752,6 +759,8 @@ fn short_colon_opening_starter_reviews_markdown_and_html() {
         );
         assert_eq!(report["source_locations"][0]["line"], 1);
         assert_eq!(report["source_locations"][0]["column"], expected_column);
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("ambition"));
+        for private_text in ["ambition", "目標", "هدفنا"] {
+            assert!(!String::from_utf8_lossy(&output.stderr).contains(private_text));
+        }
     }
 }
