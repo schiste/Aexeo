@@ -32,6 +32,10 @@ description: Use after repo-onboarding or Explore when moving from orientation i
 - When an adapter is distributed as a standalone archive, run its tests from
   an extracted archive. Keep cross-adapter checks in the whole-repository
   release suite unless every required fixture is shipped in that archive.
+- When comparing npm archive builds, install dependencies in each clean tree;
+  a symlinked `node_modules` can put its target path in bundler comments and
+  change the archive hash. Matching hashes on one machine are not independent
+  attestation.
 - Inspect caution zones before changing generated or vendored areas.
 - For parser-backed sentence comparisons, test paragraph separators included in
   the preceding or following sentence span, not only between spans. Confirm
