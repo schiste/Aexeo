@@ -32,6 +32,37 @@ adapter that cannot supply paragraph observations reports the check as
 `not_checked`. Choose it in `contentPreset.name` or compose it with other
 presets in a project-specific preset.
 
+## Composable writing review
+
+Writing checks are opt-in. `writing-review`, `writing-review-en` and
+`writing-review-fr` are advisory starters; configure `contentPreset` for the
+appropriate collections and locales. The optional `short-colon-openings-review`
+preset identifies short prefixes before a colon for editorial review. It counts
+whitespace-delimited tokens, not grammatical words; languages without spaces
+and legitimate labels need particular care. These checks do not establish facts,
+authorship, idiomatic translation or readiness to publish.
+
+A project preset can compose starters and be supplied to the configured plugin:
+
+```js
+aexeoPlugin({
+  contentPreset: {
+    name: "french-copy-review",
+    collections: ["blog_posts"],
+    sources: {
+      "french-copy-review": `version = 1
+name = "French copy review"
+extends = ["writing-review-fr", "short-colon-openings-review"]`,
+    },
+  },
+})
+```
+
+Use this only for the intended French collection or select it by locale as
+shown below. Review each finding in context. A non-blocking gate may fail or be
+`not_checked` while the overall invocation succeeds; inspect its status and
+reason. Customize thresholds and delimiters for the actual content.
+
 ## Language-specific content presets
 
 The configured plugin can select different presets for languages within the same
