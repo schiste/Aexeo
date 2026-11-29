@@ -192,6 +192,7 @@ fn html_content_with_literal_markdown_option(
     let mut heading_levels = Vec::new();
     let mut ranges = Vec::new();
     let mut list_item_depth = 0usize;
+    let mut paragraph_depth = 0usize;
     let mut unrepresented_list_item = false;
     let mut block_ends = Vec::new();
     let mut destinations = Vec::new();
@@ -210,6 +211,7 @@ fn html_content_with_literal_markdown_option(
                 }
                 if paragraph {
                     ranges.push((start, text.len(), in_list_item));
+                    paragraph_depth -= 1;
                 }
                 block_ends.push(text.len());
                 text.push('\n');
@@ -230,7 +232,16 @@ fn html_content_with_literal_markdown_option(
                     continue;
                 }
                 match &node.data {
-                    NodeData::Text { contents } => text.push_str(&contents.borrow()),
+                    NodeData::Text { contents } => {
+                        let contents = contents.borrow();
+                        if list_item_depth > 0
+                            && paragraph_depth == 0
+                            && !contents.trim().is_empty()
+                        {
+                            unrepresented_list_item = true;
+                        }
+                        text.push_str(&contents);
+                    }
                     NodeData::Element { name, attrs, .. } => {
                         let tag = name.local.as_ref();
                         if observe_literal_links
@@ -260,6 +271,12 @@ fn html_content_with_literal_markdown_option(
                             && let Some(label) = reference_label(&node)
                             && crate::content_gate::numeric_reference_marker(&href.value, &label)
                         {
+                            if list_item_depth > 0
+                                && paragraph_depth == 0
+                                && !label.trim().is_empty()
+                            {
+                                unrepresented_list_item = true;
+                            }
                             literal_projection.push_masked(&mut text, &label);
                             continue;
                         }
@@ -267,6 +284,12 @@ fn html_content_with_literal_markdown_option(
                             && let Some(alt) =
                                 attrs.iter().find(|attr| attr.name.local.as_ref() == "alt")
                         {
+                            if list_item_depth > 0
+                                && paragraph_depth == 0
+                                && !alt.value.trim().is_empty()
+                            {
+                                unrepresented_list_item = true;
+                            }
                             let start = text.len();
                             text.push_str(&alt.value);
                             if observe_literal_links {
@@ -286,6 +309,9 @@ fn html_content_with_literal_markdown_option(
                             _ => None,
                         };
                         let paragraph = tag == "p";
+                        if paragraph {
+                            paragraph_depth += 1;
+                        }
                         if tag != "br" && crate::site::markup::tag_breaks_text(tag) {
                             if !text.is_empty() && !text.ends_with('\n') {
                                 text.push('\n');
@@ -1454,6 +1480,30 @@ mod tests {
         .unwrap();
         assert_eq!(inside_list, None);
     }
+    #[test]
+    fn paragraph_membership_withholds_mixed_unrepresented_list_content() {
+        use super::*;
+        for source in [
+            "<ul><li>Direct text.<p>Represented.</p></li></ul>",
+            "<ul><li><p>Represented.</p>Trailing text.</li></ul>",
+            "<ul><li>Parent text.<ul><li><p>Nested.</p></li></ul></li></ul>",
+            "<ul><li><img alt='Unrepresented'><p>Represented.</p></li></ul>",
+            "<ul><li><a href='#cite_note-1'>[1]</a><p>Represented.</p></li></ul>",
+        ] {
+            let (_, _, items) =
+                html_content_with_paragraph_list_items("x", source, HtmlContentScope::Document)
+                    .unwrap();
+            assert_eq!(items, None, "{source}");
+        }
+        let (_, _, items) = html_content_with_paragraph_list_items(
+            "x",
+            "<ul><li> \n <p>First.</p> \n <ul><li><p>Nested.</p></li></ul></li></ul>",
+            HtmlContentScope::Document,
+        )
+        .unwrap();
+        assert_eq!(items, Some(vec![true, true]));
+    }
+
     use super::*;
 
     #[test]
