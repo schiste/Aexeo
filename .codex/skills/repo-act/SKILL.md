@@ -235,9 +235,11 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   EmDash projections where applicable. For token recognition, also test tokens
   beginning immediately after adjacent or duplicate block boundaries and tokens
   split across Portable Text spans; check punctuation and mapped positions in
-  Markdown, HTML and rebuilt WASM where those adapters apply. For URLs inside
-  prose, test lowercase, uppercase and mixed-case HTTP(S) schemes, malformed
-  or embedded non-URLs, and the next sentence's position; link parsing and
+  Markdown, HTML and rebuilt WASM where those adapters apply. For multilingual
+  sentence delimiters, put a finding after `。`, `！`, `？` and `؟`; assert its
+  exact source position because a finding count alone can hide a wrong sentence.
+  For URLs inside prose, test lowercase, uppercase and mixed-case HTTP(S)
+  schemes, malformed or embedded non-URLs, and the next sentence's position; link parsing and
   sentence segmentation may use different recognizers.
 - For parser-backed sentence comparisons, test paragraph separators included in
   the preceding or following sentence span, not only between spans. Confirm
