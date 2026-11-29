@@ -6,6 +6,9 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [0.9.11]
 
+- Add an opt-in short-colon opening review with a configurable token limit and multilingual sentence punctuation. It is an advisory surface heuristic and does not identify authorship or quality.
+- Offer prose-only rhythm and repeated-opening starters that can exclude observed list items. Incomplete list classification remains not checked. Add optional whitespace-based Greek and Cyrillic opening support.
+- Preserve unavailable results when rhythm windows cannot be evaluated, and carry bounded host annotations through experimental candidate verification without claiming host provenance or publication authorization.
 - Allow explicitly installed, revision-specific and candidate-specific custom gate providers for configured CMS audits. Candidate results require the candidate digest and projected input; host trust, freshness and publication remain separate responsibilities.
 - Treat malformed persisted body and capability shapes as unavailable instead of reporting complete coverage or throwing.
 - Improve sentence boundary handling after URL paths for supported non-ASCII punctuation in the bundled WASM engine.
