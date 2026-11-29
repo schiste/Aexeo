@@ -1,0 +1,201 @@
+{
+  "preset": "version=1\nname='workflow'\n[[gates]]\nid='prose'\nkind='sentence_opening_window'\nopening_words=1\nwindow_size=2\nmax_occurrences=1\nwindow_across_paragraphs=true\nexclude_list_paragraphs=true\nblocking=false\n",
+  "cases": [
+    {
+      "name": "list separates windows",
+      "markdown": "Alpha starts. Beta ends.\n\n- Alpha item.\n- Alpha example.\n\nAlpha returns. Gamma closes.\n",
+      "html": "<p>Alpha starts. Beta ends.</p>\n<ul><li><p>Alpha item.</p></li><li><p>Alpha example.</p></li></ul>\n<p>Alpha returns. Gamma closes.</p>\n",
+      "document": {
+        "route": "/opening-parity",
+        "title": "Example",
+        "list_structure_complete": true,
+        "body": [
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha starts. Beta ends."
+              }
+            ]
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha item."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha example."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha returns. Gamma closes."
+              }
+            ]
+          }
+        ]
+      },
+      "status": "passed"
+    },
+    {
+      "name": "repetition after list",
+      "markdown": "Alpha starts. Beta ends.\n\n- Alpha item.\n- Alpha example.\n\nAlpha returns. Alpha continues.\n",
+      "html": "<p>Alpha starts. Beta ends.</p>\n<ul><li><p>Alpha item.</p></li><li><p>Alpha example.</p></li></ul>\n<p>Alpha returns. Alpha continues.</p>\n",
+      "document": {
+        "route": "/opening-parity",
+        "title": "Example",
+        "list_structure_complete": true,
+        "body": [
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha starts. Beta ends."
+              }
+            ]
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha item."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha example."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha returns. Alpha continues."
+              }
+            ]
+          }
+        ]
+      },
+      "status": "failed"
+    },
+    {
+      "name": "list-only repetition",
+      "markdown": "Opening starts. Other ends.\n\n- Alpha item.\n- Alpha example.\n\nClosing returns. Other continues.\n",
+      "html": "<p>Opening starts. Other ends.</p>\n<ul><li><p>Alpha item.</p></li><li><p>Alpha example.</p></li></ul>\n<p>Closing returns. Other continues.</p>\n",
+      "document": {
+        "route": "/opening-parity",
+        "title": "Example",
+        "list_structure_complete": true,
+        "body": [
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Opening starts. Other ends."
+              }
+            ]
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha item."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha example."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Closing returns. Other continues."
+              }
+            ]
+          }
+        ]
+      },
+      "status": "passed"
+    },
+    {
+      "name": "insufficient windows",
+      "markdown": "Alpha starts.\n\n- Alpha item.\n- Alpha example.\n\nAlpha returns.\n",
+      "html": "<p>Alpha starts.</p>\n<ul><li><p>Alpha item.</p></li><li><p>Alpha example.</p></li></ul>\n<p>Alpha returns.</p>\n",
+      "document": {
+        "route": "/opening-parity",
+        "title": "Example",
+        "list_structure_complete": true,
+        "body": [
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha starts."
+              }
+            ]
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha item."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha example."
+              }
+            ],
+            "listItem": "bullet",
+            "level": 1
+          },
+          {
+            "children": [
+              {
+                "_type": "span",
+                "text": "Alpha returns."
+              }
+            ]
+          }
+        ]
+      },
+      "status": "not_checked"
+    }
+  ]
+}
