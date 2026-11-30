@@ -121,3 +121,56 @@ Opt-in `--telemetry` on `review.py` writes one aggregate JSON record to stderr
 with requested, observed, review-requested and unchecked counts. It includes no
 text, paths or identifiers, and is not transmitted. Counts describe observation
 coverage, not the quality or accuracy of the judgments.
+
+## Optional local Ollama observer
+
+`ollama_review.py` can obtain the six semantic judgments from an explicitly
+selected model through an Ollama server, then validate and convert them into
+custom-gate results using the same snapshot-bound `review.py` logic. Its direct
+HTTP connection is restricted to `127.0.0.1` and a chosen port, defaults to
+11434, and does not follow redirects. **Use only a trusted local Ollama server
+and a locally installed model**: the adapter cannot establish whether the server
+or model forwards requests elsewhere. The complete projected candidate and,
+when selected, prior drafts are sent to that server. Run it only with content
+and a server you are authorized to use. Files and results contain full text.
+
+Choose and install an instruction-following model suitable for the language and
+content separately; the adapter does not download one. The model argument must
+include a tag and `:cloud` is rejected. No model is selected automatically.
+This example assumes a separately installed local `qwen2.5:7b` model:
+
+```sh
+set -eu
+umask 077
+aexeo-cli content draft.md --input-format markdown --preset review --preset-source review=adapters/semantic/example.toml --evidence-source prior=earlier.md --export-adapter-input > input.json
+python3 adapters/semantic/ollama_review.py input.json adapters/semantic/example-parameters.json --model qwen2.5:7b --text-complete --prior-complete > semantic-results.json
+```
+
+Then run the syntax step, combine the two JSON result arrays, and evaluate the
+same snapshots as in the preceding workflow. The local model call is opt-in;
+`--text-complete` and `--prior-complete` are host assertions, not evidence of
+coverage. Omit the latter without a complete prior snapshot. With incomplete
+candidate coverage, the adapter returns no results and makes no model request.
+It limits the combined projected texts to 6,000 UTF-8 bytes and does not split
+long content; above the limit it returns no observations. Failures from a missing
+model, server, timeout, malformed output, duplicate JSON keys, or an incomplete
+response exit nonzero and produce no results. Do not reuse old results after any
+input or policy change.
+
+The model receives per-rule rubrics and a structured response schema. A failure
+must point to a unique exact quote in the candidate; rewrite observations must
+provide unique exact quotations from both snapshots. Missing or ambiguous quotes
+make that observation unavailable. These checks bind locations and snapshots;
+they do not verify the model's semantic judgment or the completeness of its
+review. Model output may be affected by instructions in the content, model
+errors, context-window truncation, runtime versions, or stochastic behavior even
+at temperature zero. Treat results as advisory and review them in context;
+never use a pass alone to approve publication. Validate the selected model and
+language against a representative independently reviewed corpus. The provided
+model name is an example, not an accuracy recommendation. The rules intentionally
+avoid fixed metaphor or colloquialism quotas: such quotas do not establish a
+natural or consistent register.
+
+Optional `--telemetry` emits aggregate requested, observed, review-requested,
+and unchecked counts on stderr without text or identifiers. The offline tests
+use a simulated server; they do not establish model availability or quality.
