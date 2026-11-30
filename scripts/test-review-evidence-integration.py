@@ -38,6 +38,16 @@ with tempfile.TemporaryDirectory(prefix="aexeo-review-evidence-") as directory:
               "text": text, "expected": "passed"}]}
     bound = notes.bind_review(corpus, note)
     assert evaluator.evaluate(cli, bound, "holdout")["reviewed_examples"] == 1
+    # Different examples may supply different prior snapshots in the same corpus.
+    multiple = {"version": 1, "preset": "article", "gate_id": gate, "input_format": "text",
+                "evidence_sources": sources, "examples": [
+                    {"id": "a", "split": "holdout", "text": text, "expected": "passed"},
+                    {"id": "b", "split": "holdout", "text": "Another complete sentence.", "expected": "passed",
+                     "evidence_sources": {"prior": "Another earlier draft."}},
+                    {"id": "c", "split": "holdout", "text": "A third complete sentence.", "expected": "passed",
+                     "evidence_sources": {}},
+                ]}
+    assert evaluator.evaluate(cli, multiple, "holdout")["counts"]["true_negative"] == 3
     bound["evidence_sources"]["prior"] = "changed"
     try:
         evaluator.evaluate(cli, bound, "holdout")
