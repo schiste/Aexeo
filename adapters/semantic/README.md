@@ -1,8 +1,10 @@
 # Explicit semantic editorial observations
 
-This optional local adapter converts **supplied human or model judgments** into
-Aexeo custom-gate results. It does not generate judgments, classify idioms or
-prove meaning. A successful check means the specified observer judged the exact
+The optional `review.py` adapter converts **supplied human or model judgments**
+into Aexeo custom-gate results. It does not generate judgments, classify idioms
+or prove meaning. The optional `ollama_review.py` observer described below can
+obtain judgments from a user-selected local model and pass them through the same
+validation. A successful check means the specified observer judged the exact
 supplied snapshot acceptable; it does not prove accuracy, style quality,
 translation quality, authorship or fitness for publication. Reviewers and host
 applications must establish provenance, trust, coverage, locale and model
@@ -40,8 +42,9 @@ source, register, or semantic evidence is insufficient. The suggested rubric is:
   abstractions with concrete wording or direct actions. The configured minimum
   is applied to those pairs after range and non-overlap validation.
 
-The host must supply these judgments through its own reviewer or model; this
-adapter does not call a model or compare factual sources. Literal term checks
+The host may supply these judgments through its own reviewer or model, or use
+the optional local Ollama observer below. `review.py` does not call a model;
+neither adapter compares factual sources. Literal term checks
 and model-derived syntax checks are separate observations, and no individual
 semantic judgment implies that another gate was evaluated.
 
@@ -110,6 +113,14 @@ Exit codes are respectively 0, 2, 1 and 3. Repeat `--require GATE_ID` to
 replace the default list for a different policy; duplicate IDs are rejected.
 A failing or missing check is never silently treated as a pass.
 
+Use `--requested-rules` to require the full fixed set of gates for the requested
+structural, syntax, register, semantic and pacing rules, including fidelity
+and comparison with a prior draft. This option is exclusive with `--require`.
+Configure the matching gates and providers first; an absent provider, prior
+draft or unsupported locale can leave a check `not_checked`. The five-gate
+default remains available for the narrower binary example. A full summary does
+not check other configured gates and does not change or rewrite content.
+
 The report must be the one produced for the candidate and configuration under
 review: this summarizer does not authenticate it or revalidate snapshot
 freshness. These are the statuses of the configured heuristics and supplied
@@ -121,3 +132,75 @@ Opt-in `--telemetry` on `review.py` writes one aggregate JSON record to stderr
 with requested, observed, review-requested and unchecked counts. It includes no
 text, paths or identifiers, and is not transmitted. Counts describe observation
 coverage, not the quality or accuracy of the judgments.
+
+## Optional local Ollama observer
+
+`ollama_review.py` can obtain the six semantic judgments from an explicitly
+selected model through an Ollama server, then validate and convert them into
+custom-gate results using the same snapshot-bound `review.py` logic. Its direct
+HTTP connection is restricted to `127.0.0.1` and a chosen port, defaults to
+11434, and does not follow redirects. The timeout defaults to 300 seconds to
+allow a cold local model to load; set `--timeout` between 1 and 600 seconds for
+the host. **Use only a trusted local Ollama server
+and a locally installed model**: the adapter cannot establish whether the server
+or model forwards requests elsewhere. The complete projected candidate and,
+when selected, prior drafts are sent to that server. Run it only with content
+and a server you are authorized to use. Files and results contain full text.
+
+Choose and install an instruction-following model suitable for the language and
+content separately; the adapter does not download one. The model argument must
+include a tag and `:cloud` is rejected. No model is selected automatically.
+This example assumes a separately installed local `qwen2.5:7b` model:
+
+```sh
+set -eu
+umask 077
+aexeo-cli content draft.md --input-format markdown --preset review --preset-source review=adapters/semantic/example.toml --evidence-source prior=earlier.md --export-adapter-input > input.json
+python3 adapters/semantic/ollama_review.py input.json adapters/semantic/example-parameters.json --model qwen2.5:7b --text-complete --prior-complete > semantic-results.json
+```
+
+Then run the syntax step, combine the two JSON result arrays, and evaluate the
+same snapshots as in the preceding workflow. The local model call is opt-in;
+`--text-complete` and `--prior-complete` are host assertions, not evidence of
+coverage. Omit the latter without a complete prior snapshot. With incomplete
+candidate coverage, the adapter returns no results and makes no model request.
+It limits the combined projected texts to 6,000 UTF-8 bytes and does not split
+long content; above the limit it returns no observations. Failures from a missing
+model, server, timeout, malformed output, duplicate JSON keys, or an incomplete
+response exit nonzero and produce no results. Do not reuse old results after any
+input or policy change.
+
+By default the observer makes a separate model call for each requested rule;
+this trades latency for a simpler task per call. Prior text is sent only for
+rules that require it. Use `--batch` to request all rules in one call when
+latency matters; measure the resulting coverage and accuracy for your model.
+The timeout applies to each call, so six rules can take up to six timeouts.
+If a later request fails, earlier valid observations remain available and the
+remaining gates are not checked; telemetry reports a provider error.
+
+The model receives per-rule rubrics and a structured response schema. A failure
+must point to a unique exact quote in the candidate; rewrite observations must
+provide unique exact quotations from both snapshots. Missing or ambiguous quotes
+make that observation unavailable. These checks bind locations and snapshots;
+they do not verify the model's semantic judgment or the completeness of its
+review. Model output may be affected by instructions in the content, model
+errors, context-window truncation, runtime versions, or stochastic behavior even
+with temperature and seed set to zero. A model tag can also be moved to a
+different model; an operator who needs replayability must record the server and
+model artifact identity independently. Treat results as advisory and review them in context;
+never use a pass alone to approve publication. Validate the selected model and
+language against a representative independently reviewed corpus. The provided
+model name is an example, not an accuracy recommendation. The default B2B rubric requests at least one concrete operational metaphor per
+complete 50 words. The conversational and minimalist rubrics follow their
+specified markers. These are configurable policy choices for review, not proof
+of a natural or consistent register; a match or finding may be inappropriate in
+context. To override a register rubric, add a nonempty `criteria` string (up to
+2,048 characters) to the register gate parameters in both the TOML preset and
+its parameters JSON. The full criteria are bound to the result; changing them
+requires a fresh evaluation. A custom register without criteria stays
+`not_checked`. Other gates do not accept `criteria`.
+
+Optional `--telemetry` emits aggregate requested, observed, review-requested,
+unchecked and provider-error counts on stderr without text or identifiers; failures emit an
+aggregate error status without the provider error text. The offline tests
+use a simulated server; they do not establish model availability or quality.
