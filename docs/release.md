@@ -118,6 +118,14 @@ authorship or factual accuracy. The configurable inline-list gate adds fields to
 the Rust enum variant; downstream exhaustive constructors must be updated.
 The EmDash package is versioned separately.
 
+### Upgrading from 0.0.28 to 0.0.29
+
+Regenerate engine-bound verdicts and retain prior verdicts as historical
+evidence. Optional semantic and syntax adapters require separately configured
+observers and models. Their judgments and heuristics do not establish factual
+accuracy, authorship or publication readiness. The EmDash package has its own
+release cycle.
+
 ## CLI Release Artifacts
 
 Package release assets:
@@ -181,6 +189,7 @@ The release assets are:
 - `aexeo-cli-darwin-arm64` and `aexeo-cli-linux-x86_64`
 - `aexeo-syntax-adapter-v<version>.tar.gz`, with the optional Python adapter,
   examples, README, offline tests and license; no spaCy models or environments
+- `aexeo-revision-adapter-v<version>.tar.gz` and `aexeo-semantic-adapter-v<version>.tar.gz`, with their optional adapters, examples, tests and license; no models or content
 - `SHA256SUMS.txt`, with one `<hex>  <basename>` line per binary and archive
 
 Extract the syntax archive into a working directory and follow
