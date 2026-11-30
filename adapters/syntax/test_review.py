@@ -50,6 +50,34 @@ class Model:
 
 
 class TestSyntaxAdapter(unittest.TestCase):
+    def test_configured_colon_pos_pattern_requires_actual_colon_and_exact_tags(self):
+        params = {"analysis": "colon_pos_pattern", "model": "en_core_web_sm", "model_version": "3.8.0", "language": "en", "min_sentences": "1", "max_tokens": "80", "pos_pattern": "NOUN,AUX,ADJ"}
+        root = Path(review.__file__).parent
+        config = tomllib.loads((root / "colon-pos-example.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config["gates"][0]["parameters"], params)
+        self.assertEqual(json.loads((root / "colon-pos-parameters.json").read_text(encoding="utf-8")), params)
+        sentence = Sentence(0, 19, 0)
+        sentence[:] = [Token(0, "DET", "det"), Token(1, "NOUN", "nsubj"), Token(2, "AUX", "cop"), Token(3, "ADJ", "ROOT"), Token(4, "PUNCT", "punct")]
+        sentence[3].children = [sentence[0], sentence[1], sentence[2], sentence[4]]
+        for token in sentence[3].children:
+            token.head = sentence[3]
+        for token, text in zip(sentence, ["The", "goal", "is", "simple", ":"]):
+            token.text = text
+        model = Model([sentence])
+        result = review.evaluate({"text": "The goal is simple:"}, params, model)[0]
+        self.assertEqual(result["extension"], "syntax.colon_pos_pattern")
+        self.assertEqual(len(result["diagnostics"]), 1)
+        sentence[-1].text = "："
+        self.assertEqual(len(review.evaluate({"text": "The goal is simple："}, params, model)[0]["diagnostics"]), 1)
+        sentence[-1].text = "."
+        self.assertEqual(review.evaluate({"text": "The goal is simple."}, params, model)[0]["diagnostics"], [])
+        sentence[-1].text = ":"
+        sentence[2].pos_ = "VERB"
+        self.assertEqual(review.evaluate({"text": "The goal is simple:"}, params, model)[0]["diagnostics"], [])
+        for pattern in ("", "NOUN,,ADJ", "noun,AUX,ADJ", ",".join(["NOUN"] * 9)):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                review.parameters({**params, "pos_pattern": pattern})
+
     def test_source_positions_match_unicode_and_newline_prefix_semantics(self):
         text = "Été 😀.\r\nمرحبا.\n\nfin\rseul."
         positions = review.SourcePositions(text)
