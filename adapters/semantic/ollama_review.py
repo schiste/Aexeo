@@ -205,7 +205,10 @@ def main():
                               "review_requested": sum(bool(item["diagnostics"]) for item in result)}), file=sys.stderr)
         return 0
     except (OSError, ValueError, TypeError, UnicodeError, http.client.HTTPException):
-        print("local semantic review: invalid input or unavailable model", file=sys.stderr)
+        if args.telemetry:
+            print(json.dumps({"schema": "aexeo.semantic-local-telemetry/v1", "status": "error"}), file=sys.stderr)
+        else:
+            print("local semantic review: invalid input or unavailable model", file=sys.stderr)
         return 2
 
 

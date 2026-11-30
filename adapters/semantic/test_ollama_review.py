@@ -158,6 +158,21 @@ class LocalSemanticTests(unittest.TestCase):
             self.assertNotIn(self.input["text"], stderr.getvalue())
             self.assertNotIn(self.input["evidence_sources"]["prior"], stderr.getvalue())
 
+    def test_cli_provider_failure_has_no_output_or_private_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_file, params_file = root / "input.json", root / "params.json"
+            input_file.write_text(json.dumps(self.input), encoding="utf-8")
+            params_file.write_text(json.dumps(self.configs), encoding="utf-8")
+            argv = ["ollama_review.py", str(input_file), str(params_file), "--model", "qwen2.5:7b", "--text-complete", "--telemetry"]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch("sys.argv", argv), patch.object(local, "run_ollama", side_effect=OSError("private provider error")), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(local.main(), 2)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(json.loads(stderr.getvalue())["status"], "error")
+            self.assertNotIn("private provider error", stderr.getvalue())
+            self.assertNotIn(self.input["text"], stderr.getvalue())
+
     def test_local_http_schema_and_fail_closed_envelope(self):
         response = {"model": "qwen2.5:7b", "done": True, "done_reason": "stop", "response": json.dumps(self.response)}
         conn = MockConnection("", 0, 0, json.dumps(response).encode())

@@ -180,5 +180,6 @@ requires a fresh evaluation. A custom register without criteria stays
 `not_checked`. Other gates do not accept `criteria`.
 
 Optional `--telemetry` emits aggregate requested, observed, review-requested,
-and unchecked counts on stderr without text or identifiers. The offline tests
+and unchecked counts on stderr without text or identifiers; failures emit an
+aggregate error status without the provider error text. The offline tests
 use a simulated server; they do not establish model availability or quality.
