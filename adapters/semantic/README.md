@@ -1,8 +1,10 @@
 # Explicit semantic editorial observations
 
-This optional local adapter converts **supplied human or model judgments** into
-Aexeo custom-gate results. It does not generate judgments, classify idioms or
-prove meaning. A successful check means the specified observer judged the exact
+The optional `review.py` adapter converts **supplied human or model judgments**
+into Aexeo custom-gate results. It does not generate judgments, classify idioms
+or prove meaning. The optional `ollama_review.py` observer described below can
+obtain judgments from a user-selected local model and pass them through the same
+validation. A successful check means the specified observer judged the exact
 supplied snapshot acceptable; it does not prove accuracy, style quality,
 translation quality, authorship or fitness for publication. Reviewers and host
 applications must establish provenance, trust, coverage, locale and model
@@ -40,8 +42,9 @@ source, register, or semantic evidence is insufficient. The suggested rubric is:
   abstractions with concrete wording or direct actions. The configured minimum
   is applied to those pairs after range and non-overlap validation.
 
-The host must supply these judgments through its own reviewer or model; this
-adapter does not call a model or compare factual sources. Literal term checks
+The host may supply these judgments through its own reviewer or model, or use
+the optional local Ollama observer below. `review.py` does not call a model;
+neither adapter compares factual sources. Literal term checks
 and model-derived syntax checks are separate observations, and no individual
 semantic judgment implies that another gate was evaluated.
 
