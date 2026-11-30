@@ -182,6 +182,12 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   schema, enforce and test the same limits locally. Report model coverage and
   subjective accuracy separately; malformed observations must not become passes.
 
+- Before auditing a Homebrew formula, check the installed `brew audit` usage
+  and its dependency setup: direct formula paths may be disabled, and audit
+  can install or update Homebrew vendor gems even with a private cache and
+  auto-update disabled. Report syntax and checksum checks separately when
+  a full formula audit could not run.
+
 ## Validation Checklist
 
 - For JavaScript arrays received from runtime providers, test sparse arrays as
