@@ -1,3 +1,21 @@
 version = 1
 name = "English writing review starter"
 extends = ["writing-review", "framing-colon-review-en", "long-inline-list-review-en"]
+
+# Surface-form candidates for contextual review. These lists are intentionally
+# small: absence of a match does not establish natural or concrete writing.
+[[gates]]
+id = "editorial.en_corporate_abstraction_review"
+kind = "forbidden_terms"
+terms = ["the challenges faced by", "the size of your organization", "our innovative solutions"]
+case_insensitive = true
+review_only = true
+blocking = false
+
+[[gates]]
+id = "editorial.en_weak_verb_review"
+kind = "forbidden_terms"
+terms = ["provide assistance with", "provide assistance to", "take care of security"]
+case_insensitive = true
+review_only = true
+blocking = false

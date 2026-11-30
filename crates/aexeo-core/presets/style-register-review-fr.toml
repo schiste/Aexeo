@@ -18,3 +18,21 @@ kind = "inline_triple_candidates"
 conjunction = "et"
 min_items = 4
 blocking = false
+
+# Surface-form candidates are prompts for review, not claims about the author
+# or definitive judgments about translation or register.
+[[gates]]
+id = "editorial.fr_corporate_abstraction_review"
+kind = "forbidden_terms"
+terms = ["difficultés que rencontrent", "nos solutions innovantes"]
+case_insensitive = true
+review_only = true
+blocking = false
+
+[[gates]]
+id = "editorial.fr_weak_verb_review"
+kind = "forbidden_terms"
+terms = ["fournir une assistance pour", "procéder à la sécurisation"]
+case_insensitive = true
+review_only = true
+blocking = false
