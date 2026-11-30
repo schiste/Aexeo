@@ -1,0 +1,17 @@
+version = 1
+name = "Optional colon framing POS review"
+
+[[gates]]
+id = "editorial.colon_pos_pattern"
+kind = "custom"
+extension = "syntax.colon_pos_pattern"
+severity = "warning"
+blocking = false
+[gates.parameters]
+analysis = "colon_pos_pattern"
+model = "en_core_web_sm"
+model_version = "3.8.0"
+language = "en"
+min_sentences = "1"
+max_tokens = "80"
+pos_pattern = "NOUN,AUX,ADJ"
