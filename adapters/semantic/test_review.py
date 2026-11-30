@@ -150,6 +150,24 @@ class SemanticReviewTests(unittest.TestCase):
             self.assertEqual(output.returncode, 3)
             self.assertEqual(output.stdout, "")
 
+    def test_requested_rules_audit_requires_every_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            command = [sys.executable, str(Path(audit.__file__)), str(path), "--requested-rules"]
+            gates = [{"gate_id": gate, "status": "passed"} for gate in audit.REQUESTED_GATES]
+            path.write_text(json.dumps({"gates": gates}), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(len(json.loads(result.stdout)["checks"]), len(audit.REQUESTED_GATES))
+            for omitted in gates:
+                path.write_text(json.dumps({"gates": [gate for gate in gates if gate != omitted]}), encoding="utf-8")
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, omitted["gate_id"])
+                self.assertEqual(json.loads(result.stdout)["status"], "not_checked")
+            result = subprocess.run(command + ["--require", "other"], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
     def test_invalid_configs_rejected_without_judgment(self):
         self.config[-1]["minimum"] = "0"
         self.evidence["judgments"].pop()

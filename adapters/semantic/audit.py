@@ -15,6 +15,24 @@ DEFAULT_GATES = (
     "editorial.sentence_asymmetry",
 )
 
+# Fixed policy rather than deriving it from the report: omitted gates must not pass.
+REQUESTED_GATES = (
+    "editorial.short_colon_opening",
+    "syntax.colon_pos_pattern",
+    "syntax.coordinated_nouns",
+    "syntax.opening_pos",
+    "semantic.idiom",
+    "semantic.abstract",
+    "semantic.nominalization",
+    "semantic.register",
+    "semantic.fidelity",
+    "semantic.rewrites",
+    "editorial.sentence_asymmetry",
+    "editorial.medium_sentence_pairs",
+    "syntax.clause_alternation",
+)
+
+
 
 def audit(report, required):
     if (not isinstance(required, list) or not 1 <= len(required) <= 32
@@ -41,10 +59,12 @@ def audit(report, required):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report")
-    parser.add_argument("--require", action="append", dest="required", help="required gate ID; repeat to override the five example checks")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--require", action="append", dest="required", help="required gate ID; repeat to override the five example checks")
+    selection.add_argument("--requested-rules", action="store_true", help="require all gates covering the requested writing rules")
     args = parser.parse_args()
     try:
-        result = audit(load_json(args.report), args.required or list(DEFAULT_GATES))
+        result = audit(load_json(args.report), list(REQUESTED_GATES) if args.requested_rules else args.required or list(DEFAULT_GATES))
     except (OSError, ValueError, TypeError, UnicodeError):
         print("required-gate audit: invalid report or configuration", file=sys.stderr)
         return 3

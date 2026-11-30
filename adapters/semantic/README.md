@@ -110,6 +110,14 @@ Exit codes are respectively 0, 2, 1 and 3. Repeat `--require GATE_ID` to
 replace the default list for a different policy; duplicate IDs are rejected.
 A failing or missing check is never silently treated as a pass.
 
+Use `--requested-rules` to require the full fixed set of gates for the requested
+structural, syntax, register, semantic and pacing rules, including fidelity
+and comparison with a prior draft. This option is exclusive with `--require`.
+Configure the matching gates and providers first; an absent provider, prior
+draft or unsupported locale can leave a check `not_checked`. The five-gate
+default remains available for the narrower binary example. A full summary does
+not check other configured gates and does not change or rewrite content.
+
 The report must be the one produced for the candidate and configuration under
 review: this summarizer does not authenticate it or revalidate snapshot
 freshness. These are the statuses of the configured heuristics and supplied
