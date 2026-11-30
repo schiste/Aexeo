@@ -62,3 +62,18 @@ Verification: variance and opening rules passed their individual full CI and Aet
 - [ ] Gather representative reviewed content and calibrate the proposed limits;
   no universal wording or fixed rhythm guarantees a natural voice or a detector
   outcome. Retain purposeful parallelism, essential claims and causal links.
+
+
+## Semantic observations and requested-rule summary
+
+- [x] Provide English and French composable examples with explicit semantic
+  observations, an optional local Ollama observer, configurable register
+  criteria and a fixed requested-rule audit that leaves missing checks unchecked.
+- [x] Test the observer contract, source bindings, partial results and release
+  archive. Real Qwen 2.5 smoke tests exposed schema compatibility issues;
+  structured coverage varied, and later model runs hit local resource limits.
+- [ ] Validate and calibrate semantic and syntax judgments on representative,
+  independently reviewed content for each supported language and register.
+  The observations are advisory, model-dependent and not proof of accuracy,
+  authorship, preserved meaning or publication readiness.
+- [ ] Publish the tagged release and verify its generated assets.
