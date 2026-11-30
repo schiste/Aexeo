@@ -93,12 +93,12 @@ def evaluate(input_data, configurations, observations, *, text_complete, prior_c
     seen = set()
     results = []
     for config in configurations:
-        if not isinstance(config, dict) or not {"rule", "locale"} <= config.keys() or config.keys() - {"rule", "locale", "source", "register", "minimum"}:
+        if not isinstance(config, dict) or not {"rule", "locale"} <= config.keys() or config.keys() - {"rule", "locale", "source", "register", "minimum", "criteria"}:
             raise ValueError("invalid gate parameters")
-        if not all(isinstance(value, str) and value and len(value) <= 128 for value in config.values()):
+        if not all(isinstance(value, str) and value and len(value) <= (2048 if key == "criteria" else 128) for key, value in config.items()):
             raise ValueError("gate parameters must be bounded strings")
         rule = config["rule"]
-        if rule not in RULES or rule in seen or (rule in REQUIRES_PRIOR) != ("source" in config) or (rule == "register") != ("register" in config) or (rule == "rewrites") != ("minimum" in config):
+        if rule not in RULES or rule in seen or (rule in REQUIRES_PRIOR) != ("source" in config) or (rule == "register") != ("register" in config) or ("criteria" in config and rule != "register") or (rule == "rewrites") != ("minimum" in config):
             raise ValueError("invalid or duplicate gate")
         if rule == "rewrites" and (not config["minimum"].isascii() or not config["minimum"].isdigit() or not 1 <= int(config["minimum"]) <= 100):
             raise ValueError("invalid replacement minimum")

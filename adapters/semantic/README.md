@@ -167,9 +167,15 @@ errors, context-window truncation, runtime versions, or stochastic behavior even
 at temperature zero. Treat results as advisory and review them in context;
 never use a pass alone to approve publication. Validate the selected model and
 language against a representative independently reviewed corpus. The provided
-model name is an example, not an accuracy recommendation. The rules intentionally
-avoid fixed metaphor or colloquialism quotas: such quotas do not establish a
-natural or consistent register.
+model name is an example, not an accuracy recommendation. The default B2B rubric requests at least one concrete operational metaphor per
+complete 50 words. The conversational and minimalist rubrics follow their
+specified markers. These are configurable policy choices for review, not proof
+of a natural or consistent register; a match or finding may be inappropriate in
+context. To override a register rubric, add a nonempty `criteria` string (up to
+2,048 characters) to the register gate parameters in both the TOML preset and
+its parameters JSON. The full criteria are bound to the result; changing them
+requires a fresh evaluation. A custom register without criteria stays
+`not_checked`. Other gates do not accept `criteria`.
 
 Optional `--telemetry` emits aggregate requested, observed, review-requested,
 and unchecked counts on stderr without text or identifiers. The offline tests

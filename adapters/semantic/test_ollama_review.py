@@ -63,10 +63,38 @@ class LocalSemanticTests(unittest.TestCase):
         request = local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
         self.assertEqual(request["prior_sources"], self.input["evidence_sources"])
         self.assertEqual(len(request["checks"]), 4)
+        register = next(item for item in request["checks"] if item["rule"] == "register")
+        self.assertIn("50 words", register["register_criteria"])
         result = review.evaluate(self.input, self.configs, self.evidence(), text_complete=True, prior_complete=True)
         self.assertEqual(len(result), 4)
         self.assertEqual(result[0]["diagnostics"][0]["column"], 1)
         self.assertEqual(result[-1]["diagnostics"], [])
+
+    def test_built_in_register_rubrics_and_unknown_register(self):
+        for name, expected in [("standard-b2b", "50 words"), ("conversational", "contractions"), ("minimalist", "filler adverbs"), ("custom", "return unknown")]:
+            self.configs[1]["register"] = name
+            request = local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
+            register = next(item for item in request["checks"] if item["rule"] == "register")
+            self.assertIn(expected, register["register_criteria"])
+
+    def test_custom_register_without_criteria_cannot_pass(self):
+        self.configs[1]["register"] = "custom"
+        evidence = self.evidence()
+        self.assertNotIn("register", {item["rule"] for item in evidence["judgments"]})
+        self.configs[1]["criteria"] = "A precise local policy."
+        evidence = self.evidence()
+        self.assertIn("register", {item["rule"] for item in evidence["judgments"]})
+
+    def test_configurable_register_criteria_bind_to_results(self):
+        self.configs[1]["criteria"] = "Use the newsroom's formal register."
+        request = local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
+        register = next(item for item in request["checks"] if item["rule"] == "register")
+        self.assertEqual(register["register_criteria"], self.configs[1]["criteria"])
+        result = review.evaluate(self.input, self.configs, self.evidence(), text_complete=True, prior_complete=True)
+        self.assertEqual(result[1]["parameters"], self.configs[1])
+        self.configs[0]["criteria"] = "not applicable"
+        with self.assertRaises(ValueError):
+            local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
 
     def test_changed_snapshot_binding(self):
         evidence = self.evidence()
