@@ -72,3 +72,26 @@ host assertions and do not prove coverage. The syntax step requires the pinned E
 model. Configure other languages and models explicitly. Semantic judgments do
 not imply grammatical or list observations. The example's two-rewrite threshold and B2B
 register are policy choices, not universal writing rules.
+
+## Require individual checks before finalizing
+
+Run `python3 adapters/semantic/audit.py report.json` on a saved Aexeo JSON
+report to require the five example gate IDs: short colon opening, coordinated
+nouns, opening POS, observed rewrites and sentence asymmetry. The summary
+returns `passed` only when all five report `passed`; a missing or unchecked
+observation is `not_checked`, a failure is `failed`, and an error is `error`.
+Exit codes are respectively 0, 2, 1 and 3. Repeat `--require GATE_ID` to
+replace the default list for a different policy; duplicate IDs are rejected.
+A failing or missing check is never silently treated as a pass.
+
+The report must be the one produced for the candidate and configuration under
+review: this summarizer does not authenticate it or revalidate snapshot
+freshness. These are the statuses of the configured heuristics and supplied
+judgments, not proof of their semantic accuracy or of publication readiness.
+For example, the noun parser observes configured coordination and markers; it
+cannot prove that every abstract list in every language was found.
+
+Opt-in `--telemetry` on `review.py` writes one aggregate JSON record to stderr
+with requested, observed, review-requested and unchecked counts. It includes no
+text, paths or identifiers, and is not transmitted. Counts describe observation
+coverage, not the quality or accuracy of the judgments.

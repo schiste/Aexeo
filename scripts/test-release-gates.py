@@ -144,7 +144,7 @@ class SyntaxReleaseTests(unittest.TestCase):
                 self.assertEqual(set(bundle.getnames()), {
                     "LICENSE", "adapters/semantic/README.md", "adapters/semantic/example.toml", "adapters/semantic/example-fr.toml",
                     "adapters/semantic/example-parameters.json", "adapters/semantic/example-fr-parameters.json", "adapters/semantic/review.py",
-                    "adapters/semantic/test_review.py",
+                    "adapters/semantic/test_review.py", "adapters/semantic/audit.py",
                 })
                 for member in bundle.getmembers():
                     self.assertTrue(member.isfile())

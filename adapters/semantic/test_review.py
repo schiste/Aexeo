@@ -8,6 +8,7 @@ from pathlib import Path
 import tomllib
 
 import review
+import audit
 
 
 class SemanticReviewTests(unittest.TestCase):
@@ -106,6 +107,48 @@ class SemanticReviewTests(unittest.TestCase):
             invalid = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(invalid.returncode, 0)
             self.assertEqual(invalid.stdout, "")
+
+    def test_required_audit_fails_closed_and_rejects_ambiguous_reports(self):
+        gate = lambda name, status: {"gate_id": name, "status": status}
+        required = ["first", "second"]
+        self.assertEqual(audit.audit({"gates": [gate("first", "passed"), gate("second", "passed")]}, required)["status"], "passed")
+        self.assertEqual(audit.audit({"gates": [gate("first", "passed")]}, required)["status"], "not_checked")
+        self.assertEqual(audit.audit({"gates": [gate("first", "failed")]}, required)["status"], "failed")
+        self.assertEqual(audit.audit({"gates": [gate("first", "error")]}, required)["status"], "error")
+        with self.assertRaises(ValueError):
+            audit.audit({"gates": [gate("first", "passed"), gate("first", "passed")]}, required)
+        with self.assertRaises(ValueError):
+            audit.audit({"gates": [gate("first", "passed")]}, ["first", "first"])
+        with self.assertRaises(ValueError):
+            audit.audit({"gates": [gate("first", "mystery")]}, required)
+
+    def test_optional_telemetry_contains_counts_not_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [root / name for name in ("input.json", "params.json", "observations.json")]
+            for path, data in zip(paths, (self.input, self.config, self.evidence)):
+                path.write_text(json.dumps(data), encoding="utf-8")
+            output = subprocess.run([sys.executable, str(Path(review.__file__)), *(str(path) for path in paths), "--text-complete", "--prior-complete", "--telemetry"], capture_output=True, text=True, check=True)
+            telemetry = json.loads(output.stderr)
+            self.assertEqual((telemetry["requested"], telemetry["observed"], telemetry["not_checked"]), (6, 5, 1))
+            self.assertEqual(telemetry["review_requested"], 1)
+            self.assertNotIn(self.input["text"], output.stderr)
+            self.assertNotIn(self.input["evidence_sources"]["prior"], output.stderr)
+
+    def test_required_audit_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            command = [sys.executable, str(Path(audit.__file__)), str(path), "--require", "only"]
+            for gates, expected in (([{"gate_id": "only", "status": "passed"}], 0),
+                                    ([{"gate_id": "only", "status": "failed"}], 1),
+                                    ([], 2), ([{"gate_id": "only", "status": "error"}], 3)):
+                path.write_text(json.dumps({"gates": gates}), encoding="utf-8")
+                output = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(output.returncode, expected)
+            path.write_text('{"gates":[],"gates":[]}', encoding="utf-8")
+            output = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(output.returncode, 3)
+            self.assertEqual(output.stdout, "")
 
     def test_invalid_configs_rejected_without_judgment(self):
         self.config[-1]["minimum"] = "0"

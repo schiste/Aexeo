@@ -101,6 +101,19 @@ open(sys.argv[2],'w',encoding='utf-8').write(json.dumps(y))
     assert_eq!(gate("semantic.fidelity"), "passed");
     assert_eq!(gate("semantic.abstract"), "failed");
     assert_eq!(gate("semantic.idiom"), "not_checked");
+    let report_file = dir.path().join("report.json");
+    let auditor = root.join("adapters/semantic/audit.py");
+    fs::write(&report_file, &output.stdout).unwrap();
+    let check = || {
+        Command::new("python3")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(&auditor)
+            .arg(&report_file)
+            .args(["--require", "semantic.fidelity"])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(check().status.code(), Some(0));
     fs::write(&prior, "A different earlier draft.").unwrap();
     let stale = run();
     assert!(stale.status.success());
@@ -112,6 +125,8 @@ open(sys.argv[2],'w',encoding='utf-8').write(json.dumps(y))
         .find(|g| g["gate_id"] == "semantic.fidelity")
         .unwrap();
     assert_eq!(semantic["status"], "not_checked");
+    fs::write(&report_file, &stale.stdout).unwrap();
+    assert_eq!(check().status.code(), Some(2));
 }
 
 #[test]

@@ -146,6 +146,7 @@ def main():
     parser.add_argument("observations")
     parser.add_argument("--text-complete", action="store_true")
     parser.add_argument("--prior-complete", action="store_true")
+    parser.add_argument("--telemetry", action="store_true", help="emit aggregate counts to stderr without content")
     args = parser.parse_args()
     try:
         input_data = load_json(args.input)
@@ -160,6 +161,12 @@ def main():
             result = []
             output = "[]"
         print(output)
+        if args.telemetry:
+            requested = len(configs) if isinstance(configs, list) else 0
+            print(json.dumps({"schema": "aexeo.semantic-telemetry/v1", "requested": requested,
+                              "observed": len(result),
+                              "review_requested": sum(bool(item["diagnostics"]) for item in result),
+                              "not_checked": max(0, requested - len(result))}), file=sys.stderr)
         return 0
     except (OSError, ValueError, TypeError, UnicodeError):
         print("semantic review adapter: invalid input", file=sys.stderr)
