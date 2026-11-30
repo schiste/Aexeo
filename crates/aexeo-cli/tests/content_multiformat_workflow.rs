@@ -764,3 +764,58 @@ fn short_colon_opening_starter_reviews_markdown_and_html() {
         }
     }
 }
+
+#[test]
+fn writing_profiles_flag_configured_lexical_candidates_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let draft = dir.path().join("draft.md");
+    for (preset, text, gate_ids) in [
+        (
+            "writing-review-en",
+            "Our innovative solutions provide assistance with compliance.",
+            [
+                "editorial.en_corporate_abstraction_review",
+                "editorial.en_weak_verb_review",
+            ],
+        ),
+        (
+            "writing-review-fr",
+            "Nos solutions innovantes peuvent fournir une assistance pour la conformité.",
+            [
+                "editorial.fr_corporate_abstraction_review",
+                "editorial.fr_weak_verb_review",
+            ],
+        ),
+    ] {
+        fs::write(&draft, text).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+            .args([
+                "content",
+                draft.to_str().unwrap(),
+                "--input-format",
+                "markdown",
+                "--preset",
+                preset,
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        for gate_id in gate_ids {
+            let gate = report["gates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|gate| gate["gate_id"] == gate_id)
+                .unwrap();
+            assert_eq!(gate["status"], "failed", "{gate_id}: {gate}");
+            assert_eq!(gate["blocking"], false);
+        }
+    }
+}

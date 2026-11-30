@@ -1887,7 +1887,11 @@ To opt in through the configured EmDash plugin, set `contentPreset.listStructure
 For a single opt-in review, `writing-review` composes the structural checks
 with the adjacent sentence-length comparison. `writing-review-en` adds English
 framing and long-enumeration candidates; `writing-review-fr` adds the French
-register and enumeration starter and French framing candidates. Each gate is
+register and enumeration starter and French framing candidates. Both profiles
+also flag a small, configurable list of corporate abstractions and weak-verb
+phrases for contextual review. These literal lists do not classify meaning,
+register or translation quality, and a clean result only means that the
+configured phrases were not found. Each gate is
 advisory, and projects can inherit the preset and override or disable gates.
 These profiles do not assess factual accuracy, semantic equivalence, grammatical
 opening categories, or idiomatic translation. The optional syntax adapter must
