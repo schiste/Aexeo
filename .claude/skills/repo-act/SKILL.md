@@ -52,6 +52,12 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   success marker. A shell can otherwise run an empty script successfully after
   a failed command, giving a false positive for the packaged artifact.
 
+- For Ollama structured-output adapters, test the schema against a real local
+  model as well as mocks. Large JSON Schema `maxLength` and `maxItems` bounds can produce a
+  grammar rejected by the model runtime; when omitting them from the provider
+  schema, enforce and test the same limits locally. Report model coverage and
+  subjective accuracy separately; malformed observations must not become passes.
+
 ## Validation Checklist
 
 - Run the fastest relevant test command first.

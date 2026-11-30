@@ -173,6 +173,12 @@ description: Use after repo-onboarding or Explore when moving from orientation i
   contents. Compare the deployed bundle with the candidate; a workerd test of
   one bundle does not establish that an Astro host deployed the same bytes.
 
+- For Ollama structured-output adapters, test the schema against a real local
+  model as well as mocks. Large JSON Schema `maxLength` and `maxItems` bounds can produce a
+  grammar rejected by the model runtime; when omitting them from the provider
+  schema, enforce and test the same limits locally. Report model coverage and
+  subjective accuracy separately; malformed observations must not become passes.
+
 ## Validation Checklist
 
 - For JavaScript arrays received from runtime providers, test sparse arrays as
