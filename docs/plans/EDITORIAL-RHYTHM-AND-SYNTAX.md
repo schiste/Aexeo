@@ -79,3 +79,16 @@ Verification: variance and opening rules passed their individual full CI and Aet
 - [x] Publish [v0.0.29](https://github.com/schiste/Aexeo/releases/tag/v0.0.29)
   and verify all five asset checksums, the macOS CLI version and 29 tests from
   the published semantic archive. The Homebrew formula was updated separately.
+
+
+## Corpus calibration workflow
+
+- [x] Evaluate per-example external observations and bind each review to its
+  effective reference snapshots ([#1147](https://github.com/schiste/Aexeo/pull/1147),
+  [#1148](https://github.com/schiste/Aexeo/pull/1148)).
+- [x] Prepare a separate private observed corpus through the opt-in local
+  observer, retain aggregate coverage telemetry and ship the scripts in the
+  semantic archive ([#1149](https://github.com/schiste/Aexeo/pull/1149)).
+- [ ] Publish and verify the archive containing this workflow. Model judgments
+  and default thresholds still require representative human-reviewed examples;
+  a synthetic provider establishes integration only, not accuracy.

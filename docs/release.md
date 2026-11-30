@@ -126,6 +126,15 @@ observers and models. Their judgments and heuristics do not establish factual
 accuracy, authorship or publication readiness. The EmDash package has its own
 release cycle.
 
+### Upgrading from 0.0.29 to 0.0.30
+
+Regenerate engine-bound verdicts and retain earlier verdicts as historical
+evidence. The semantic adapter archive adds an opt-in corpus observation and
+evaluation workflow with per-example reference snapshots and aggregate coverage
+telemetry. These observations remain advisory and require a separately installed
+local model and human-reviewed calibration. The EmDash package is released
+independently.
+
 ## CLI Release Artifacts
 
 Package release assets:
