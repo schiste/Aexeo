@@ -6,6 +6,7 @@ set -eu
 prefix=${AEXEO_TIMINGS_SCOPE_PREFIX:-}
 
 aexeo_run_timed "${prefix}content-evaluation-tests" "cache-light" python3 scripts/test-evaluate-content-gates.py
+aexeo_run_timed "${prefix}semantic-corpus-tests" "cache-light" python3 scripts/test-observe-semantic-corpus.py
 aexeo_run_timed "${prefix}release-gate-tests" "cache-light" python3 scripts/test-release-gates.py
 aexeo_run_timed "${prefix}content-review-note-tests" "cache-light" python3 scripts/test-content-review-note.py
 aexeo_run_timed "${prefix}cargo-fmt-check" "cache-light" cargo fmt --check
@@ -16,6 +17,8 @@ aexeo_run_timed "${prefix}cargo-test-workspace" "cache-sensitive" cargo test --w
 aexeo_run_timed "${prefix}content-corpus-cli" "cache-sensitive" cargo build -p aexeo-cli
 aexeo_run_timed "${prefix}review-evidence-integration" "cache-light" \
     python3 scripts/test-review-evidence-integration.py "${CARGO_TARGET_DIR:-target}/debug/aexeo-cli"
+aexeo_run_timed "${prefix}semantic-corpus-integration" "cache-light" \
+    python3 scripts/test-observe-semantic-corpus-integration.py "${CARGO_TARGET_DIR:-target}/debug/aexeo-cli"
 aexeo_run_timed "${prefix}syntax-revision-integration" "cache-light" \
     python3 scripts/test-syntax-revision-workflow.py "${CARGO_TARGET_DIR:-target}/debug/aexeo-cli"
 aexeo_run_timed "${prefix}evidence-batch-integration" "cache-light" \

@@ -146,6 +146,9 @@ class SyntaxReleaseTests(unittest.TestCase):
                     "adapters/semantic/example-parameters.json", "adapters/semantic/example-fr-parameters.json", "adapters/semantic/review.py",
                     "adapters/semantic/test_review.py", "adapters/semantic/audit.py",
                     "adapters/semantic/ollama_review.py", "adapters/semantic/test_ollama_review.py",
+                    "scripts/evaluate-content-gates.py", "scripts/observe-semantic-corpus.py",
+                    "scripts/test-evaluate-content-gates.py", "scripts/test-observe-semantic-corpus.py",
+                    "scripts/test-observe-semantic-corpus-integration.py",
                 })
                 for member in bundle.getmembers():
                     self.assertTrue(member.isfile())
@@ -156,6 +159,10 @@ class SyntaxReleaseTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertRegex(result.stderr, r"Ran [1-9][0-9]* tests?")
             self.assertIn("test_french_example_parameters_match_and_are_locale_bound", result.stderr)
+            for name in ("test-evaluate-content-gates.py", "test-observe-semantic-corpus.py"):
+                run = subprocess.run([sys.executable, "-S", str(root / "scripts" / name)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertRegex(run.stderr, r"Ran [1-9][0-9]* tests?")
 
     def test_revision_archive_contains_runnable_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
