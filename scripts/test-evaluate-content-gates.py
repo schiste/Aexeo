@@ -22,6 +22,30 @@ class EvaluateTests(unittest.TestCase):
         self.policy_patch.start()
         self.addCleanup(self.policy_patch.stop)
 
+    def test_extension_results_are_supplied_per_example_without_leaking_into_summary(self):
+        corpus = {"version": 1, "preset": "x", "gate_id": "g", "examples": [
+            {"id": "a", "split": "holdout", "text": "private one", "expected": "passed",
+             "extension_results": [{"extension": "private.rule", "input": {"text": "private one"}}]},
+            {"id": "b", "split": "holdout", "text": "private two", "expected": "not_checked",
+             "extension_results": []},
+            {"id": "c", "split": "holdout", "text": "private three", "expected": "not_checked"},
+        ]}
+        seen = []
+        def run(args, **kwargs):
+            if "--extension-results" in args:
+                seen.append(json.loads(Path(args[args.index("--extension-results") + 1]).read_text()))
+            else:
+                seen.append(None)
+            status = "passed" if len(seen) == 1 else "not_checked"
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"gates": [{"gate_id": "g", "status": status}]}))
+        with patch.object(eval_module.subprocess, "run", side_effect=run):
+            result = eval_module.evaluate("cli", corpus, "holdout")
+        self.assertEqual(seen, [corpus["examples"][0]["extension_results"], [], None])
+        self.assertNotIn("private", json.dumps(result))
+        corpus["examples"][0]["extension_results"] = {}
+        with self.assertRaisesRegex(ValueError, "extension results must be an array"):
+            eval_module.validate_corpus(corpus)
+
     def test_blind_log_evaluates_without_false_model_comparison(self):
         text = "private example"
         corpus = {"version": 1, "preset": "x", "gate_id": "g", "examples": [

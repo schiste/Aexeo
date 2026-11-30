@@ -518,6 +518,29 @@ Limits are 32 MiB for the JSON payload, 100 results, 1,000 diagnostics per
 result and 4,096 UTF-8 bytes per message. No external program is sandboxed or
 executed by Aexeo.
 
+### Evaluating external observations against a corpus
+
+The offline corpus evaluator can measure custom gates using observations produced
+separately by a trusted operator. For each example, add the result array from
+`--extension-results` as its `extension_results` property. Generate each array
+from the CLI adapter input for that exact example, preset, input format, metadata
+and corpus evidence sources; the evaluator supplies the example to `content -`,
+so export the adapter input through the same stdin invocation. The array is
+optional: a missing result leaves the custom gate `not_checked`. The CLI still
+validates the results and binds them to its projected input and parameters; a
+stale or unmatched result cannot count as a pass. An invalid array makes the
+run fail. Evidence sources are currently shared by the corpus, so examples
+requiring different prior drafts need separate corpora.
+
+The corpus and observation arrays contain private content and should remain in
+private storage. The report contains aggregate metrics, not those arrays. Use
+manual, input-bound labels and separate development and holdout examples; one
+reviewer provides a starting point but does not establish reviewer agreement or
+representativeness. Record model artifact and observer provenance separately:
+input matching is not authentication or proof that an observation is correct.
+An absent observation contributes to the unchecked rate, not to accuracy on
+checked examples. This workflow neither invokes the observer nor modifies text.
+
 ## Composable reachability gate
 
 A portable preset can request an advisory observation gate:

@@ -215,6 +215,8 @@ def validate_corpus(corpus):
                 raise ValueError("strata must contain at most 8 ASCII category names and values of 1 to 64 characters")
         if split not in {"development", "holdout"} or not isinstance(text, str):
             raise ValueError("invalid example split or text")
+        if "extension_results" in item and not isinstance(item["extension_results"], list):
+            raise ValueError("extension results must be an array")
         content = example_content(text, corpus.get("input_format"))
         if content in text_splits and text_splits[content] != split:
             raise ValueError("identical example text appears in multiple splits")
@@ -532,6 +534,10 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
                 metadata_path = Path(directory) / "metadata.json"
                 metadata_path.write_text(json.dumps(item["metadata"], ensure_ascii=False), encoding="utf-8")
                 item_arguments.extend(["--metadata", str(metadata_path)])
+            if "extension_results" in item:
+                extension_path = Path(directory) / "extension-results.json"
+                extension_path.write_text(json.dumps(item["extension_results"], ensure_ascii=False, allow_nan=False), encoding="utf-8")
+                item_arguments.extend(["--extension-results", str(extension_path)])
             started = time.perf_counter()
             result = subprocess.run(item_arguments, input=item["text"], text=True, capture_output=True, check=False)
             durations.append((time.perf_counter() - started) * 1000)

@@ -45,4 +45,27 @@ with tempfile.TemporaryDirectory(prefix="aexeo-review-evidence-") as directory:
         assert "evidence sources" in str(error)
     else:
         raise AssertionError("changed references were accepted")
+# Exercise actual custom-gate input binding through the corpus evaluator.
+with tempfile.TemporaryDirectory(prefix="aexeo-review-extension-") as directory:
+    preset = 'version = 1\nname = "test"\n[[gates]]\nid = "semantic.idiom"\nkind = "custom"\nextension = "semantic.idiom"\nblocking = false\n[gates.parameters]\nrule = "idiom"\nlocale = "en"\n'
+    preset_path = Path(directory) / "preset.toml"
+    preset_path.write_text(preset, encoding="utf-8")
+    exported = subprocess.run([cli, "content", "-", "--input-format", "text", "--preset", "test",
+                               "--preset-source", f"test={preset_path}", "--export-adapter-input"],
+                              input=text, text=True, capture_output=True, check=True)
+    projected = json.loads(exported.stdout)
+    semantic = load("semantic_review", root.parent / "adapters/semantic/review.py")
+    observations = {"schema": "aexeo.semantic-review/v1", "candidate_sha256": semantic.digest(text),
+                    "locale": "en", "judgments": [{"rule": "idiom", "outcome": "pass"}]}
+    results = semantic.evaluate(projected, [{"rule": "idiom", "locale": "en"}], observations,
+                                text_complete=True, prior_complete=False)
+    example = {"id": "example", "split": "holdout", "text": text, "expected": "passed",
+               "extension_results": results}
+    corpus = {"version": 1, "preset": "test", "preset_toml": preset, "gate_id": "semantic.idiom",
+              "input_format": "text", "examples": [example]}
+    assert evaluator.evaluate(cli, corpus, "holdout")["counts"]["true_negative"] == 1
+    results[0]["input"]["text"] = "stale"
+    assert evaluator.evaluate(cli, corpus, "holdout")["counts"]["not_checked"] == 1
+    example["extension_results"] = []
+    assert evaluator.evaluate(cli, corpus, "holdout")["counts"]["not_checked"] == 1
 print("Review evidence integration passed")
