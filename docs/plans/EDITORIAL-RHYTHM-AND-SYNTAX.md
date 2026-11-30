@@ -10,7 +10,7 @@ These checks are advisory by default. They help authors review repetition; they 
 
 The standalone variance and opening presets and the news/opinion profiles are advisory starting points, not calibrated thresholds. Real-model syntax smoke testing covered English; the general parser contract does not establish accuracy in any language. Human editorial calibration on representative content remains future work.
 
-Verification: variance and opening rules passed their individual full CI and Aethyme gates, including shared CLI/WASM fixtures; syntax adapter passed offline CI and a real-model English CLI smoke test. The composed profiles have focused tests for parameters, observed findings and an insufficient variance window. The integration PR still requires its own CI before merge.
+Verification: variance and opening rules passed their individual full CI and Aethyme gates, including shared CLI/WASM fixtures; syntax adapter passed offline CI and a real-model English CLI smoke test. The composed profiles have focused tests for parameters, observed findings and an insufficient variance window. The integrated work was merged and included in the validated 0.0.29 release.
 
 ## Configurable multilingual writing review — in progress
 
@@ -33,8 +33,8 @@ Verification: variance and opening rules passed their individual full CI and Aet
   An integration test exercises the shipped literal comparison adapter on two
   revisions. This detects changed observed bytes, not source authenticity,
   semantic equivalence or changes occurring after the last evaluation.
-- [ ] Design and evaluate language-specific idiom/register and semantic-equivalence review. A configured literal match cannot establish correct translation, concrete truth or an improvement in style. Until an appropriate assessment is supplied, do not claim that these requirements were checked.
-- [ ] Review CI, validate the current merge candidate, and publish through the repository's normal release process.
+- [ ] Evaluate language-specific idiom, register and semantic-equivalence observations on reviewed content. Optional human or model observations are now available; neither a literal match nor an uncalibrated judgment establishes correct translation, concrete truth or an improvement in style.
+- [x] Review CI, validate the merge candidate, and publish through the normal release process: [v0.0.29](https://github.com/schiste/Aexeo/releases/tag/v0.0.29).
 
 ## Requested deterministic writing policy
 
@@ -45,10 +45,10 @@ Verification: variance and opening rules passed their individual full CI and Aet
   surface-form lists, optionally combined with shared marker checks. Matching is
   bounded, case-folded and NFC-normalized; it does not classify abstract meaning
   or cover unlisted inflections.
-- [ ] Establish and test configurable locale-aware observation contracts for
+- [x] Establish and test configurable, locale-bound observation contracts for
   abstract-noun patterns, parallel grammatical forms, register, idiom and
-  semantic equivalence. Until available, these are not checked, even if literal
-  or statistical checks pass. Evaluate each language against reviewed examples.
+  semantic equivalence. Unsupported or missing observations remain unchecked;
+  coverage and semantic accuracy still require language-specific evaluation.
 - [x] Add an opt-in adjacent sentence-length range mode and an advisory 15–22
   word starter ([PR #1035](https://github.com/schiste/Aexeo/pull/1035)). Its
   bounds, assessed pair count and matching pair count are reported; unavailable
@@ -76,4 +76,6 @@ Verification: variance and opening rules passed their individual full CI and Aet
   independently reviewed content for each supported language and register.
   The observations are advisory, model-dependent and not proof of accuracy,
   authorship, preserved meaning or publication readiness.
-- [ ] Publish the tagged release and verify its generated assets.
+- [x] Publish [v0.0.29](https://github.com/schiste/Aexeo/releases/tag/v0.0.29)
+  and verify all five asset checksums, the macOS CLI version and 29 tests from
+  the published semantic archive. The Homebrew formula was updated separately.
