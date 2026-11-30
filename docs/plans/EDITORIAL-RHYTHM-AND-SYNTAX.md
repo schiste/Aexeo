@@ -89,6 +89,11 @@ Verification: variance and opening rules passed their individual full CI and Aet
 - [x] Prepare a separate private observed corpus through the opt-in local
   observer, retain aggregate coverage telemetry and ship the scripts in the
   semantic archive ([#1149](https://github.com/schiste/Aexeo/pull/1149)).
-- [ ] Publish and verify the archive containing this workflow. Model judgments
-  and default thresholds still require representative human-reviewed examples;
-  a synthetic provider establishes integration only, not accuracy.
+- [x] Publish [v0.0.30](https://github.com/schiste/Aexeo/releases/tag/v0.0.30)
+  and verify all five asset checksums, the macOS CLI version, 36 archive tests
+  and the corpus integration using a synthetic local provider. The
+  [Homebrew formula](https://github.com/schiste/homebrew-tap/pull/10) was
+  updated separately. Synthetic integration does not establish model accuracy.
+- [ ] Evaluate model judgments and default thresholds against representative
+  human-reviewed examples. Record the limits of single-reviewer judgments;
+  do not present them as independent agreement.
