@@ -47,6 +47,25 @@ they are not a measure of editorial accuracy or model quality.
 
 Run `python3 -m unittest discover -s adapters/syntax -v` for offline contract tests. For an end-to-end check, explicitly provision a compatible spaCy model and execute the three commands above; the offline tests do not assess parser accuracy.
 
+## Optional colon framing pattern review
+
+The `colon-pos-example.toml` and `colon-pos-parameters.json` files provide a
+matching starter for the same three-command workflow above. The
+`colon_pos_pattern` analysis reports configured consecutive universal POS
+labels immediately before a colon (`:` or `：`). Set `analysis`, `pos_pattern`
+(a comma-separated sequence of 1–8 labels), model, version and language in the
+custom gate and use exactly the same parameter strings with this adapter. For
+example, `pos_pattern = "NOUN,AUX,ADJ"` checks one possible English parser
+analysis of “goal is simple:”; use `min_sentences = "1"`. It requires a
+complete, compatible parser and the same coverage attestation as other modes.
+
+This matches parser-provided labels, not abstractness, a copula's meaning or a
+value proposition. Models may analyze a copula as `VERB` or use different word
+order, and intentional labels may match. Configure and validate each pattern
+for the actual model and language. A clean result does not establish that all
+formulaic openings were detected. The adapter only reports candidates; it never
+rewrites text or authenticates parser annotations.
+
 ## Optional opening part-of-speech review
 
 Use `opening-pos-example.toml` and `opening-pos-parameters.json`, or the French
