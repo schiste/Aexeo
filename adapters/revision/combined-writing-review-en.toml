@@ -1,6 +1,6 @@
 version = 1
 name = "English composable writing and revision review example"
-extends = ["writing-review-en"]
+extends = ["writing-review-en", "short-colon-openings-review", "medium-sentence-pairs-review"]
 
 # All checks are advisory; external observations must be supplied explicitly.
 
