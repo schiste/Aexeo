@@ -159,7 +159,7 @@ class SyntaxReleaseTests(unittest.TestCase):
     def test_composed_french_example_matches_adapter_parameters(self):
         root = ROOT / "adapters/revision"
         preset = tomllib.loads((root / "combined-writing-review-fr.toml").read_text(encoding="utf-8"))
-        self.assertEqual(preset["extends"], ["writing-review-fr"])
+        self.assertEqual(preset["extends"], ["writing-review-fr", "short-colon-openings-review", "medium-sentence-pairs-review"])
         expected = {
             "revision.literal_pairs": root / "example-fr-parameters.json",
             "syntax.opening_pos": root.parent / "syntax/opening-pos-parameters-fr.json",
@@ -174,7 +174,7 @@ class SyntaxReleaseTests(unittest.TestCase):
     def test_composed_english_example_matches_adapter_parameters(self):
         root = ROOT / "adapters/revision"
         preset = tomllib.loads((root / "combined-writing-review-en.toml").read_text(encoding="utf-8"))
-        self.assertEqual(preset["extends"], ["writing-review-en"])
+        self.assertEqual(preset["extends"], ["writing-review-en", "short-colon-openings-review", "medium-sentence-pairs-review"])
         expected = {
             "revision.literal_pairs": root / "example-parameters.json",
             "syntax.opening_pos": root.parent / "syntax/opening-pos-parameters.json",

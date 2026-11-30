@@ -37,6 +37,8 @@ writing starter with the English revision, opening POS, clause alternation and
 shared noun-marker examples. The English noun check only counts matching observed
 markers; the French example retains its broader noun count for compatibility. The standalone revision archive does not contain the syntax adapter;
 obtain its separate release archive before following this combined workflow. These are opt-in illustrations, not universal language standards. The
+profiles also include short-colon-opening and adjacent medium-sentence checks.
+Short labels and intentional parallel rhythm can trigger these heuristics. The
 underlying checks are advisory and report unavailable observations separately;
 installing a preset does not run the Python adapters. Select and pin an
 appropriate locally installed model and set identical parameters in the preset
