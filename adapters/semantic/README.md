@@ -19,6 +19,32 @@ candidate ranges, checking that the source strings differ; the observer asserts
 that each pair is an appropriate abstract-to-concrete or verb substitution.
 This does not establish that the semantic classification or pairing is correct.
 
+### Supplying the judgments
+
+Provide an observation only when the observer can evaluate the complete relevant
+text for the configured locale and policy. Use `unknown` when the language,
+source, register, or semantic evidence is insufficient. The suggested rubric is:
+
+- `idiom`: identify literal calques or unnatural collocations in the target
+  language; a reviewer needs the source as well when judging translation fidelity.
+- `abstract`: flag generic corporate abstractions where an accurate concrete
+  constraint or action would convey the intended meaning. Do not invent facts.
+- `nominalization`: identify weak-verb constructions that could be stated as a
+  direct action while preserving the object and meaning.
+- `register`: evaluate consistency with the configured register. A project can
+  define B2B, conversational or minimalist criteria, including a metaphor target;
+  the adapter does not independently detect metaphors, colloquialisms or fillers.
+- `fidelity`: compare the candidate with the specified prior snapshot for
+  preservation of claims, qualifications, references and intended meaning.
+- `rewrites`: annotate distinct prior and current text spans judged to replace
+  abstractions with concrete wording or direct actions. The configured minimum
+  is applied to those pairs after range and non-overlap validation.
+
+The host must supply these judgments through its own reviewer or model; this
+adapter does not call a model or compare factual sources. Literal term checks
+and model-derived syntax checks are separate observations, and no individual
+semantic judgment implies that another gate was evaluated.
+
 Input, parameters and observations are bounded JSON; duplicate keys are rejected.
 Use UTF-8 byte SHA-256 hashes for `candidate_sha256` and `prior_sha256`. Ranges
 are zero-based, half-open Unicode scalar offsets into the exact text snapshots.
