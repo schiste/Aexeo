@@ -488,6 +488,37 @@ def normalized_split_overlap(examples, include_examples=False, input_format=None
     return result
 
 
+def content_arguments(binary, corpus, directory):
+    """Build the CLI invocation and optional policy file shared by corpus workflows."""
+    arguments = [binary, "content", "-", "--preset", corpus["preset"], "--format", "json"]
+    input_format = corpus.get("input_format")
+    if input_format:
+        arguments.extend(["--input-format", input_format])
+    if corpus_projection(corpus) is not None:
+        arguments.extend(["--html-scope", "main"])
+    preset_source = None
+    if "preset_toml" in corpus:
+        preset_path = Path(directory) / "preset.toml"
+        preset_path.write_text(corpus["preset_toml"], encoding="utf-8")
+        preset_source = f"{corpus['preset']}={preset_path}"
+        arguments.extend(["--preset-source", preset_source])
+    return arguments, preset_source
+
+
+def example_arguments(arguments, corpus, item, directory):
+    """Attach exact reference and metadata snapshots for a single example."""
+    result = list(arguments)
+    for index, (name, snapshot) in enumerate(evidence_sources(corpus, item).items()):
+        source_path = Path(directory) / f"evidence-{index}.txt"
+        source_path.write_text(snapshot, encoding="utf-8")
+        result.extend(["--evidence-source", f"{name}={source_path}"])
+    if "metadata" in item:
+        metadata_path = Path(directory) / "metadata.json"
+        metadata_path.write_text(json.dumps(item["metadata"], ensure_ascii=False), encoding="utf-8")
+        result.extend(["--metadata", str(metadata_path)])
+    return result
+
+
 def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=False):
     validate_corpus(corpus)
     projection = corpus_projection(corpus)
@@ -512,34 +543,15 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
     unbound_reviewed_examples = 0
     strata_results = {}
     durations = []
-    input_format = corpus.get("input_format")
     with tempfile.TemporaryDirectory(prefix="aexeo-corpus-") as directory:
-        arguments = [binary, "content", "-", "--preset", corpus["preset"], "--format", "json"]
-        if input_format:
-            arguments.extend(["--input-format", input_format])
-        if projection is not None:
-            arguments.extend(["--html-scope", "main"])
-        preset_source = None
-        if "preset_toml" in corpus:
-            preset_path = Path(directory) / "preset.toml"
-            preset_path.write_text(corpus["preset_toml"], encoding="utf-8")
-            preset_source = f"{corpus['preset']}={preset_path}"
-            arguments.extend(["--preset-source", preset_source])
+        arguments, preset_source = content_arguments(binary, corpus, directory)
         resolved_policy = resolve_policy(binary, corpus["preset"], preset_source)
         resolved_policy_hash = policy_hash(resolved_policy)
         resolved_typed_hash = typed_policy_hash(resolved_policy)
         review_metrics = aggregate_review_events(corpus, split, review_log, resolved_typed_hash) if review_log is not None else None
         for item in examples:
-            item_arguments = list(arguments)
+            item_arguments = example_arguments(arguments, corpus, item, directory)
             expected_evidence = evidence_hash(corpus, item)
-            for index, (name, snapshot) in enumerate(evidence_sources(corpus, item).items()):
-                source_path = Path(directory) / f"evidence-{index}.txt"
-                source_path.write_text(snapshot, encoding="utf-8")
-                item_arguments.extend(["--evidence-source", f"{name}={source_path}"])
-            if "metadata" in item:
-                metadata_path = Path(directory) / "metadata.json"
-                metadata_path.write_text(json.dumps(item["metadata"], ensure_ascii=False), encoding="utf-8")
-                item_arguments.extend(["--metadata", str(metadata_path)])
             if "extension_results" in item:
                 extension_path = Path(directory) / "extension-results.json"
                 extension_path.write_text(json.dumps(item["extension_results"], ensure_ascii=False, allow_nan=False), encoding="utf-8")

@@ -204,3 +204,38 @@ Optional `--telemetry` emits aggregate requested, observed, review-requested,
 unchecked and provider-error counts on stderr without text or identifiers; failures emit an
 aggregate error status without the provider error text. The offline tests
 use a simulated server; they do not establish model availability or quality.
+
+## Observe a private evaluation corpus
+
+`scripts/observe-semantic-corpus.py` projects each selected corpus example with
+the same CLI arguments as the corpus evaluator, invokes the local observer, and
+writes a **new** private corpus copy with per-example extension results. It
+never overwrites a file or existing selected results. Model calls receive only
+the projected candidate and applicable prior sources, not expected labels or
+reviewer decisions. The copy retains labels and full private content.
+
+```sh
+umask 077
+python3 scripts/observe-semantic-corpus.py private-corpus.json \
+  --parameters adapters/semantic/example-parameters.json \
+  --binary /path/to/aexeo-cli --model qwen2.5:7b \
+  --split development --text-complete --prior-complete \
+  --output private-corpus-observed.json
+python3 scripts/evaluate-content-gates.py private-corpus-observed.json \
+  --binary /path/to/aexeo-cli --split development
+```
+
+The completeness flags are operator assertions; omit either when unconfirmed.
+Omitting `--text-complete` prevents model calls and produces no observations.
+The default is one call per requested rule; `--batch`, `--port` and `--timeout`
+retain the observer's meanings and bounds. An error aborts the run without a
+usable output. The summary and private run history count examples, requested and observed results, unchecked results,
+and provider errors without content. A partial provider response can yield
+fewer observations; absent gates remain `not_checked`.
+
+The model tag and hashes recorded in the private copy identify supplied settings,
+not the actual model artifact, source freshness or an authenticated reviewer.
+Record the model artifact and runtime independently for reproducibility. Match
+parameter JSON to the selected preset; the CLI rejects stale input or mismatched
+parameters at evaluation. Use independently labeled held-out examples and do
+not treat a clean synthetic test or a model pass as evidence of quality.
