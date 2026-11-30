@@ -21,6 +21,9 @@ description: Use after repo-onboarding or Explore when moving from orientation i
 - Run Aethyme Explore on the user task before broad manual search.
 - Verify answer candidates before concluding when trust_policy is not answer-safe.
 - Identify the nearest fast test or validation command before editing.
+- When adding files to the syntax adapter archive, update its exact file
+  inventory in `scripts/test-release-gates.py` and run that script, in addition
+  to testing the extracted archive.
 - Run hyphenated Python test scripts directly, for example
   `python3 scripts/test-content-review-note.py`: `unittest discover` can select
   zero tests. Confirm the reported test count.
