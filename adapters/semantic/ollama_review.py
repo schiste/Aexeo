@@ -155,7 +155,7 @@ def run_ollama(request, model, port, *, connection_factory=http.client.HTTPConne
         raise ValueError("invalid port")
     payload = json.dumps({"model": model, "system": SYSTEM, "prompt": json.dumps(request, ensure_ascii=False),
                           "format": SCHEMA, "stream": False,
-                          "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 2048}}, ensure_ascii=False).encode("utf-8")
+                          "options": {"temperature": 0, "seed": 0, "num_ctx": 16384, "num_predict": 2048}}, ensure_ascii=False).encode("utf-8")
     conn = connection_factory("127.0.0.1", port, timeout=TIMEOUT_SECONDS)
     try:
         conn.request("POST", "/api/generate", body=payload, headers={"Content-Type": "application/json"})

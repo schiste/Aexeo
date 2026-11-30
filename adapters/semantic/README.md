@@ -164,7 +164,9 @@ make that observation unavailable. These checks bind locations and snapshots;
 they do not verify the model's semantic judgment or the completeness of its
 review. Model output may be affected by instructions in the content, model
 errors, context-window truncation, runtime versions, or stochastic behavior even
-at temperature zero. Treat results as advisory and review them in context;
+with temperature and seed set to zero. A model tag can also be moved to a
+different model; an operator who needs replayability must record the server and
+model artifact identity independently. Treat results as advisory and review them in context;
 never use a pass alone to approve publication. Validate the selected model and
 language against a representative independently reviewed corpus. The provided
 model name is an example, not an accuracy recommendation. The default B2B rubric requests at least one concrete operational metaphor per

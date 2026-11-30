@@ -169,6 +169,7 @@ class LocalSemanticTests(unittest.TestCase):
         self.assertEqual(conn.requested[0:2], ("POST", "/api/generate"))
         self.assertEqual(conn.requested[2]["format"], local.SCHEMA)
         self.assertEqual(conn.requested[2]["options"]["temperature"], 0)
+        self.assertEqual(conn.requested[2]["options"]["seed"], 0)
         self.assertTrue(conn.closed)
         response["done_reason"] = "length"
         conn.body = json.dumps(response).encode()
