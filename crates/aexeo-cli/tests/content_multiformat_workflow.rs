@@ -780,7 +780,7 @@ fn writing_profiles_flag_configured_lexical_candidates_without_blocking() {
         ),
         (
             "writing-review-fr",
-            "Nos solutions innovantes peuvent fournir une assistance pour la conformité.",
+            "Les difficultés que rencontrent les petites équipes rendent utile de fournir une assistance pour la conformité.",
             [
                 "editorial.fr_corporate_abstraction_review",
                 "editorial.fr_weak_verb_review",

@@ -24,7 +24,7 @@ blocking = false
 [[gates]]
 id = "editorial.fr_corporate_abstraction_review"
 kind = "forbidden_terms"
-terms = ["les difficultés que rencontrent", "nos solutions innovantes"]
+terms = ["difficultés que rencontrent", "nos solutions innovantes"]
 case_insensitive = true
 review_only = true
 blocking = false
