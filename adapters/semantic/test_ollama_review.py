@@ -124,11 +124,25 @@ class LocalSemanticTests(unittest.TestCase):
             self.evidence()
         self.response["judgments"].pop()
         self.response["judgments"][1]["quote"] = "Save time"
-        with self.assertRaises(ValueError):
-            self.evidence()
+        evidence = self.evidence()
+        self.assertNotIn("register", {item["rule"] for item in evidence["judgments"]})
+        self.assertIn("abstract", {item["rule"] for item in evidence["judgments"]})
         self.configs[0]["locale"] = "fr"
         with self.assertRaises(ValueError):
             local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
+
+    def test_unchanged_or_overlapping_rewrites_do_not_discard_other_checks(self):
+        self.input["evidence_sources"]["prior"] = "Save time. Previous phrase."
+        self.response["judgments"][-1]["replacements"] = [{"prior": "Save time", "current": "Save time"}]
+        evidence = self.evidence()
+        self.assertNotIn("rewrites", {j["rule"] for j in evidence["judgments"]})
+        self.assertIn("register", {j["rule"] for j in evidence["judgments"]})
+        self.input["evidence_sources"]["prior"] = "Solve difficulties. Provide assistance."
+        self.response["judgments"][-1]["replacements"] = [
+            {"prior": "difficulties", "current": "time"},
+            {"prior": "difficulties", "current": "teams"},
+        ]
+        self.assertNotIn("rewrites", {j["rule"] for j in self.evidence()["judgments"]})
 
     def test_missing_and_unknown_never_become_passes(self):
         response = {"judgments": [{"rule": "abstract", "outcome": "unknown", "quote": "", "replacements": []}]}
@@ -149,7 +163,7 @@ class LocalSemanticTests(unittest.TestCase):
                 self.assertEqual(json.loads(stdout.getvalue()), [])
                 self.assertEqual(json.loads(stderr.getvalue())["not_checked"], 4)
             stdout, stderr = io.StringIO(), io.StringIO()
-            with patch("sys.argv", argv + ["--text-complete", "--prior-complete"]), patch.object(local, "run_ollama", return_value=self.response) as call, contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with patch("sys.argv", argv + ["--text-complete", "--prior-complete", "--batch"]), patch.object(local, "run_ollama", return_value=self.response) as call, contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 self.assertEqual(local.main(), 0)
                 call.assert_called_once()
             self.assertEqual(len(json.loads(stdout.getvalue())), 4)
@@ -157,6 +171,32 @@ class LocalSemanticTests(unittest.TestCase):
             self.assertEqual((telemetry["requested"], telemetry["observed"]), (4, 4))
             self.assertNotIn(self.input["text"], stderr.getvalue())
             self.assertNotIn(self.input["evidence_sources"]["prior"], stderr.getvalue())
+
+    def test_individual_calls_preserve_partial_results_and_limit_prior_disclosure(self):
+        request = local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
+        calls = []
+        def provider(req, model, port, *, timeout):
+            calls.append(req)
+            rule = req["checks"][0]["rule"]
+            if rule == "register":
+                raise ValueError("malformed result")
+            return {"judgments": [next(x for x in self.response["judgments"] if x["rule"] == rule)]}
+        with patch.object(local, "run_ollama", side_effect=provider):
+            evidence, errors = local.collect(self.input, self.configs, request, "qwen2.5:7b", 11434, timeout=300, prior_complete=True, batch=False)
+        self.assertEqual(errors, 1)
+        self.assertEqual({x["rule"] for x in evidence["judgments"]}, {"abstract", "fidelity", "rewrites"})
+        self.assertEqual(calls[0]["prior_sources"], {})
+        self.assertEqual(calls[2]["prior_sources"], self.input["evidence_sources"])
+        self.assertTrue(all(len(call["checks"]) == 1 for call in calls))
+
+    def test_transport_failure_preserves_earlier_checks(self):
+        request = local.prepare(self.input, self.configs, text_complete=True, prior_complete=True)
+        responses = [{"judgments": [self.response["judgments"][0]]}, OSError("unavailable")]
+        with patch.object(local, "run_ollama", side_effect=responses) as provider:
+            evidence, errors = local.collect(self.input, self.configs, request, "qwen2.5:7b", 11434, timeout=300, prior_complete=True, batch=False)
+        self.assertEqual(errors, 1)
+        self.assertEqual(len(evidence["judgments"]), 1)
+        self.assertEqual(provider.call_count, 2)
 
     def test_cli_provider_failure_has_no_output_or_private_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -173,6 +213,21 @@ class LocalSemanticTests(unittest.TestCase):
             self.assertNotIn("private provider error", stderr.getvalue())
             self.assertNotIn(self.input["text"], stderr.getvalue())
 
+    def test_schema_uses_runtime_bounds_for_ollama_compatibility(self):
+        def check(value):
+            if isinstance(value, dict):
+                self.assertNotIn("maxLength", value)
+                self.assertNotIn("maxItems", value)
+                for child in value.values():
+                    check(child)
+            elif isinstance(value, list):
+                for child in value:
+                    check(child)
+        check(local.SCHEMA)
+        self.response["judgments"][0]["quote"] = "x" * 2001
+        with self.assertRaises(ValueError):
+            self.evidence()
+
     def test_local_http_schema_and_fail_closed_envelope(self):
         response = {"model": "qwen2.5:7b", "done": True, "done_reason": "stop", "response": json.dumps(self.response)}
         conn = MockConnection("", 0, 0, json.dumps(response).encode())
@@ -180,7 +235,7 @@ class LocalSemanticTests(unittest.TestCase):
             conn.host, conn.port, conn.timeout = host, port, timeout
             return conn
         self.assertEqual(local.run_ollama({"candidate": "x"}, "qwen2.5:7b", 11434, connection_factory=factory), self.response)
-        self.assertEqual((conn.host, conn.port, conn.timeout), ("127.0.0.1", 11434, 120))
+        self.assertEqual((conn.host, conn.port, conn.timeout), ("127.0.0.1", 11434, 300))
         self.assertEqual(conn.requested[0:2], ("POST", "/api/generate"))
         self.assertEqual(conn.requested[2]["format"], local.SCHEMA)
         self.assertEqual(conn.requested[2]["options"]["temperature"], 0)
@@ -195,6 +250,9 @@ class LocalSemanticTests(unittest.TestCase):
             local.run_ollama({}, "qwen2.5:7b", 11434, connection_factory=factory)
         with self.assertRaises(ValueError):
             local.run_ollama({}, "qwen2.5:cloud", 11434, connection_factory=factory)
+        for timeout in (0, 601, True):
+            with self.assertRaises(ValueError):
+                local.run_ollama({}, "qwen2.5:7b", 11434, timeout=timeout, connection_factory=factory)
 
 
 if __name__ == "__main__":

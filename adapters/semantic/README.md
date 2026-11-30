@@ -128,7 +128,9 @@ coverage, not the quality or accuracy of the judgments.
 selected model through an Ollama server, then validate and convert them into
 custom-gate results using the same snapshot-bound `review.py` logic. Its direct
 HTTP connection is restricted to `127.0.0.1` and a chosen port, defaults to
-11434, and does not follow redirects. **Use only a trusted local Ollama server
+11434, and does not follow redirects. The timeout defaults to 300 seconds to
+allow a cold local model to load; set `--timeout` between 1 and 600 seconds for
+the host. **Use only a trusted local Ollama server
 and a locally installed model**: the adapter cannot establish whether the server
 or model forwards requests elsewhere. The complete projected candidate and,
 when selected, prior drafts are sent to that server. Run it only with content
@@ -157,6 +159,14 @@ model, server, timeout, malformed output, duplicate JSON keys, or an incomplete
 response exit nonzero and produce no results. Do not reuse old results after any
 input or policy change.
 
+By default the observer makes a separate model call for each requested rule;
+this trades latency for a simpler task per call. Prior text is sent only for
+rules that require it. Use `--batch` to request all rules in one call when
+latency matters; measure the resulting coverage and accuracy for your model.
+The timeout applies to each call, so six rules can take up to six timeouts.
+If a later request fails, earlier valid observations remain available and the
+remaining gates are not checked; telemetry reports a provider error.
+
 The model receives per-rule rubrics and a structured response schema. A failure
 must point to a unique exact quote in the candidate; rewrite observations must
 provide unique exact quotations from both snapshots. Missing or ambiguous quotes
@@ -180,6 +190,6 @@ requires a fresh evaluation. A custom register without criteria stays
 `not_checked`. Other gates do not accept `criteria`.
 
 Optional `--telemetry` emits aggregate requested, observed, review-requested,
-and unchecked counts on stderr without text or identifiers; failures emit an
+unchecked and provider-error counts on stderr without text or identifiers; failures emit an
 aggregate error status without the provider error text. The offline tests
 use a simulated server; they do not establish model availability or quality.
