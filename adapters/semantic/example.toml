@@ -1,0 +1,120 @@
+version = 1
+name = "Writing review with explicit semantic observations"
+extends = ["writing-review-en", "short-colon-openings-review", "medium-sentence-pairs-review"]
+
+[[gates]]
+id = "semantic.idiom"
+kind = "custom"
+extension = "semantic.idiom"
+blocking = false
+[gates.parameters]
+rule = "idiom"
+locale = "en"
+
+[[gates]]
+id = "semantic.abstract"
+kind = "custom"
+extension = "semantic.abstract"
+blocking = false
+[gates.parameters]
+rule = "abstract"
+locale = "en"
+
+[[gates]]
+id = "semantic.nominalization"
+kind = "custom"
+extension = "semantic.nominalization"
+blocking = false
+[gates.parameters]
+rule = "nominalization"
+locale = "en"
+
+[[gates]]
+id = "semantic.register"
+kind = "custom"
+extension = "semantic.register"
+blocking = false
+[gates.parameters]
+rule = "register"
+locale = "en"
+register = "standard-b2b"
+
+[[gates]]
+id = "semantic.fidelity"
+kind = "custom"
+extension = "semantic.fidelity"
+blocking = false
+[gates.parameters]
+rule = "fidelity"
+locale = "en"
+source = "prior"
+
+[[gates]]
+id = "semantic.rewrites"
+kind = "custom"
+extension = "semantic.rewrites"
+blocking = false
+[gates.parameters]
+rule = "rewrites"
+locale = "en"
+source = "prior"
+minimum = "2"
+
+# These optional gates need the separately installed and configured syntax adapter.
+[[gates]]
+id = "syntax.opening_pos"
+kind = "custom"
+extension = "syntax.opening_pos"
+blocking = false
+[gates.parameters]
+analysis = "opening_pos"
+model = "en_core_web_sm"
+model_version = "3.8.0"
+language = "en"
+min_sentences = "2"
+max_tokens = "80"
+
+[[gates]]
+id = "syntax.clause_alternation"
+kind = "custom"
+extension = "syntax.clause_alternation"
+blocking = false
+[gates.parameters]
+analysis = "clause_alternation"
+model = "en_core_web_sm"
+model_version = "3.8.0"
+language = "en"
+min_sentences = "2"
+max_tokens = "80"
+subordinate_labels = "advcl,relcl,ccomp"
+short_max_words = "11"
+
+[[gates]]
+id = "syntax.coordinated_nouns"
+kind = "custom"
+extension = "syntax.coordinated_nouns"
+blocking = false
+[gates.parameters]
+analysis = "coordinated_nouns"
+model = "en_core_web_sm"
+model_version = "3.8.0"
+language = "en"
+min_sentences = "1"
+max_tokens = "80"
+coordination_labels = "conj"
+min_items = "4"
+marker_labels = "det"
+
+[[gates]]
+id = "syntax.colon_pos_pattern"
+kind = "custom"
+extension = "syntax.colon_pos_pattern"
+blocking = false
+[gates.parameters]
+analysis = "colon_pos_pattern"
+model = "en_core_web_sm"
+model_version = "3.8.0"
+language = "en"
+min_sentences = "1"
+max_tokens = "80"
+pos_pattern = "NOUN,AUX,ADJ"

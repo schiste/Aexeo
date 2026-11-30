@@ -134,6 +134,28 @@ class SyntaxReleaseTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertRegex(result.stderr, r"Ran [1-9][0-9]* tests?")
 
+    def test_semantic_archive_contains_runnable_adapter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "dist"
+            subprocess.run(["sh", str(ROOT / "scripts/build-semantic-release.sh"), str(output)], check=True, capture_output=True, text=True)
+            version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+            with tarfile.open(output / f"aexeo-semantic-adapter-v{version}.tar.gz", "r:gz") as bundle:
+                self.assertEqual(set(bundle.getnames()), {
+                    "LICENSE", "adapters/semantic/README.md", "adapters/semantic/example.toml", "adapters/semantic/example-fr.toml",
+                    "adapters/semantic/example-parameters.json", "adapters/semantic/example-fr-parameters.json", "adapters/semantic/review.py",
+                    "adapters/semantic/test_review.py", "adapters/semantic/audit.py",
+                })
+                for member in bundle.getmembers():
+                    self.assertTrue(member.isfile())
+                    destination = root / member.name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(bundle.extractfile(member).read())
+            result = subprocess.run([sys.executable, "-S", "-m", "unittest", "discover", "-s", str(root / "adapters/semantic"), "-v"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertRegex(result.stderr, r"Ran [1-9][0-9]* tests?")
+            self.assertIn("test_french_example_parameters_match_and_are_locale_bound", result.stderr)
+
     def test_revision_archive_contains_runnable_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -192,7 +214,8 @@ class SyntaxReleaseTests(unittest.TestCase):
         workflow = WORKFLOWS[1].read_text()
         self.assertIn("sh scripts/build-syntax-release.sh release", workflow)
         self.assertIn("sh scripts/build-revision-release.sh release", workflow)
-        self.assertIn("shasum -a 256 aexeo-cli-* aexeo-syntax-adapter-v*.tar.gz aexeo-revision-adapter-v*.tar.gz > SHA256SUMS.txt", workflow)
+        self.assertIn("sh scripts/build-semantic-release.sh release", workflow)
+        self.assertIn("shasum -a 256 aexeo-cli-* aexeo-syntax-adapter-v*.tar.gz aexeo-revision-adapter-v*.tar.gz aexeo-semantic-adapter-v*.tar.gz > SHA256SUMS.txt", workflow)
 
 
 class PinTests(unittest.TestCase):
