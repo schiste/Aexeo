@@ -25,9 +25,14 @@ def metadata_hash(metadata):
     return digest.hexdigest()
 
 
-def evidence_hash(corpus):
+def evidence_sources(corpus, item=None):
+    """Select a complete per-example override or the shared reference map."""
+    return item["evidence_sources"] if item is not None and "evidence_sources" in item else corpus.get("evidence_sources", {})
+
+
+def evidence_hash(corpus, item=None):
     """Return the CLI-compatible digest of supplied named reference texts."""
-    sources = corpus.get("evidence_sources", {})
+    sources = evidence_sources(corpus, item)
     if not isinstance(sources, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in sources.items()):
         raise ValueError("evidence sources must be an object of string fields")
     return metadata_hash(sources) if sources else None
@@ -176,6 +181,8 @@ def check_projection(container, expected):
 def review_is_bound(item, projection=None, corpus=None, expected_evidence=_UNSET_EVIDENCE):
     """Only count reviews bound to the current text, metadata and label."""
     review = item["review"]
+    if corpus is not None and expected_evidence is _UNSET_EVIDENCE:
+        expected_evidence = evidence_hash(corpus, item)
     check_projection(review, projection)
     expected_hashes = {"text_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
                        "expected": item["expected"]}
@@ -215,6 +222,7 @@ def validate_corpus(corpus):
                 raise ValueError("strata must contain at most 8 ASCII category names and values of 1 to 64 characters")
         if split not in {"development", "holdout"} or not isinstance(text, str):
             raise ValueError("invalid example split or text")
+        evidence_hash(corpus, item)
         if "extension_results" in item and not isinstance(item["extension_results"], list):
             raise ValueError("extension results must be an array")
         content = example_content(text, corpus.get("input_format"))
@@ -266,7 +274,6 @@ def aggregate_blind_review_events(corpus, split, review_log):
     if review_log.get("gate_id") != corpus["gate_id"] or not isinstance(review_log.get("events"), list) or not review_log["events"]:
         raise ValueError("blind review log gate or events are invalid")
     projection = corpus_projection(corpus)
-    expected_evidence = evidence_hash(corpus)
     by_id = {item["id"]: item for item in corpus["examples"]}
     seen, rubric_by_id = set(), {}
     opinions, counts_by_example = {}, {}
@@ -295,7 +302,7 @@ def aggregate_blind_review_events(corpus, split, review_log):
                 raise ValueError("blind review does not match current metadata")
         elif "metadata_sha256" in event:
             raise ValueError("blind review metadata is absent from the example")
-        if not evidence_binding(event, corpus, expected_evidence):
+        if not evidence_binding(event, corpus, evidence_hash(corpus, item)):
             raise ValueError("blind review evidence sources are unbound")
         rubric = event.get("rubric_sha256")
         if not isinstance(rubric, str) or len(rubric) != 64 or any(c not in "0123456789abcdef" for c in rubric):
@@ -326,7 +333,6 @@ def aggregate_review_events(corpus, split, review_log, current_policy=None):
     if type(version) is not int or version not in {1, 2, 3} or review_log.get("gate_id") != corpus["gate_id"]:
         raise ValueError("review log version or gate does not match corpus")
     projection = corpus_projection(corpus)
-    expected_evidence = evidence_hash(corpus)
     by_id = {item["id"]: item for item in corpus["examples"]}
     seen = set()
     opinions = {}
@@ -361,7 +367,7 @@ def aggregate_review_events(corpus, split, review_log, current_policy=None):
                 raise ValueError("review event does not match the current example metadata")
         elif "metadata_sha256" in event:
             raise ValueError("review event contains metadata absent from the example")
-        evidence_bound = evidence_binding(event, corpus, expected_evidence)
+        evidence_bound = evidence_binding(event, corpus, evidence_hash(corpus, item))
         model, reviewer = event["model_status"], event["reviewer_status"]
         valid_reviews = {"passed", "failed", "uncertain"} if version == 3 else {"passed", "failed"}
         if model not in {"passed", "failed", "not_checked"} or reviewer not in valid_reviews:
@@ -437,17 +443,17 @@ def classification_metrics(counts, examples):
             "actual_unchecked_rate": (counts["not_checked"] + counts["expected_not_checked"]) / examples if examples else None}
 
 
-def input_key(item):
-    """Exact evaluated text and metadata; absence differs from an empty map."""
+def input_key(item, corpus=None):
+    """Exact evaluated text, metadata and effective reference snapshots."""
     metadata = tuple(sorted(item["metadata"].items())) if "metadata" in item else None
-    return item["text"], metadata
+    return item["text"], metadata, evidence_hash(corpus or {}, item)
 
 
-def input_multiplicity(examples):
+def input_multiplicity(examples, corpus=None):
     """Count repeated evaluated inputs and groups with conflicting labels."""
     groups = {}
     for item in examples:
-        key = input_key(item)
+        key = input_key(item, corpus)
         size, labels = groups.get(key, (0, set()))
         labels.add(item["expected"])
         groups[key] = (size + 1, labels)
@@ -485,17 +491,16 @@ def normalized_split_overlap(examples, include_examples=False, input_format=None
 def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=False):
     validate_corpus(corpus)
     projection = corpus_projection(corpus)
-    expected_evidence = evidence_hash(corpus)
     overlap = normalized_split_overlap(corpus["examples"], input_format=corpus.get("input_format"))
     if reject_normalized_overlap and overlap["cross_split_groups"]:
         raise ValueError("normalized example text appears in multiple splits")
     for item in corpus["examples"]:
         if item.get("review_status") == "reviewed":
-            review_is_bound(item, projection, corpus, expected_evidence)
+            review_is_bound(item, projection, corpus, evidence_hash(corpus, item))
     examples = [item for item in corpus["examples"] if item["split"] == split]
     if not examples:
         raise ValueError("split must contain examples")
-    input_groups, input_coverage = input_multiplicity(examples)
+    input_groups, input_coverage = input_multiplicity(examples, corpus)
     counts = empty_counts()
     reviewed_counts = empty_counts()
     policy_reviewed_counts = empty_counts()
@@ -524,12 +529,13 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
         resolved_policy_hash = policy_hash(resolved_policy)
         resolved_typed_hash = typed_policy_hash(resolved_policy)
         review_metrics = aggregate_review_events(corpus, split, review_log, resolved_typed_hash) if review_log is not None else None
-        for index, (name, snapshot) in enumerate(corpus.get("evidence_sources", {}).items()):
-            source_path = Path(directory) / f"evidence-{index}.txt"
-            source_path.write_text(snapshot, encoding="utf-8")
-            arguments.extend(["--evidence-source", f"{name}={source_path}"])
         for item in examples:
             item_arguments = list(arguments)
+            expected_evidence = evidence_hash(corpus, item)
+            for index, (name, snapshot) in enumerate(evidence_sources(corpus, item).items()):
+                source_path = Path(directory) / f"evidence-{index}.txt"
+                source_path.write_text(snapshot, encoding="utf-8")
+                item_arguments.extend(["--evidence-source", f"{name}={source_path}"])
             if "metadata" in item:
                 metadata_path = Path(directory) / "metadata.json"
                 metadata_path.write_text(json.dumps(item["metadata"], ensure_ascii=False), encoding="utf-8")
@@ -571,7 +577,7 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
                 raise ValueError(f"missing or invalid gate for {item['id']}")
             actual, expected = gates[0]["status"], item["expected"]
             record_result(counts, actual, expected)
-            bound_review = item.get("review_status") == "reviewed" and review_is_bound(item, projection, corpus, expected_evidence)
+            bound_review = item.get("review_status") == "reviewed" and review_is_bound(item, projection, corpus, evidence_hash(corpus, item))
             for dimension, label in item.get("strata", {}).items():
                 bucket = strata_results.setdefault(dimension, {}).setdefault(
                     label, {"counts": empty_counts(), "examples": 0,
@@ -581,7 +587,7 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
                 if bound_review:
                     bucket["reviewed_examples"] += 1
                     record_result(bucket["reviewed_counts"], actual, expected)
-            unique = input_groups[input_key(item)][0] == 1
+            unique = input_groups[input_key(item, corpus)][0] == 1
             if unique:
                 record_result(unique_counts, actual, expected)
             if item.get("review_status") == "reviewed":

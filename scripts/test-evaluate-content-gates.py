@@ -407,6 +407,40 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(metrics["report_binding_counts"]["verified"], 1)
         self.assertEqual(metrics["policy_binding_counts"]["matching"], 1)
 
+    def test_example_reference_overrides_are_independent_and_bound(self):
+        corpus = {"version": 1, "preset": "x", "gate_id": "g", "evidence_sources": {"prior": "shared"},
+                  "examples": [
+                      {"id": "a", "split": "holdout", "text": "same", "expected": "passed"},
+                      {"id": "b", "split": "holdout", "text": "same", "expected": "passed", "evidence_sources": {"prior": "second"}},
+                      {"id": "c", "split": "holdout", "text": "same", "expected": "passed", "evidence_sources": {}},
+                  ]}
+        seen = []
+        def run(arguments, **_):
+            values = [Path(arguments[index + 1].split("=", 1)[1]).read_text(encoding="utf-8")
+                      for index, argument in enumerate(arguments) if argument == "--evidence-source"]
+            seen.append(values)
+            digest = eval_module.evidence_hash(corpus, corpus["examples"][len(seen) - 1])
+            report = {"gates": [{"gate_id": "g", "status": "passed"}],
+                      "input_fingerprint": {"version": 1, "text_sha256": hashlib.sha256(b"same").hexdigest(),
+                                            "metadata_sha256": None, "evidence_sources_sha256": digest}}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(report))
+        with patch.object(eval_module.subprocess, "run", side_effect=run):
+            result = eval_module.evaluate("cli", corpus, "holdout")
+        self.assertEqual(seen, [["shared"], ["second"], []])
+        self.assertEqual(result["input_multiplicity"]["unique_input_examples"], 3)
+        self.assertNotIn("second", json.dumps(result))
+        item = corpus["examples"][1]
+        item["review_status"] = "reviewed"
+        item["review"] = {"reviewer": "person", "method": "manual", "expected": "passed",
+                          "text_sha256": hashlib.sha256(b"same").hexdigest(),
+                          "evidence_sources_sha256": eval_module.evidence_hash(corpus, item)}
+        item["evidence_sources"]["prior"] = "changed"
+        with self.assertRaisesRegex(ValueError, "evidence sources"):
+            eval_module.review_is_bound(item, corpus=corpus)
+        item["evidence_sources"] = []
+        with self.assertRaisesRegex(ValueError, "evidence sources"):
+            eval_module.validate_corpus(corpus)
+
     def test_evidence_sources_reach_the_cli_as_local_files(self):
         corpus = {"version": 1, "preset": "x", "gate_id": "g", "evidence_sources": {"s": "snapshot"}, "examples": [
             {"id": "a", "split": "holdout", "text": "a", "expected": "passed"},

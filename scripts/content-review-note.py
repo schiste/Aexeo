@@ -182,6 +182,8 @@ def blind_packet(corpus, split, rubric):
         entry = {"id": item["id"], "text": item["text"], "human_status": None}
         if "metadata" in item:
             entry["metadata"] = copy.deepcopy(item["metadata"])
+        if "evidence_sources" in item:
+            entry["evidence_sources"] = copy.deepcopy(item["evidence_sources"])
         examples.append(entry)
     if not examples:
         raise ValueError("no unreviewed examples in the selected split")
@@ -220,6 +222,8 @@ def _blind_entries(corpus, packet, module):
             raise ValueError("blind review does not match current example")
         if "metadata" in item and module.metadata_hash(entry["metadata"]) != module.metadata_hash(item["metadata"]):
             raise ValueError("blind review does not match current metadata")
+        if ("evidence_sources" in entry) != ("evidence_sources" in item) or ("evidence_sources" in item and entry["evidence_sources"] != item["evidence_sources"]):
+            raise ValueError("blind review does not match example evidence sources")
         status = entry.get("human_status")
         if status is not None and status not in {"passed", "failed", "uncertain"}:
             raise ValueError("invalid blind human status")
@@ -257,8 +261,8 @@ def bind_blind_reviews(corpus, packet, reviewer, method, accept_human_label=Fals
                   "text_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
                   "expected": status,
                   "rubric_sha256": hashlib.sha256(packet["rubric"].encode("utf-8")).hexdigest()}
-        if "evidence_sources" in result:
-            review["evidence_sources_sha256"] = module.evidence_hash(result)
+        if "evidence_sources" in result or "evidence_sources" in item:
+            review["evidence_sources_sha256"] = module.evidence_hash(result, item)
         if "metadata" in item:
             review["metadata_sha256"] = module.metadata_hash(item["metadata"])
         if "content_projection" in result:
@@ -291,8 +295,8 @@ def combine_blind_reviews(corpus, reviews):
                      "reviewer_status": status,
                      "text_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
                      "rubric_sha256": hashlib.sha256(packet["rubric"].encode("utf-8")).hexdigest()}
-            if "evidence_sources" in corpus:
-                event["evidence_sources_sha256"] = module.evidence_hash(corpus)
+            if "evidence_sources" in corpus or "evidence_sources" in item:
+                event["evidence_sources_sha256"] = module.evidence_hash(corpus, item)
             if "metadata" in item:
                 event["metadata_sha256"] = module.metadata_hash(item["metadata"])
             if "content_projection" in corpus:

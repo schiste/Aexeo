@@ -529,8 +529,11 @@ so export the adapter input through the same stdin invocation. The array is
 optional: a missing result leaves the custom gate `not_checked`. The CLI still
 validates the results and binds them to its projected input and parameters; a
 stale or unmatched result cannot count as a pass. An invalid array makes the
-run fail. Evidence sources are currently shared by the corpus, so examples
-requiring different prior drafts need separate corpora.
+run fail. A corpus can supply shared `evidence_sources` for all examples. An example's
+own `evidence_sources` map replaces that shared map for that example; an empty
+map explicitly supplies none. Review packets include the per-example references,
+and stored review fingerprints are checked against the effective sources. Keep
+these reference texts private alongside the corpus.
 
 The corpus and observation arrays contain private content and should remain in
 private storage. The report contains aggregate metrics, not those arrays. Use

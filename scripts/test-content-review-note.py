@@ -20,6 +20,23 @@ class FeedbackTests(unittest.TestCase):
         self.corpus = {"version": 1, "gate_id": "length", "examples": [
             {"id": "e1", "split": "development", "text": self.text, "expected": "passed"}]}
 
+    def test_blind_reviews_bind_per_example_reference_overrides(self):
+        self.corpus["evidence_sources"] = {"earlier": "shared"}
+        self.corpus["examples"][0]["evidence_sources"] = {"earlier": "private original"}
+        packet = module.blind_packet(self.corpus, "development", "Compare the draft with its prior version")
+        self.assertEqual(packet["examples"][0]["evidence_sources"], {"earlier": "private original"})
+        packet["examples"][0]["human_status"] = "passed"
+        bound, _, _ = module.bind_blind_reviews(self.corpus, packet, "person", "manual")
+        item = bound["examples"][0]
+        self.assertEqual(item["review"]["evidence_sources_sha256"], module._corpus_module().evidence_hash(bound, item))
+        log = module.combine_blind_reviews(self.corpus, [(packet, "person", "manual")])
+        self.assertNotIn("private original", json.dumps(log))
+        self.corpus["examples"][0]["evidence_sources"]["earlier"] = "modified"
+        with self.assertRaisesRegex(ValueError, "evidence sources"):
+            module.bind_blind_reviews(self.corpus, packet, "person", "manual")
+        with self.assertRaisesRegex(ValueError, "evidence sources"):
+            module._corpus_module().aggregate_review_events(self.corpus, "development", log)
+
     def test_reference_fingerprints_follow_notes_and_blind_reviews(self):
         sources = {"earlier": "Texte privé", "other": "snapshot"}
         self.corpus["evidence_sources"] = sources
