@@ -23,7 +23,8 @@ fi
 archive="$out/aexeo-syntax-adapter-v$version.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$root" LICENSE \
   adapters/syntax/README.md adapters/syntax/example.toml \
-  adapters/syntax/example-parameters.json adapters/syntax/opening-pos-example.toml \
+  adapters/syntax/example-parameters.json adapters/syntax/colon-pos-example.toml \
+  adapters/syntax/colon-pos-parameters.json adapters/syntax/opening-pos-example.toml \
   adapters/syntax/opening-pos-parameters.json adapters/syntax/opening-pos-example-fr.toml \
   adapters/syntax/opening-pos-parameters-fr.json \
   adapters/syntax/opening-pos-sequence-example.toml adapters/syntax/opening-pos-sequence-parameters.json \

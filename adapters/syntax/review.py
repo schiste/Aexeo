@@ -34,6 +34,8 @@ def parameters(raw):
         required.update({"subordinate_labels", "short_max_words"})
     elif mode == "coordinated_nouns":
         required.update({"coordination_labels", "min_items"})
+    elif mode == "colon_pos_pattern":
+        required.add("pos_pattern")
     elif mode != "opening_pos":
         raise ValueError("unsupported analysis")
     if "mask_numeric_citations" in raw:
@@ -57,7 +59,7 @@ def parameters(raw):
         opening_tokens = int(raw.get("opening_tokens", "1")) if mode == "opening_pos" else None
     except ValueError as exc:
         raise ValueError("invalid numeric parameters") from exc
-    if (threshold is not None and (not math.isfinite(threshold) or not 0 <= threshold <= 1)) or not (1 if mode == "coordinated_nouns" else 2) <= minimum <= MAX_SENTENCES or not 1 <= max_tokens <= 100:
+    if (threshold is not None and (not math.isfinite(threshold) or not 0 <= threshold <= 1)) or not (1 if mode in {"coordinated_nouns", "colon_pos_pattern"} else 2) <= minimum <= MAX_SENTENCES or not 1 <= max_tokens <= 100:
         raise ValueError("numeric parameters are out of range")
     if opening_tokens is not None and not 1 <= opening_tokens <= min(8, max_tokens):
         raise ValueError("opening token count is out of range")
@@ -65,6 +67,10 @@ def parameters(raw):
         labels = raw["subordinate_labels"].split(",")
         if not 1 <= short_max_words <= 100 or len(labels) > 32 or any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_:.-]{0,63}", label) for label in labels) or len(set(labels)) != len(labels):
             raise ValueError("invalid clause alternation parameters")
+    if mode == "colon_pos_pattern":
+        pattern = raw["pos_pattern"].split(",")
+        if not 1 <= len(pattern) <= 8 or any(not re.fullmatch(r"[A-Z][A-Z_]{0,15}", label) for label in pattern):
+            raise ValueError("invalid part-of-speech pattern")
     if mode == "coordinated_nouns":
         labels = raw["coordination_labels"].split(",")
         if (not 2 <= min_items <= 100 or not valid_labels(labels)):
@@ -260,6 +266,21 @@ def evaluate(input_data, raw_parameters, nlp):
     findings = []
     positions = SourcePositions(text)
     mode = raw_parameters.get("analysis", "similarity")
+    if mode == "colon_pos_pattern":
+        pattern = raw_parameters["pos_pattern"].split(",")
+        for sentence, (start, _) in zip(sentences, bounds):
+            tokens = [token for token in sentence if token.pos_ != "SPACE"]
+            for index, token in enumerate(tokens):
+                if token.text not in {":", "："} or index < len(pattern):
+                    continue
+                preceding = tokens[index - len(pattern):index]
+                if [item.pos_ for item in preceding] == pattern:
+                    findings.append({"message": "A configured part-of-speech pattern precedes a colon; review the framing in context.",
+                                     **positions.at(start)})
+                    if len(findings) > 1000:
+                        raise Unavailable("too many diagnostics")
+        return [{"extension": "syntax.colon_pos_pattern", "parameters": raw_parameters,
+                 "input": input_data, "diagnostics": findings}]
     if mode == "coordinated_nouns":
         labels = set(raw_parameters["coordination_labels"].split(","))
         minimum_items = int(raw_parameters["min_items"])

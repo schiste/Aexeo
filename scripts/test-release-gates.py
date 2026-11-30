@@ -99,7 +99,8 @@ class SyntaxReleaseTests(unittest.TestCase):
                 self.assertEqual(set(bundle.getnames()), {
                     "LICENSE", "adapters/syntax/README.md", "adapters/syntax/example.toml",
                     "adapters/syntax/example-parameters.json", "adapters/syntax/review.py",
-                    "adapters/syntax/test_review.py", "adapters/syntax/opening-pos-example.toml",
+                    "adapters/syntax/test_review.py", "adapters/syntax/colon-pos-example.toml",
+                    "adapters/syntax/colon-pos-parameters.json", "adapters/syntax/opening-pos-example.toml",
                     "adapters/syntax/opening-pos-parameters.json", "adapters/syntax/opening-pos-example-fr.toml",
                     "adapters/syntax/opening-pos-parameters-fr.json",
                     "adapters/syntax/opening-pos-sequence-example.toml",
