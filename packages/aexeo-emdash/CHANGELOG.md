@@ -4,6 +4,11 @@ All notable changes to `@aeptus/aexeo-emdash` are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.12]
+
+- Use prose-only rhythm defaults in the writing review and English and French news and opinion presets. Opinion also reviews repeated paragraph openings. The adjacent-sentence 30% threshold is available through the explicit sentence-asymmetry preset.
+- Rebuild the bundled WASM engine from Aexeo 0.0.31.
+
 ## [0.9.11]
 
 - Add an opt-in short-colon opening review with a configurable token limit and multilingual sentence punctuation. It is an advisory surface heuristic and does not identify authorship or quality.
