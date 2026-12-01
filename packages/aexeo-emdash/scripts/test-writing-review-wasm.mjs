@@ -6,6 +6,7 @@ const paragraph = (text) => ({ _type: "block", children: [{ _type: "span", text 
 const document = {
   route: "/fr/review",
   title: "Exemple",
+  list_structure_complete: true,
   body: [
     paragraph("Ils y apportent leur expérience de la technologie, des données, de la sécurité et de la conformité, ainsi que leur connaissance des difficultés que rencontrent les petites équipes."),
     paragraph("Leur ambition est simple : que la taille de votre organisation ne vous empêche pas de prendre soin de sa sécurité."),
@@ -13,7 +14,8 @@ const document = {
 };
 for (const preset of ["writing-review", "writing-review-en", "writing-review-fr"]) {
   const report = await evaluateContent(document, preset);
-  assert.ok(report.gates.some((gate) => gate.gate_id === "editorial.sentence_asymmetry"), preset);
+  assert.ok(report.gates.some((gate) => gate.gate_id === "editorial.sentence_rhythm"), preset);
+  assert.ok(!report.gates.some((gate) => gate.gate_id === "editorial.sentence_asymmetry"), preset);
   assert.ok(report.gates.every((gate) => gate.blocking === false), preset);
 }
 const report = await evaluateContent(document, "writing-review-fr");
