@@ -135,6 +135,14 @@ telemetry. These observations remain advisory and require a separately installed
 local model and human-reviewed calibration. The EmDash package is released
 independently.
 
+### Upgrading from 0.0.30 to 0.0.31
+
+Regenerate engine-bound verdicts. The writing review and English and French
+news and opinion presets now use prose-only rhythm defaults. Opinion also
+reviews repeated paragraph openings. Opt in to the adjacent-sentence 30%
+threshold with `sentence-asymmetry-review`. The EmDash package has its own
+release cycle.
+
 ## CLI Release Artifacts
 
 Package release assets:
