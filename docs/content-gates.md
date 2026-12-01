@@ -1910,8 +1910,9 @@ aggregates contain no content, paths, gate identifiers or configured terms.
 To opt in through the configured EmDash plugin, set `contentPreset.listStructureCompleteByCollection = ["blog_posts"]` only after verifying that the host projects every list block in those collections in order, including any custom components. A missing body or incomplete existing body capabilities still reports `not_checked`. This assertion defaults to off. Direct WASM hosts can set `list_structure_complete: true` on the document under the same condition.
 ### Composable structural and language-specific style review
 
-For a single opt-in review, `writing-review` composes the structural checks
-with the adjacent sentence-length comparison. `writing-review-en` adds English
+For a single opt-in review, `writing-review` uses the structural prose checks.
+Add `sentence-asymmetry-review` explicitly to review adjacent sentences
+with the 30% threshold. `writing-review-en` adds English
 framing and long-enumeration candidates; `writing-review-fr` adds the French
 register and enumeration starter and French framing candidates. Both profiles
 also flag a small, configurable list of corporate abstractions and weak-verb
@@ -1927,7 +1928,9 @@ a proof of style or authorship; short and unsupported inputs may be not checked.
 
 `style-structure-review` combines advisory sentence-length runs, prose-only
 variance and repeated openings without embedding a language-specific phrase
-list. It is a starting point for any language, not a guarantee that its
+list. It reviews runs of four sentences within two words, a standard deviation
+below six words over six sentences, and three or more identical first words
+in six sentences. These checks exclude list paragraphs. It is a starting point for any language, not a guarantee that its
 sentence and word segmentation works for every script. Unsupported boundaries,
 missing paragraph or list observations and short windows remain unchecked.
 Override its thresholds or compose only the checks suited to the publication.
@@ -2068,11 +2071,11 @@ punctuation is replaced. The composable `news-style-en`, `news-style-fr`, `opini
 `news-style-it`, `opinion-style-de` and `opinion-style-it`, `news-style-ar` and `opinion-style-ar` starters, combine this
 gate with transition and opening review; their different
 limits are examples for projects to override, not universal standards.
-They also compose sentence variance and opening-window reviews. News uses a six-sentence
-window with a six-word standard-deviation threshold and at most two identical openings;
-opinion uses eight sentences, a five-word threshold and at most three identical openings.
-These advisory examples are not calibrated recommendations. Override either gate in your
-preset to match your audience, language and editorial judgment.
+English and French news and opinion starters use the same prose defaults as
+`writing-review`, with configured language-specific framing, enumeration and
+phrasing checks. Opinion also reviews repeated paragraph openings. German,
+Italian and Arabic use their respective language profiles. Projects can
+override these advisory thresholds to match their publication.
 
 Arabic rhythm starters opt into `allow_arabic_word_boundaries = true` for
 `similar_sentence_lengths`, `sentence_length_variance`, and

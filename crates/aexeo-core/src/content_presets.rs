@@ -780,11 +780,11 @@ register="standard-b2b"
     fn composed_writing_reviews_expose_configured_advisory_checks() {
         let sources = builtin_content_presets();
         for (name, expected) in [
-            ("writing-review", vec!["editorial.sentence_asymmetry"]),
+            ("writing-review", vec!["editorial.sentence_rhythm"]),
             (
                 "writing-review-en",
                 vec![
-                    "editorial.sentence_asymmetry",
+                    "editorial.sentence_rhythm",
                     "editorial.framing_colon",
                     "editorial.long_inline_list",
                 ],
@@ -792,7 +792,7 @@ register="standard-b2b"
             (
                 "writing-review-fr",
                 vec![
-                    "editorial.sentence_asymmetry",
+                    "editorial.sentence_rhythm",
                     "editorial.framing_colon",
                     "editorial.fr_long_enumeration_review",
                     "editorial.fr_phrasing_review",
@@ -1083,7 +1083,7 @@ register="standard-b2b"
         let mut sources = builtin_content_presets();
         sources.insert(
             "news-prose".into(),
-            "version=1\nname='News prose'\nextends=['news-style-en', 'prose-variance-review']\n"
+            "version=1\nname='News prose'\nextends=['sentence-variance-review', 'prose-variance-review']\n"
                 .into(),
         );
         let preset = resolve_content_preset("news-prose", &sources).unwrap();
@@ -1102,7 +1102,7 @@ register="standard-b2b"
                 ..
             }
         ));
-        let original = resolve_content_preset("news-style-en", &sources).unwrap();
+        let original = resolve_content_preset("sentence-variance-review", &sources).unwrap();
         assert!(
             original
                 .gates
