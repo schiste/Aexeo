@@ -12,6 +12,13 @@ description: Use after repo-onboarding or Explore when moving from orientation i
 
 ## Debugging Checklist
 
+- For shipped advisory content presets, resolve the named preset through the
+  built-in registry with its real inheritance chain. Assert each emitted gate
+  has `blocking = false` and runs on a positive fixture. Declare `blocking =
+  false` explicitly when composing gate kinds with different defaults:
+  `forbidden_terms` is blocking by default and rejects `review_only = true`
+  unless blocking is disabled. A TOML parse alone does not validate this.
+
 - For prose-only sentence gates across adapters, test both complete and missing
   list classification. In the current HTML projection, list items with
   explicit paragraph elements can be classified, while bare text directly in
