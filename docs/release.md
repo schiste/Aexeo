@@ -143,6 +143,15 @@ reviews repeated paragraph openings. Opt in to the adjacent-sentence 30%
 threshold with `sentence-asymmetry-review`. The EmDash package has its own
 release cycle.
 
+### Upgrading from 0.0.31 to 0.0.32
+
+Regenerate engine-bound verdicts. The shipped editorial pattern presets now
+require repeated rhetorical roles for a section symmetry warning. Equal
+paragraph counts remain visible as a measurement. German, Italian and Arabic
+gain writing review and editorial pattern presets. The optional semantic
+review preset requires provider results and reports unavailable checks as
+`not_checked`.
+
 ## CLI Release Artifacts
 
 Package release assets:
