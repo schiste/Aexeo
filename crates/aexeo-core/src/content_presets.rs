@@ -222,6 +222,18 @@ pub fn builtin_content_presets() -> BTreeMap<String, String> {
             include_str!("../presets/linguistic-observations.toml").into(),
         ),
         (
+            "editorial-patterns".into(),
+            include_str!("../presets/editorial-patterns.toml").into(),
+        ),
+        (
+            "editorial-patterns-en".into(),
+            include_str!("../presets/editorial-patterns-en.toml").into(),
+        ),
+        (
+            "editorial-patterns-fr".into(),
+            include_str!("../presets/editorial-patterns-fr.toml").into(),
+        ),
+        (
             "writing-review".into(),
             include_str!("../presets/writing-review.toml").into(),
         ),

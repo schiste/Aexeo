@@ -8,6 +8,9 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+#[path = "editorial_patterns.rs"]
+mod editorial_patterns;
+
 /// The smallest common input shared by content adapters. The identifier is
 /// opaque: it may be a file name, a URL, or a CMS document identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +41,8 @@ pub struct ContentParagraph {
 #[derive(Debug, Clone, Default)]
 pub struct ContentContext {
     pub paragraphs: Option<Vec<ContentParagraph>>,
+    /// Projected byte offsets and levels of observed headings, in document order.
+    pub section_headings: Option<Vec<(usize, u8)>>,
     /// Explicit literal-Markdown link observations in the projected text, if available.
     pub literal_markdown_links: Option<Vec<(usize, usize)>>,
     /// Sorted byte offsets in the projected text where a block ends: a heading,
@@ -64,6 +69,23 @@ impl ContentContext {
                 .as_ref()
                 .is_some_and(|observed| !observed.contains(field))
     }
+}
+
+fn editorial_paragraphs(
+    context: Option<&ContentContext>,
+) -> std::result::Result<&[ContentParagraph], &'static str> {
+    let paragraphs = context
+        .and_then(|ctx| ctx.paragraphs.as_deref())
+        .ok_or("paragraphs are unavailable from this adapter")?;
+    if paragraphs.len() > MAX_PARAGRAPH_OPENINGS
+        || paragraphs
+            .iter()
+            .try_fold(0usize, |total, p| total.checked_add(p.text.len()))
+            .is_none_or(|total| total > MAX_CONTENT_INPUT_BYTES)
+    {
+        return Err("paragraphs exceed the supported assessment limits");
+    }
+    Ok(paragraphs)
 }
 
 /// Builds an unmasked literal projection only when a numeric reference occurs.
@@ -749,6 +771,42 @@ pub enum ContentGate {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abbreviations: Vec<String>,
     },
+    /// Counts configured lexical candidates inside a rolling word window.
+    EditorialPhraseWindow {
+        id: String,
+        #[serde(default)]
+        severity: Severity,
+        #[serde(default)]
+        blocking: bool,
+        terms: Vec<String>,
+        window_words: usize,
+        max_occurrences: usize,
+        #[serde(default)]
+        opening_only: bool,
+        #[serde(default = "default_sentence_delimiters")]
+        delimiters: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        abbreviations: Vec<String>,
+    },
+    /// Compares the direct paragraph structure of adjacent sibling sections.
+    EditorialSectionSymmetry {
+        id: String,
+        #[serde(default)]
+        severity: Severity,
+        #[serde(default)]
+        blocking: bool,
+        min_paragraphs: usize,
+        #[serde(default)]
+        caveat_terms: Vec<String>,
+    },
+    /// Reports raw retrieval markers that survive prose projection.
+    EditorialCitationArtifacts {
+        id: String,
+        #[serde(default)]
+        severity: Severity,
+        #[serde(default)]
+        blocking: bool,
+    },
     /// Reviews repeated occurrences of one punctuation character per paragraph.
     RepeatedPunctuation {
         id: String,
@@ -1198,6 +1256,9 @@ impl ContentGate {
             | Self::RepeatedSentenceOpenings { severity, .. }
             | Self::SentenceOpeningWindow { severity, .. }
             | Self::SentenceOpeningTerms { severity, .. }
+            | Self::EditorialPhraseWindow { severity, .. }
+            | Self::EditorialSectionSymmetry { severity, .. }
+            | Self::EditorialCitationArtifacts { severity, .. }
             | Self::RepeatedPunctuation { severity, .. }
             | Self::TrailingIngClause { severity, .. }
             | Self::SimilarSentenceLengths { severity, .. }
@@ -1244,6 +1305,9 @@ impl ContentGate {
             | Self::RepeatedSentenceOpenings { blocking, .. }
             | Self::SentenceOpeningWindow { blocking, .. }
             | Self::SentenceOpeningTerms { blocking, .. }
+            | Self::EditorialPhraseWindow { blocking, .. }
+            | Self::EditorialSectionSymmetry { blocking, .. }
+            | Self::EditorialCitationArtifacts { blocking, .. }
             | Self::RepeatedPunctuation { blocking, .. }
             | Self::TrailingIngClause { blocking, .. }
             | Self::SimilarSentenceLengths { blocking, .. }
@@ -1302,6 +1366,8 @@ impl ContentGate {
             | Self::RepeatedParagraphOpenings { .. }
             | Self::RepeatedSentenceOpenings { .. }
             | Self::SentenceOpeningTerms { .. }
+            | Self::EditorialPhraseWindow { .. }
+            | Self::EditorialCitationArtifacts { .. }
             | Self::RepeatedPunctuation { .. }
             | Self::TrailingIngClause { .. }
             | Self::SentenceLengthVariance { .. }
@@ -1320,6 +1386,7 @@ impl ContentGate {
                 "paragraphs"
             }
             Self::HeadingHierarchy { .. } => "heading_levels",
+            Self::EditorialSectionSymmetry { .. } => "section_structure",
             Self::RequiredHeadings { .. }
             | Self::DuplicateHeadings { .. }
             | Self::HeadingLength { .. } => "headings",
@@ -1354,6 +1421,9 @@ impl ContentGate {
             | Self::RepeatedSentenceOpenings { id, .. }
             | Self::SentenceOpeningWindow { id, .. }
             | Self::SentenceOpeningTerms { id, .. }
+            | Self::EditorialPhraseWindow { id, .. }
+            | Self::EditorialSectionSymmetry { id, .. }
+            | Self::EditorialCitationArtifacts { id, .. }
             | Self::RepeatedPunctuation { id, .. }
             | Self::TrailingIngClause { id, .. }
             | Self::SimilarSentenceLengths { id, .. }
@@ -1386,6 +1456,15 @@ impl ContentGate {
 // Guidance is advisory: thresholds and literal matches do not establish editorial quality.
 fn editorial_suggestion(gate: &ContentGate) -> Option<&'static str> {
     match gate {
+        ContentGate::EditorialPhraseWindow { .. } => Some(
+            "Review repeated wording in context. Keep any necessary qualification and maintain clear links between claims and their sources.",
+        ),
+        ContentGate::EditorialCitationArtifacts { .. } => Some(
+            "Resolve the marker to its intended source and use the publication's citation format.",
+        ),
+        ContentGate::EditorialSectionSymmetry { .. } => Some(
+            "Review whether repeated sections help readers compare evidence or whether another structure would be clearer.",
+        ),
         ContentGate::LiteralMarkdownLinks { .. } => Some(
             "Check the host rendering; if the markup displays literally, use a native rich-text link without changing its destination.",
         ),
@@ -2220,6 +2299,39 @@ impl ContentPreset {
                         gate.id()
                     );
                 }
+                ContentGate::EditorialPhraseWindow {
+                    terms,
+                    window_words,
+                    max_occurrences,
+                    delimiters,
+                    ..
+                } if !editorial_patterns::valid_terms(terms)
+                    || !(1..=10_000).contains(window_words)
+                    || max_occurrences >= window_words
+                    || delimiters.is_empty()
+                    || delimiters.len() > 64
+                    || delimiters
+                        .chars()
+                        .any(|ch| ch.is_alphanumeric() || ch.is_whitespace()) =>
+                {
+                    bail!(
+                        "editorial phrase window requires valid terms, delimiters and a bounded word window for {}",
+                        gate.id()
+                    );
+                }
+                ContentGate::EditorialSectionSymmetry {
+                    min_paragraphs,
+                    caveat_terms,
+                    ..
+                } if !(1..=100).contains(min_paragraphs)
+                    || (!caveat_terms.is_empty()
+                        && !editorial_patterns::valid_terms(caveat_terms)) =>
+                {
+                    bail!(
+                        "editorial section symmetry requires a bounded paragraph minimum and valid caveat terms for {}",
+                        gate.id()
+                    );
+                }
                 ContentGate::SentenceOpeningTerms {
                     terms,
                     delimiters,
@@ -2283,6 +2395,7 @@ impl ContentPreset {
                 | ContentGate::RepeatedSentenceOpenings { abbreviations, .. }
                 | ContentGate::SentenceOpeningWindow { abbreviations, .. }
                 | ContentGate::SentenceOpeningTerms { abbreviations, .. }
+                | ContentGate::EditorialPhraseWindow { abbreviations, .. }
                 | ContentGate::TrailingIngClause { abbreviations, .. }
                 | ContentGate::SimilarSentenceLengths { abbreviations, .. }
                 | ContentGate::SentenceLengthVariance { abbreviations, .. }
@@ -4010,6 +4123,113 @@ impl ContentPreset {
                         }
                     } else {
                         reason = Some("paragraphs are unavailable from this adapter".into());
+                    }
+                }
+                ContentGate::EditorialPhraseWindow {
+                    terms,
+                    window_words,
+                    max_occurrences,
+                    opening_only,
+                    delimiters,
+                    abbreviations,
+                    ..
+                } => {
+                    measurements.insert("window_words".into(), *window_words);
+                    measurements.insert("max_occurrences".into(), *max_occurrences);
+                    match editorial_paragraphs(context) {
+                        Ok(paragraphs) => {
+                            let (words, matches, complete) = editorial_patterns::PhraseWindow {
+                                terms,
+                                window_words: *window_words,
+                                max_occurrences: *max_occurrences,
+                                opening_only: *opening_only,
+                                delimiters,
+                                abbreviations,
+                            }
+                            .review(paragraphs, &mut emit);
+                            measurements.insert("words_observed".into(), words);
+                            measurements.insert("matching_expressions".into(), matches);
+                            if !complete {
+                                reason = Some(
+                                    "a quotation continues beyond the observed paragraph".into(),
+                                );
+                            }
+                        }
+                        Err(message) => reason = Some(message.into()),
+                    }
+                }
+                ContentGate::EditorialCitationArtifacts { .. } => {
+                    match editorial_paragraphs(context) {
+                        Ok(paragraphs) => {
+                            let mut count = 0;
+                            for paragraph in paragraphs {
+                                let (mut cursor, mut line, mut column) =
+                                    (0, paragraph.line, paragraph.column);
+                                for range in editorial_patterns::citation_artifacts(&paragraph.text)
+                                {
+                                    for ch in paragraph.text[cursor..range.start].chars() {
+                                        if ch == '\n' {
+                                            line += 1;
+                                            column = 1;
+                                        } else {
+                                            column += 1;
+                                        }
+                                    }
+                                    cursor = range.start;
+                                    count += 1;
+                                    emit("Raw citation or retrieval marker; verify the reference and render it as a proper citation".into(), line, column);
+                                }
+                            }
+                            measurements.insert("citation_artifacts".into(), count);
+                        }
+                        Err(message) => reason = Some(message.into()),
+                    }
+                }
+                ContentGate::EditorialSectionSymmetry {
+                    min_paragraphs,
+                    caveat_terms,
+                    ..
+                } => {
+                    match (
+                        input.text.as_deref(),
+                        context.and_then(|ctx| ctx.section_headings.as_deref()),
+                        editorial_paragraphs(context),
+                    ) {
+                        (Some(text), Some(headings), Ok(paragraphs))
+                            if input
+                                .headings
+                                .as_ref()
+                                .is_some_and(|titles| titles.len() == headings.len())
+                                && headings.len() <= MAX_PARAGRAPH_OPENINGS
+                                && text.len() <= MAX_CONTENT_INPUT_BYTES
+                                && headings.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                                && headings.iter().all(|&(offset, level)| {
+                                    text.is_char_boundary(offset) && (1..=6).contains(&level)
+                                }) =>
+                        {
+                            measurements.insert("heading_count".into(), headings.len());
+                            measurements.insert("min_paragraphs".into(), *min_paragraphs);
+                            let compared = editorial_patterns::review_sections(
+                                text,
+                                headings,
+                                paragraphs,
+                                caveat_terms,
+                                *min_paragraphs,
+                                &mut emit,
+                            );
+                            measurements.insert("section_pairs_compared".into(), compared);
+                            if compared == 0 {
+                                reason = Some(
+                                    "no adjacent sibling sections have enough observed paragraphs"
+                                        .into(),
+                                );
+                            }
+                        }
+                        _ => {
+                            reason = Some(
+                                "complete positioned headings and paragraphs are required".into(),
+                            )
+                        }
                     }
                 }
                 ContentGate::SentenceOpeningTerms {

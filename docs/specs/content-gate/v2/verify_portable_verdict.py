@@ -95,7 +95,8 @@ _ITEM_GATE_KINDS = frozenset({
     'forbidden_terms', 'required_metadata', 'required_headings', 'heading_length',
     'heading_hierarchy', 'duplicate_headings', 'final_newline', 'evidence_anchors',
     'structured_fact', 'evidence_review', 'evidence_review_age', 'custom',
-    'site_group', 'site_audit',
+    'site_group', 'site_audit', 'editorial_phrase_window',
+    'editorial_citation_artifacts', 'editorial_section_symmetry',
 })
 
 
@@ -998,10 +999,15 @@ def require_policy_coverage(policy, change, has_collection, verdict, has_link_ob
             if (kind == 'literal_markdown_links' and item_media.get(entity) != 'text/html'
                     and check.get('status') != 'not_checked'):
                 raise VerificationError('candidate evaluator cannot inspect literal Markdown links in this media type')
+            if (kind == 'editorial_section_symmetry'
+                    and item_media.get(entity) == 'application/vnd.aexeo.content-adapter+json'
+                    and check.get('status') != 'not_checked'):
+                raise VerificationError('candidate evaluator cannot inspect positioned headings in the portable projection')
             if (item_media.get(entity) == 'text/plain'
                     and (kind in {'list_item_count', 'link_count', 'link_destinations',
                                  'required_headings', 'heading_length', 'heading_hierarchy',
-                                 'duplicate_headings', 'prose_sentence_length_variance'}
+                                 'duplicate_headings', 'prose_sentence_length_variance',
+                                 'editorial_section_symmetry'}
                     or (kind in ('similar_sentence_lengths', 'sentence_opening_window') and gate.get('exclude_list_paragraphs') is True))
                     and check.get('status') != 'not_checked'):
                 raise VerificationError('candidate evaluator cannot inspect structure in plain text')
@@ -1009,7 +1015,8 @@ def require_policy_coverage(policy, change, has_collection, verdict, has_link_ob
                                        'repeated_paragraph_openings', 'repeated_sentence_openings',
                                        'sentence_opening_window', 'sentence_opening_terms', 'repeated_punctuation',
                                        'trailing_ing_clause', 'similar_sentence_lengths', 'sentence_length_variance',
-                                       'inline_triple_candidates', 'duplicate_paragraphs'}
+                                       'inline_triple_candidates', 'duplicate_paragraphs',
+                                       'editorial_phrase_window', 'editorial_citation_artifacts'}
                               or (kind in {'sentence_length', 'sentence_character_length'}
                                   and gate.get('paragraphs_only') is True))
             if (paragraph_gate and item_media.get(entity) == 'text/plain'

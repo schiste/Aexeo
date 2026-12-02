@@ -202,6 +202,8 @@ fn validate_preset(
                     | ContentGate::RepeatedSentenceOpenings { .. }
                     | ContentGate::SentenceOpeningWindow { .. }
                     | ContentGate::SentenceOpeningTerms { .. }
+                    | ContentGate::EditorialPhraseWindow { .. }
+                    | ContentGate::EditorialCitationArtifacts { .. }
                     | ContentGate::RepeatedPunctuation { .. }
                     | ContentGate::TrailingIngClause { .. }
                     | ContentGate::SimilarSentenceLengths { .. }
@@ -223,6 +225,7 @@ fn validate_preset(
                     | ContentGate::RequiredHeadings { .. }
                     | ContentGate::HeadingLength { .. }
                     | ContentGate::HeadingHierarchy { .. }
+                    | ContentGate::EditorialSectionSymmetry { .. }
                     | ContentGate::DuplicateHeadings { .. }
             );
         let metadata_gate = has_metadata && is_item_metadata_gate(gate);
