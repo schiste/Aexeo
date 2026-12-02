@@ -4,6 +4,10 @@ All notable changes to `@aeptus/aexeo-emdash` are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.13]
+
+- Add composable editorial pattern presets for repeated caveats and attribution, section symmetry, raw citation artifacts, and truism candidates. The English and French presets are advisory and opt-in.
+
 ## [0.9.12]
 
 - Use prose-only rhythm defaults in the writing review and English and French news and opinion presets. Opinion also reviews repeated paragraph openings. The adjacent-sentence 30% threshold is available through the explicit sentence-asymmetry preset.
