@@ -2652,8 +2652,10 @@ emit advisory findings and leave content and references intact.
   `window_words`, `max_occurrences` and optionally `opening_only`.
   Add publication-specific source names and verbs to the terms where useful.
 - `editorial_section_symmetry` compares the direct paragraphs under consecutive
-  sibling subheadings. Repeated counts and repeated sequences of configured
-  caveat and numeric paragraph signals can each trigger a finding. Consecutive
+  sibling subheadings. Shipped presets record equal paragraph counts as a
+  measurement. The localized presets flag repeated sequences of configured
+  caveat and numeric paragraph signals. Custom policies can opt into findings
+  for equal counts with `require_matching_roles = false`. Consecutive
   paragraphs with the same detected function count as one step in a sequence. The check requires positioned headings and
   paragraphs, which native Markdown, HTML and EmDash can provide.
 - `editorial_citation_artifacts` locates literal retrieval markers such as
@@ -2663,3 +2665,25 @@ emit advisory findings and leave content and references intact.
 - `editorial.truism_candidates` surfaces configured category-definition
   phrases. Review the surrounding passage to decide whether it adds useful
   context. Necessary caveats and attributions can similarly be retained.
+
+### Multilingual editorial patterns and semantic review
+
+Choose `editorial-patterns-de`, `editorial-patterns-it` or
+`editorial-patterns-ar` for localized caveat, attribution and truism phrases.
+The corresponding `writing-review-de`, `writing-review-it` and
+`writing-review-ar` compose
+general writing review with localized transitions and lexical cues. These
+starter vocabularies report configured surface matches and require editorial
+review in context.
+
+Compose `editorial-semantic-review` to request meaning-aware review. It declares
+three advisory gates on the `editorial.semantic_review` extension. The
+`check` parameter selects `repeated_attribution`, `repeated_caveats` or
+`low_information`. Supply diagnostics tied to exact projected text and
+parameters through an explicit external result file or a trusted host
+provider. In CMS revision audits use `revisionExternalGates`. A provider
+should return an empty diagnostic array only when it has assessed the
+check, and omit results for unsupported languages or uncertain judgments.
+Missing and mismatched observations remain `not_checked`. Configure provider
+access, retention and timeouts in the host. A matching result establishes
+input binding; editorial judgment and source accuracy remain separate.

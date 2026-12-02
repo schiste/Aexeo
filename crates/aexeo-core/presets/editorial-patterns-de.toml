@@ -1,0 +1,35 @@
+version = 1
+name = "German editorial patterns review"
+extends = ["editorial-patterns"]
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+require_matching_roles = true
+caveat_terms = ["das bedeutet nicht", "daraus folgt nicht", "diese zahlen zeigen nicht", "diese ergebnisse belegen nicht"]
+
+[[gates]]
+id = "editorial.scope_caveats"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["das bedeutet nicht", "daraus folgt nicht", "diese zahlen zeigen nicht", "diese ergebnisse belegen nicht"]
+window_words = 300
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.source_attribution"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["der bericht zeigt", "der bericht stellt fest", "die studie zeigt", "die studie berichtet", "die autoren weisen darauf hin"]
+window_words = 250
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.truism_candidates"
+kind = "forbidden_terms"
+blocking = false
+terms = ["sind zwei unterschiedliche bestandteile von"]
+case_insensitive = true
+review_only = true

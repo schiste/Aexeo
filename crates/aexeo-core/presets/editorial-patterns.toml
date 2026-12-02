@@ -6,6 +6,7 @@ id = "editorial.section_symmetry"
 kind = "editorial_section_symmetry"
 blocking = false
 min_paragraphs = 1
+require_matching_roles = true
 
 [[gates]]
 id = "editorial.citation_artifacts"

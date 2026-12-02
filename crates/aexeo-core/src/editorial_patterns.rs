@@ -226,13 +226,15 @@ pub(super) fn review_sections(
     paragraphs: &[ContentParagraph],
     caveat_terms: &[String],
     min_paragraphs: usize,
+    require_matching_roles: bool,
     mut emit: impl FnMut(String, usize, usize),
-) -> usize {
+) -> (usize, usize) {
     let caveats = patterns(caveat_terms);
     let mut previous: [Option<Vec<ParagraphRole>>; 7] = Default::default();
     let mut paragraphs = paragraphs.iter().peekable();
     let (mut cursor, mut line, mut column) = (0, 1, 1);
     let mut compared = 0;
+    let mut equal_counts = 0;
     let mut positions = headings
         .iter()
         .map(|&(offset, level)| {
@@ -287,19 +289,20 @@ pub(super) fn review_sections(
         if let Some(prior) = &previous[level] {
             compared += 1;
             let same_count = prior.len() == roles.len();
+            equal_counts += usize::from(same_count);
             let same_roles = rhetorical_signature(prior)
                 .is_some_and(|signature| rhetorical_signature(&roles).as_ref() == Some(&signature));
             let message = match (same_count, same_roles) {
                 (true, true) => Some(
                     "Sibling sections repeat the same paragraph count and detected rhetorical sequence",
                 ),
-                (true, false) => Some(
+                (true, false) if !require_matching_roles => Some(
                     "Sibling sections repeat the same paragraph count; review the section structure",
                 ),
                 (false, true) => {
                     Some("Sibling sections repeat the same detected rhetorical sequence")
                 }
-                (false, false) => None,
+                (_, false) => None,
             };
             if let Some(message) = message {
                 emit(message.into(), line, column);
@@ -307,7 +310,7 @@ pub(super) fn review_sections(
         }
         previous[level] = Some(roles);
     }
-    compared
+    (compared, equal_counts)
 }
 
 #[cfg(test)]
@@ -436,5 +439,78 @@ mod tests {
                 .message
                 .contains("repeat the same detected rhetorical sequence")
         );
+    }
+    #[test]
+    fn localized_patterns_find_repeated_attribution() {
+        let sources = builtin_content_presets();
+        for (locale, markdown) in [
+            (
+                "de",
+                "Der Bericht zeigt 42 Fälle. Die Studie zeigt ähnliche Zahlen.",
+            ),
+            (
+                "it",
+                "Il rapporto mostra 42 casi. Lo studio indica valori simili.",
+            ),
+            ("ar", "يشير التقرير إلى زيادة. توضح الدراسة حجم الزيادة."),
+        ] {
+            let (input, context) =
+                crate::markdown_adapter::markdown_input_with_context("test", markdown).unwrap();
+            let preset =
+                resolve_content_preset(&format!("editorial-patterns-{locale}"), &sources).unwrap();
+            let report = preset
+                .evaluate_with_context(&input, None, None, Some(&context))
+                .unwrap();
+            let gate = report
+                .gates
+                .iter()
+                .find(|gate| gate.gate_id == "editorial.source_attribution")
+                .unwrap();
+            assert_eq!(gate.status, GateStatus::Failed, "{locale}");
+            assert!(!gate.blocking);
+            assert!(resolve_content_preset(&format!("writing-review-{locale}"), &sources).is_ok());
+        }
+    }
+
+    #[test]
+    fn semantic_review_stays_unchecked_without_provider() {
+        let (input, context) =
+            crate::markdown_adapter::markdown_input_with_context("test", "An observation.")
+                .unwrap();
+        let preset =
+            resolve_content_preset("editorial-semantic-review", &builtin_content_presets())
+                .unwrap();
+        let report = preset
+            .evaluate_with_context(&input, None, None, Some(&context))
+            .unwrap();
+        assert_eq!(report.gates.len(), 3);
+        assert!(
+            report
+                .gates
+                .iter()
+                .all(|gate| gate.status == GateStatus::NotChecked && !gate.blocking)
+        );
+    }
+
+    #[test]
+    fn shipped_profile_reports_count_only_symmetry_as_a_measurement() {
+        let (input, context) = crate::markdown_adapter::markdown_input_with_context(
+            "test",
+            "## First\n\nAn observation.\n\n## Second\n\nA different observation.",
+        )
+        .unwrap();
+        let preset =
+            resolve_content_preset("editorial-patterns-en", &builtin_content_presets()).unwrap();
+        let report = preset
+            .evaluate_with_context(&input, None, None, Some(&context))
+            .unwrap();
+        let gate = report
+            .gates
+            .iter()
+            .find(|g| g.gate_id == "editorial.section_symmetry")
+            .unwrap();
+        assert_eq!(gate.status, GateStatus::Passed);
+        assert!(gate.findings.is_empty());
+        assert_eq!(gate.measurements["section_pairs_equal_paragraph_count"], 1);
     }
 }

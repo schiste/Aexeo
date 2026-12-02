@@ -1,4 +1,4 @@
-import { adaptContentItem, type CustomBlockMappings, type DescriptionField, type MetadataFields, type EmdashContentItem } from "./adapter.js";
+import { adaptContentItem, revisionListCoverage, type CustomBlockMappings, type DescriptionField, type MetadataFields, type EmdashContentItem } from "./adapter.js";
 import { validLinkObservations } from "./content-evaluator.js";
 import type { ContentPresetOptions, ExternalGateTelemetry, LinkProviderTelemetry } from "./content-evaluator.js";
 import { emitTelemetry } from "./telemetry.js";
@@ -182,7 +182,10 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
   const listStructureAttested = field === undefined
     ? collectionListStructureAttested(options.preset?.revisionListStructureCompleteByCollection, collection)
     : fragmentListStructureAttested(options.preset?.revisionFragmentListStructureCompleteByCollection, collection, field);
-  if (listStructureAttested && candidate === undefined) adapted.document.list_structure_complete = true;
+  const nativeListCoverage = candidate === undefined && !listStructureAttested
+    ? revisionListCoverage(snapshot.data, contentFields, adapted.document) : undefined;
+  const nativeListsComplete = nativeListCoverage?.reason === "native_projection_complete";
+  if (candidate === undefined && (listStructureAttested || nativeListsComplete)) adapted.document.list_structure_complete = true;
   // A runtime provider replaces static evidence in the ordinary evaluator.
   // It cannot safely be called for a historical revision without a revision-aware contract.
   const evidence = options.evidenceProviderConfigured ? undefined : options.preset?.evidenceSources;
@@ -304,7 +307,8 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
         coverage: cmsBodyCoverage(adapted.document),
         projected_blocks: adapted.document.body?.length ?? null,
         list_structure_attestation: candidate !== undefined ? "not_used_for_candidate" as const :
-          listStructureAttested ? "host_attested" as const : "not_attested" as const,
+          listStructureAttested ? "host_attested" as const : nativeListsComplete ? "native_projection_attested" as const : "not_attested" as const,
+        ...(nativeListCoverage === undefined ? {} : { list_structure_validation: nativeListCoverage }),
         capabilities: adapted.document.body === undefined ? [] :
           adapted.document.body_capabilities ?? ["text", "headings", "paragraphs", "links"],
         field_selection: contentFields === undefined ? "automatic" as const : "configured" as const,

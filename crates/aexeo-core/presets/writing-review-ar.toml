@@ -1,0 +1,19 @@
+version = 1
+name = "Arabic writing review starter"
+extends = ["writing-review", "transition-review-ar"]
+
+[[gates]]
+id = "editorial.ar_corporate_abstraction_review"
+kind = "forbidden_terms"
+terms = ["التحديات التي تواجهها", "حلولنا المبتكرة"]
+case_insensitive = true
+review_only = true
+blocking = false
+
+[[gates]]
+id = "editorial.ar_weak_verb_review"
+kind = "forbidden_terms"
+terms = ["تقديم المساعدة في"]
+case_insensitive = true
+review_only = true
+blocking = false

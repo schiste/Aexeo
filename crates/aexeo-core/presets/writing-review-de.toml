@@ -1,0 +1,19 @@
+version = 1
+name = "German writing review starter"
+extends = ["writing-review", "transition-review-de"]
+
+[[gates]]
+id = "editorial.de_corporate_abstraction_review"
+kind = "forbidden_terms"
+terms = ["die herausforderungen, vor denen", "unsere innovativen lösungen"]
+case_insensitive = true
+review_only = true
+blocking = false
+
+[[gates]]
+id = "editorial.de_weak_verb_review"
+kind = "forbidden_terms"
+terms = ["unterstützung bei der einhaltung bieten"]
+case_insensitive = true
+review_only = true
+blocking = false
