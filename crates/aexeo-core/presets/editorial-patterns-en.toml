@@ -7,6 +7,7 @@ id = "editorial.section_symmetry"
 kind = "editorial_section_symmetry"
 blocking = false
 min_paragraphs = 1
+require_matching_roles = true
 caveat_terms = ["these figures do not show", "these figures do not prove", "this does not mean", "this does not imply", "the data does not show", "the data do not show", "these results do not establish"]
 
 [[gates]]

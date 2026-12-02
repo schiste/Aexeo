@@ -798,6 +798,8 @@ pub enum ContentGate {
         min_paragraphs: usize,
         #[serde(default)]
         caveat_terms: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        require_matching_roles: bool,
     },
     /// Reports raw retrieval markers that survive prose projection.
     EditorialCitationArtifacts {
@@ -4188,6 +4190,7 @@ impl ContentPreset {
                 ContentGate::EditorialSectionSymmetry {
                     min_paragraphs,
                     caveat_terms,
+                    require_matching_roles,
                     ..
                 } => {
                     match (
@@ -4209,15 +4212,18 @@ impl ContentPreset {
                         {
                             measurements.insert("heading_count".into(), headings.len());
                             measurements.insert("min_paragraphs".into(), *min_paragraphs);
-                            let compared = editorial_patterns::review_sections(
+                            let (compared, equal_counts) = editorial_patterns::review_sections(
                                 text,
                                 headings,
                                 paragraphs,
                                 caveat_terms,
                                 *min_paragraphs,
+                                *require_matching_roles,
                                 &mut emit,
                             );
                             measurements.insert("section_pairs_compared".into(), compared);
+                            measurements
+                                .insert("section_pairs_equal_paragraph_count".into(), equal_counts);
                             if compared == 0 {
                                 reason = Some(
                                     "no adjacent sibling sections have enough observed paragraphs"

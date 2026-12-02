@@ -2652,8 +2652,10 @@ emit advisory findings and leave content and references intact.
   `window_words`, `max_occurrences` and optionally `opening_only`.
   Add publication-specific source names and verbs to the terms where useful.
 - `editorial_section_symmetry` compares the direct paragraphs under consecutive
-  sibling subheadings. Repeated counts and repeated sequences of configured
-  caveat and numeric paragraph signals can each trigger a finding. Consecutive
+  sibling subheadings. Shipped presets record equal paragraph counts as a
+  measurement. The localized presets flag repeated sequences of configured
+  caveat and numeric paragraph signals. Custom policies can opt into findings
+  for equal counts with `require_matching_roles = false`. Consecutive
   paragraphs with the same detected function count as one step in a sequence. The check requires positioned headings and
   paragraphs, which native Markdown, HTML and EmDash can provide.
 - `editorial_citation_artifacts` locates literal retrieval markers such as
