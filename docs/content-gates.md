@@ -2288,7 +2288,13 @@ Bounds are inclusive integer word counts from 1 to 1000; the window size is
 seed and gate ID chooses one threshold for the gate, not for each sentence or
 revision. The same policy therefore yields the same threshold across adapters;
 change the seed deliberately to select another. The report records
-`effective_min_stddev_words`, `windows_checked` and `low_variance_windows`.
+`effective_min_stddev_words`, `windows_checked`, `low_variance_windows` and
+`low_variance_passages`. Each connected group of overlapping flagged windows
+produces one finding. Its start is mapped as before, and the message includes
+the affected range in projected text and a measurement from the first flagged
+window. Ranges end at the last non-whitespace character of the final sentence
+segment. The suggestion offers a review point while preserving factual
+qualifications.
 Neither the configuration nor findings establish authorship or guarantee any
 outcome from AI detectors. Review the passage before proposing an edit.
 

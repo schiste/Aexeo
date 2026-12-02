@@ -1669,7 +1669,23 @@ fn seeded_variance_matches_cross_adapter_fixture() {
         report["gates"][0]["measurements"]["effective_min_stddev_words"],
         fixture["expected_threshold"]
     );
-    assert_eq!(report["gates"][0]["measurements"]["windows_checked"], 1);
+    assert_eq!(report["gates"][0]["measurements"]["windows_checked"], 2);
+    assert_eq!(
+        report["gates"][0]["measurements"]["low_variance_windows"],
+        2
+    );
+    assert_eq!(
+        report["gates"][0]["measurements"]["low_variance_passages"],
+        1
+    );
+    let findings = report["gates"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert!(
+        findings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("5 sentences (2 flagged windows)")
+    );
 }
 
 #[test]
