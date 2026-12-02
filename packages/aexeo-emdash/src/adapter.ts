@@ -629,11 +629,12 @@ export function revisionListCoverage(data: Record<string, unknown>, fields: read
   const value = data[field];
   if (!Array.isArray(value)) return { reason: "native_portable_text_required", path: [field] } as const;
   if (value.length > 100_000) return { reason: "block_limit_exceeded", path: [field] } as const;
+  const projectedBlocks: readonly unknown[] | undefined = document.body;
   let previousDepth = 0;
   for (const [index, block] of value.entries()) {
     const path = [field, index];
     if (!isPortableTextBlockCandidate(block)) return { reason: "unsupported_block", path } as const;
-    if (!isWireSafeBlock(block) || document.body?.[index] !== block) return { reason: "block_projection_incomplete", path } as const;
+    if (!isWireSafeBlock(block) || projectedBlocks?.[index] !== block) return { reason: "block_projection_incomplete", path } as const;
     if (block["listItem"] == null) {
       previousDepth = 0;
       continue;
@@ -645,7 +646,7 @@ export function revisionListCoverage(data: Record<string, unknown>, fields: read
     }
     previousDepth = depth;
   }
-  if (document.body?.length !== value.length) return { reason: "block_projection_incomplete", path: [field] } as const;
+  if (projectedBlocks?.length !== value.length) return { reason: "block_projection_incomplete", path: [field] } as const;
   return { reason: "native_projection_complete" } as const;
 }
 

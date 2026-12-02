@@ -441,6 +441,58 @@ mod tests {
         );
     }
     #[test]
+    fn localized_patterns_find_repeated_attribution() {
+        let sources = builtin_content_presets();
+        for (locale, markdown) in [
+            (
+                "de",
+                "Der Bericht zeigt 42 Fälle. Die Studie zeigt ähnliche Zahlen.",
+            ),
+            (
+                "it",
+                "Il rapporto mostra 42 casi. Lo studio indica valori simili.",
+            ),
+            ("ar", "يشير التقرير إلى زيادة. توضح الدراسة حجم الزيادة."),
+        ] {
+            let (input, context) =
+                crate::markdown_adapter::markdown_input_with_context("test", markdown).unwrap();
+            let preset =
+                resolve_content_preset(&format!("editorial-patterns-{locale}"), &sources).unwrap();
+            let report = preset
+                .evaluate_with_context(&input, None, None, Some(&context))
+                .unwrap();
+            let gate = report
+                .gates
+                .iter()
+                .find(|gate| gate.gate_id == "editorial.source_attribution")
+                .unwrap();
+            assert_eq!(gate.status, GateStatus::Failed, "{locale}");
+            assert!(!gate.blocking);
+            assert!(resolve_content_preset(&format!("writing-review-{locale}"), &sources).is_ok());
+        }
+    }
+
+    #[test]
+    fn semantic_review_stays_unchecked_without_provider() {
+        let (input, context) =
+            crate::markdown_adapter::markdown_input_with_context("test", "An observation.")
+                .unwrap();
+        let preset =
+            resolve_content_preset("editorial-semantic-review", &builtin_content_presets())
+                .unwrap();
+        let report = preset
+            .evaluate_with_context(&input, None, None, Some(&context))
+            .unwrap();
+        assert_eq!(report.gates.len(), 3);
+        assert!(
+            report
+                .gates
+                .iter()
+                .all(|gate| gate.status == GateStatus::NotChecked && !gate.blocking)
+        );
+    }
+
+    #[test]
     fn shipped_profile_reports_count_only_symmetry_as_a_measurement() {
         let (input, context) = crate::markdown_adapter::markdown_input_with_context(
             "test",
