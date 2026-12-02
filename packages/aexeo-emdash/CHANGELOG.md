@@ -4,6 +4,10 @@ All notable changes to `@aeptus/aexeo-emdash` are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## 0.9.15
+
+- Group overlapping sentence-variance windows into one finding per passage with a projected range and a concrete review suggestion. Preserve flagged-window counts and unchecked reasons.
+
 ## 0.9.14
 
 - Verify list coverage on explicitly selected native Portable Text in saved revisions and report the first blocking field or block.
