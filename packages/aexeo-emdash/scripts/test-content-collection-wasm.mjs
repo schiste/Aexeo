@@ -593,7 +593,12 @@ const varianceFixture = JSON.parse(await readFile(new URL("../../../crates/aexeo
 const varianceReport = await evaluateContent(varianceFixture.document, "cross", { cross: varianceFixture.preset });
 assert.equal(varianceReport.gates[0].status, "failed");
 assert.equal(varianceReport.gates[0].measurements.effective_min_stddev_words, varianceFixture.expected_threshold);
-assert.equal(varianceReport.gates[0].measurements.windows_checked, 1);
+assert.equal(varianceReport.gates[0].measurements.windows_checked, 2);
+assert.equal(varianceReport.gates[0].measurements.low_variance_windows, 2);
+assert.equal(varianceReport.gates[0].measurements.low_variance_passages, 1);
+assert.equal(varianceReport.gates[0].findings.length, 1);
+assert.match(varianceReport.gates[0].findings[0].message, /5 sentences \(2 flagged windows\)/);
+assert.equal(varianceReport.source_locations.length, 1);
 assert.equal(varianceReport.source_locations[0].utf16_offset, 0);
 console.log("Seeded variance is reproducible across CLI and WASM");
 

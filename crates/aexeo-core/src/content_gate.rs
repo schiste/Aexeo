@@ -582,6 +582,46 @@ fn for_each_sentence(
     }
 }
 
+struct VariancePassage {
+    first_sentence: usize,
+    last_sentence: usize,
+    start: (usize, usize),
+    end: (usize, usize),
+    windows: usize,
+    example_bounds: (usize, usize),
+    example_deviation: f64,
+}
+
+impl VariancePassage {
+    fn emit(self, threshold: usize, emit: &mut impl FnMut(String, usize, usize)) {
+        let (start_line, start_column) = self.start;
+        let (end_line, end_column) = self.end;
+        let sentence_count = self.last_sentence - self.first_sentence + 1;
+        let (minimum, maximum) = self.example_bounds;
+        let windows = self.windows;
+        let deviation = self.example_deviation;
+        emit(
+            format!(
+                "Low sentence-length variance across {sentence_count} sentences ({windows} flagged windows), from {start_line}:{start_column} through {end_line}:{end_column}. In the first window, sentences range from {minimum} to {maximum} words (standard deviation {deviation:.2}, threshold {threshold})."
+            ),
+            start_line,
+            start_column,
+        );
+    }
+}
+
+fn last_sentence_character(segment: &str, line: usize, column: usize) -> (usize, usize) {
+    let text = segment.trim();
+    if let Some((before, last_line)) = text.rsplit_once('\n') {
+        (
+            line + before.bytes().filter(|&b| b == b'\n').count() + 1,
+            last_line.chars().count(),
+        )
+    } else {
+        (line, column + text.chars().count().saturating_sub(1))
+    }
+}
+
 fn default_min_paragraph_chars() -> usize {
     1
 }
@@ -1483,6 +1523,10 @@ fn editorial_suggestion(gate: &ContentGate) -> Option<&'static str> {
         ),
         ContentGate::SentenceLength { .. } | ContentGate::SentenceCharacterLength { .. } => Some(
             "Review the sentence boundary and consider shortening the sentence while preserving its meaning.",
+        ),
+        ContentGate::SentenceLengthVariance { .. }
+        | ContentGate::ProseSentenceLengthVariance { .. } => Some(
+            "Review whether the passage buries its main point. For example, give that point a short sentence and keep the evidence and any qualifications together in the explanation.",
         ),
         ContentGate::TrailingIngClause { .. } => {
             Some("Review the clause in context; preserve its facts and any causal relationship.")
@@ -3730,6 +3774,9 @@ impl ContentPreset {
                     } else if let Some(paragraphs) = paragraphs {
                         let mut bytes_seen = 0usize;
                         let mut flagged = 0usize;
+                        let mut passages = 0usize;
+                        let mut sentence_index = 0usize;
+                        let mut passage: Option<VariancePassage> = None;
                         let mut windows = 0usize;
                         let mut uncertain = 0usize;
                         let mut paragraphs_without_windows = 0usize;
@@ -3788,6 +3835,7 @@ impl ContentPreset {
                                         uncertain += 1;
                                         return;
                                     }
+                                    sentence_index += 1;
                                     let count = segment.split_whitespace().count();
                                     let count_wide = count as u128;
                                     sum += count_wide;
@@ -3806,21 +3854,38 @@ impl ContentPreset {
                                         let numerator = n * sum_squares - sum * sum;
                                         if numerator < (threshold as u128).pow(2) * n * n {
                                             flagged += 1;
-                                            let deviation = (numerator as f64).sqrt() / n as f64;
-                                            let (minimum, maximum) = lengths.iter().fold(
+                                            let first_sentence = sentence_index - *window_size + 1;
+                                            let end =
+                                                last_sentence_character(segment, line, column);
+                                            if let Some(previous) = passage.as_mut()
+                                                && first_sentence <= previous.last_sentence
+                                            {
+                                                previous.last_sentence = sentence_index;
+                                                previous.end = end;
+                                                previous.windows += 1;
+                                                return;
+                                            }
+                                            if let Some(previous) = passage.take() {
+                                                previous.emit(threshold, &mut emit);
+                                            }
+                                            let (_, start_line, start_column) = lengths[0];
+                                            let example_bounds = lengths.iter().fold(
                                                 (usize::MAX, 0),
-                                                |(lo, hi), (value, _, _)| {
-                                                    (lo.min(*value), hi.max(*value))
+                                                |(lo, hi), (count, _, _)| {
+                                                    (lo.min(*count), hi.max(*count))
                                                 },
                                             );
-                                            let (_, start_line, start_column) = lengths[0];
-                                            emit(
-                                                format!(
-                                                    "In {window_size} sentences, lengths range from {minimum} to {maximum} words (standard deviation {deviation:.2}, threshold {threshold}); review the rhythm in context"
-                                                ),
-                                                start_line,
-                                                start_column,
-                                            );
+                                            passage = Some(VariancePassage {
+                                                first_sentence,
+                                                last_sentence: sentence_index,
+                                                start: (start_line, start_column),
+                                                end,
+                                                windows: 1,
+                                                example_bounds,
+                                                example_deviation: (numerator as f64).sqrt()
+                                                    / n as f64,
+                                            });
+                                            passages += 1;
                                         }
                                     }
                                 },
@@ -3835,6 +3900,10 @@ impl ContentPreset {
                                 break;
                             }
                         }
+                        if let Some(previous) = passage {
+                            previous.emit(threshold, &mut emit);
+                        }
+                        measurements.insert("low_variance_passages".into(), passages);
                         measurements.insert("paragraph_count".into(), paragraphs.len());
                         if prose_only {
                             measurements.insert(
@@ -9152,6 +9221,43 @@ terms = ["bad"]
     }
 
     #[test]
+    fn sentence_variance_groups_overlaps_and_reports_distinct_passages() {
+        let preset = ContentPreset::from_toml("version=1\nname='t'\n[[gates]]\nid='v'\nkind='sentence_length_variance'\nwindow_size=2\nmin_stddev_words=1\n").unwrap();
+        let context = ContentContext {
+            paragraphs: Some(vec![ContentParagraph {
+                text: "One. Two. Trois.\nThis sentence has six full words. Four. Five.".into(),
+                line: 4,
+                column: 3,
+            }]),
+            ..Default::default()
+        };
+        let report = preset
+            .evaluate_with_context(&ContentInput::default(), None, None, Some(&context))
+            .unwrap();
+        let gate = &report.gates[0];
+        assert_eq!(gate.measurements["low_variance_windows"], 3);
+        assert_eq!(gate.measurements["low_variance_passages"], 2);
+        assert_eq!(gate.findings.len(), 2);
+        let first = &gate.findings[0];
+        assert_eq!((first.line, first.column), (4, 3));
+        assert!(
+            first
+                .message
+                .contains("3 sentences (2 flagged windows), from 4:3 through 4:17"),
+            "{}",
+            first.message
+        );
+        assert!(
+            first
+                .suggestion
+                .as_deref()
+                .unwrap()
+                .contains("qualifications")
+        );
+        assert_eq!(gate.findings[1].line, 5);
+    }
+
+    #[test]
     fn sentence_variance_rolling_windows_match_reference_counts() {
         let counts: Vec<usize> = (0..120).map(|i| 1 + (i * 17 % 13)).collect();
         let text = counts
@@ -9172,24 +9278,31 @@ terms = ["bad"]
             let report = preset
                 .evaluate_with_context(&ContentInput::default(), None, None, Some(&context))
                 .unwrap();
-            let expected = counts
-                .windows(size)
-                .filter(|window| {
-                    let n = size as u128;
-                    let sum: u128 = window.iter().map(|v| *v as u128).sum();
-                    let squares: u128 = window.iter().map(|v| (*v as u128).pow(2)).sum();
-                    n * squares - sum * sum < 9 * n * n
-                })
-                .count();
+            let mut last_flagged_end = 0;
+            let mut expected_windows = 0;
+            let mut expected_passages = 0;
+            for (index, window) in counts.windows(size).enumerate() {
+                let sum: usize = window.iter().sum();
+                let squares: usize = window.iter().map(|count| count * count).sum();
+                if size * squares - sum * sum < 9 * size * size {
+                    expected_windows += 1;
+                    expected_passages += usize::from(index >= last_flagged_end);
+                    last_flagged_end = index + size;
+                }
+            }
             assert_eq!(
                 report.gates[0].measurements["windows_checked"],
                 counts.len() - size + 1
             );
             assert_eq!(
                 report.gates[0].measurements["low_variance_windows"],
-                expected
+                expected_windows
             );
-            assert_eq!(report.gates[0].findings.len(), expected);
+            assert_eq!(
+                report.gates[0].measurements["low_variance_passages"],
+                expected_passages
+            );
+            assert_eq!(report.gates[0].findings.len(), expected_passages);
         }
     }
 
