@@ -1,0 +1,34 @@
+version = 1
+name = "English editorial patterns review"
+extends = ["editorial-patterns"]
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+caveat_terms = ["these figures do not show", "these figures do not prove", "this does not mean", "this does not imply", "the data does not show", "the data do not show", "these results do not establish"]
+
+[[gates]]
+id = "editorial.scope_caveats"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["these figures do not show", "these figures do not prove", "this does not mean", "this does not imply", "the data does not show", "the data do not show", "these results do not establish"]
+window_words = 300
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.source_attribution"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["the report says", "the report states", "the report shows", "the report notes", "the study says", "the study states", "the study shows", "the study notes", "the authors say", "the authors note", "the authors state", "the authors show"]
+window_words = 250
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.truism_candidates"
+kind = "forbidden_terms"
+blocking = false
+terms = ["are different parts of", "are two distinct parts of"]
+case_insensitive = true
+review_only = true

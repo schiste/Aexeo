@@ -1277,6 +1277,17 @@ fn verify_candidate_policy_coverage_with_evidence(
                     "candidate evaluator cannot inspect literal Markdown links in this media type"
                 );
             }
+            if media_type == Some(crate::content_adapter::MEDIA_TYPE)
+                && matches!(
+                    gate,
+                    crate::content_gate::ContentGate::EditorialSectionSymmetry { .. }
+                )
+                && check.status != CheckStatus::NotChecked
+            {
+                bail!(
+                    "candidate evaluator cannot inspect positioned headings in the portable projection"
+                );
+            }
             if media_type == Some("text/plain")
                 && matches!(
                     gate,
@@ -1286,6 +1297,7 @@ fn verify_candidate_policy_coverage_with_evidence(
                         | crate::content_gate::ContentGate::RequiredHeadings { .. }
                         | crate::content_gate::ContentGate::HeadingLength { .. }
                         | crate::content_gate::ContentGate::HeadingHierarchy { .. }
+                        | crate::content_gate::ContentGate::EditorialSectionSymmetry { .. }
                         | crate::content_gate::ContentGate::DuplicateHeadings { .. }
                         | crate::content_gate::ContentGate::ProseSentenceLengthVariance { .. }
                         | crate::content_gate::ContentGate::SimilarSentenceLengths {
@@ -1310,6 +1322,8 @@ fn verify_candidate_policy_coverage_with_evidence(
                     | crate::content_gate::ContentGate::RepeatedSentenceOpenings { .. }
                     | crate::content_gate::ContentGate::SentenceOpeningWindow { .. }
                     | crate::content_gate::ContentGate::SentenceOpeningTerms { .. }
+                    | crate::content_gate::ContentGate::EditorialPhraseWindow { .. }
+                    | crate::content_gate::ContentGate::EditorialCitationArtifacts { .. }
                     | crate::content_gate::ContentGate::RepeatedPunctuation { .. }
                     | crate::content_gate::ContentGate::TrailingIngClause { .. }
                     | crate::content_gate::ContentGate::SimilarSentenceLengths { .. }

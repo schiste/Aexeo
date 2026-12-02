@@ -56,3 +56,21 @@ assert.equal(reviewed.source_locations[0].gate_id, "linguistic.register");
 const stale = await evaluateContent({ ...document, title: "Autre titre" }, "linguistic-observations", undefined, undefined, undefined, linguisticResults);
 assert.ok(stale.gates.every((gate) => gate.status === "not_checked"));
 console.log("WASM composed writing review presets passed");
+
+const patterns = await evaluateContent({
+  ...document,
+  body: [
+    { ...paragraph("Premier constat"), style: "h2" },
+    paragraph("Le rapport indique 42 réponses. 【4†source】"),
+    paragraph("Ces chiffres ne montrent pas toutes les réponses."),
+    { ...paragraph("Deuxième constat"), style: "h2" },
+    paragraph("L’étude précise 18 réponses."),
+    paragraph("Cela ne signifie pas que les chiffres sont faux."),
+  ],
+}, "editorial-patterns-fr");
+for (const id of ["editorial.section_symmetry", "editorial.citation_artifacts", "editorial.scope_caveats", "editorial.source_attribution"]) {
+  const gate = patterns.gates.find((entry) => entry.gate_id === id);
+  assert.equal(gate?.status, "failed", id);
+  assert.equal(gate?.blocking, false, id);
+  assert.ok(patterns.source_locations.some((location) => location.gate_id === id), id);
+}

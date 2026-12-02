@@ -190,6 +190,7 @@ fn html_content_with_literal_markdown_option(
     let mut literal_excluded = Vec::new();
     let mut headings = Vec::new();
     let mut heading_levels = Vec::new();
+    let mut section_headings = Vec::new();
     let mut ranges = Vec::new();
     let mut list_item_depth = 0usize;
     let mut paragraph_depth = 0usize;
@@ -208,6 +209,7 @@ fn html_content_with_literal_markdown_option(
                 if let Some(level) = heading {
                     headings.push(collapse_whitespace(&text[start..]));
                     heading_levels.push(level);
+                    section_headings.push((start, level));
                 }
                 if paragraph {
                     ranges.push((start, text.len(), in_list_item));
@@ -375,6 +377,7 @@ fn html_content_with_literal_markdown_option(
             },
             context: ContentContext {
                 paragraphs: Some(paragraphs),
+                section_headings: Some(section_headings),
                 block_ends: Some(block_ends),
                 literal_markdown_links,
                 ..Default::default()

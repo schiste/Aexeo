@@ -70,6 +70,7 @@ fn content_input_with_context(
     let mut literal_projection = aexeo_core::content_gate::ReferenceLiteralProjection::default();
     let metadata = content_metadata(document);
     let mut headings = Vec::new();
+    let mut section_headings = Vec::new();
     let mut line = 1;
     let mut paragraphs = Vec::new();
     let mut link_count = 0;
@@ -153,7 +154,8 @@ fn content_input_with_context(
             index = end;
         }
         let block_text = text[block_start..].to_owned();
-        if is_heading(&block.style) {
+        if let Some(level) = heading_level(&block.style) {
+            section_headings.push((block_start, level));
             // Headings are an independently available capability. Preserve
             // reference labels even when the host cannot supply body text.
             let heading = block
@@ -190,6 +192,7 @@ fn content_input_with_context(
         },
         ContentContext {
             paragraphs: Some(paragraphs),
+            section_headings: Some(section_headings),
             block_ends: Some(block_ends),
             unavailable_metadata_fields: {
                 let mut fields = document.unavailable_metadata_fields.clone();
@@ -1207,6 +1210,7 @@ pub fn evaluate_content_with_list_completeness(
     }
     if !headings {
         input.headings = None;
+        context.section_headings = None;
     }
     if !paragraphs {
         context.paragraphs = None;

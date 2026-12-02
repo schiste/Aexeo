@@ -1,0 +1,34 @@
+version = 1
+name = "French editorial patterns review"
+extends = ["editorial-patterns"]
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+caveat_terms = ["ces chiffres ne montrent pas", "ces chiffres ne prouvent pas", "cela ne signifie pas", "cela ne veut pas dire", "ces données ne montrent pas", "ces résultats ne permettent pas de conclure"]
+
+[[gates]]
+id = "editorial.scope_caveats"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["ces chiffres ne montrent pas", "ces chiffres ne prouvent pas", "cela ne signifie pas", "cela ne veut pas dire", "ces données ne montrent pas", "ces résultats ne permettent pas de conclure"]
+window_words = 300
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.source_attribution"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["le rapport indique", "le rapport précise", "le rapport montre", "le rapport note", "l’étude indique", "l’étude précise", "l’étude montre", "l’étude note", "les auteurs indiquent", "les auteurs notent", "les auteurs précisent"]
+window_words = 250
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.truism_candidates"
+kind = "forbidden_terms"
+blocking = false
+terms = ["sont des parties différentes de", "sont deux parties distinctes de"]
+case_insensitive = true
+review_only = true

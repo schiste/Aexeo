@@ -958,6 +958,7 @@ struct Projection {
     text: String,
     pending_footnote_boundary: bool,
     headings: Vec<String>,
+    section_headings: Vec<(usize, u8)>,
     ranges: Vec<(usize, usize, bool)>,
     list_item_depth: usize,
     unrepresented_list_item: bool,
@@ -1109,6 +1110,7 @@ impl Projection {
                 let start = self.text.len();
                 self.visit_children(node, source, source_map);
                 self.headings.push(collapse_whitespace(&self.text[start..]));
+                self.section_headings.push((start, heading.depth));
                 self.end_block();
             }
             Node::ListItem(_) => {
@@ -1169,6 +1171,7 @@ fn extract_markdown_from_root(
         text,
         pending_footnote_boundary: _,
         headings,
+        section_headings,
         ranges,
         list_item_depth: _,
         unrepresented_list_item,
@@ -1215,6 +1218,7 @@ fn extract_markdown_from_root(
         },
         ContentContext {
             paragraphs: complete.then_some(paragraphs),
+            section_headings: complete.then_some(section_headings),
             block_ends: complete.then_some(block_ends),
             input_limit: (!complete)
                 .then(|| "embedded HTML is not observed by the Markdown adapter".into()),

@@ -2638,3 +2638,28 @@ establish that host-supplied paths identify the original native snapshot or
 that a host transformation preserves UTF-16 offsets. The host must bind and
 verify those observations for the exact candidate. Paths can identify private
 content and are not included in aggregate telemetry.
+
+### Repeated caveats, attribution and section patterns
+
+Compose `editorial-patterns` for section structure and raw citation markers.
+Compose `editorial-patterns-en` or `editorial-patterns-fr` to add the locale's
+caveat, attribution and category-definition candidates. These opt-in presets
+emit advisory findings and leave content and references intact.
+
+- `editorial_phrase_window` counts configured phrases across paragraphs.
+  It uses rolling windows of 300 words for caveats and 250 words for
+  attribution, allowing one matching expression per window. Configure `terms`,
+  `window_words`, `max_occurrences` and optionally `opening_only`.
+  Add publication-specific source names and verbs to the terms where useful.
+- `editorial_section_symmetry` compares the direct paragraphs under consecutive
+  sibling subheadings. Repeated counts and repeated sequences of configured
+  caveat and numeric paragraph signals can each trigger a finding. Consecutive
+  paragraphs with the same detected function count as one step in a sequence. The check requires positioned headings and
+  paragraphs, which native Markdown, HTML and EmDash can provide.
+- `editorial_citation_artifacts` locates literal retrieval markers such as
+  `【4†source】`, `[source: report]` and internal citation tokens. Matches are omitted from word and phrase
+  measurements in the new pattern gates. Linked numeric references and
+  ordinary footnotes remain available to the publishing workflow.
+- `editorial.truism_candidates` surfaces configured category-definition
+  phrases. Review the surrounding passage to decide whether it adds useful
+  context. Necessary caveats and attributions can similarly be retained.

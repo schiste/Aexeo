@@ -1,0 +1,13 @@
+version = 1
+name = "Editorial patterns review"
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+
+[[gates]]
+id = "editorial.citation_artifacts"
+kind = "editorial_citation_artifacts"
+blocking = false

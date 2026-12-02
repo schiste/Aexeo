@@ -17,6 +17,9 @@ pub fn prose_gate_has_positions(gate: &crate::content_gate::ContentGate) -> bool
             | ContentGate::RepeatedSentenceOpenings { .. }
             | ContentGate::SentenceOpeningWindow { .. }
             | ContentGate::SentenceOpeningTerms { .. }
+            | ContentGate::EditorialPhraseWindow { .. }
+            | ContentGate::EditorialSectionSymmetry { .. }
+            | ContentGate::EditorialCitationArtifacts { .. }
             | ContentGate::RepeatedPunctuation { .. }
             | ContentGate::TrailingIngClause { .. }
             | ContentGate::SimilarSentenceLengths { .. }
