@@ -1,0 +1,35 @@
+version = 1
+name = "Italian editorial patterns review"
+extends = ["editorial-patterns"]
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+require_matching_roles = true
+caveat_terms = ["ciò non significa", "questo non vuol dire", "questi dati non dimostrano", "questi risultati non dimostrano"]
+
+[[gates]]
+id = "editorial.scope_caveats"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["ciò non significa", "questo non vuol dire", "questi dati non dimostrano", "questi risultati non dimostrano"]
+window_words = 300
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.source_attribution"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["il rapporto afferma", "il rapporto mostra", "lo studio indica", "lo studio mostra", "gli autori osservano"]
+window_words = 250
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.truism_candidates"
+kind = "forbidden_terms"
+blocking = false
+terms = ["sono due parti distinte di"]
+case_insensitive = true
+review_only = true

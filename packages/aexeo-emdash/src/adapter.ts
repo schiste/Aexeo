@@ -622,6 +622,33 @@ function isWireSafeBlock(block: Record<string, unknown>): boolean {
     (block["children"] as unknown[]).every(isWireSafeSpan);
 }
 
+// Validate the explicitly selected revision body against the exact projected blocks.
+export function revisionListCoverage(data: Record<string, unknown>, fields: readonly string[] | undefined, document: EmdashDocument) {
+  if (fields?.length !== 1) return { reason: "single_body_field_required" } as const;
+  const field = fields[0]!;
+  const value = data[field];
+  if (!Array.isArray(value)) return { reason: "native_portable_text_required", path: [field] } as const;
+  if (value.length > 100_000) return { reason: "block_limit_exceeded", path: [field] } as const;
+  let previousDepth = 0;
+  for (const [index, block] of value.entries()) {
+    const path = [field, index];
+    if (!isPortableTextBlockCandidate(block)) return { reason: "unsupported_block", path } as const;
+    if (!isWireSafeBlock(block) || document.body?.[index] !== block) return { reason: "block_projection_incomplete", path } as const;
+    if (block["listItem"] == null) {
+      previousDepth = 0;
+      continue;
+    }
+    const depth = (block["level"] as number | null | undefined) ?? 1;
+    if (depth < 1 || depth > 100 || depth > previousDepth + 1 ||
+        (block["style"] !== undefined && block["style"] !== "normal")) {
+      return { reason: "invalid_list_structure", path } as const;
+    }
+    previousDepth = depth;
+  }
+  if (document.body?.length !== value.length) return { reason: "block_projection_incomplete", path: [field] } as const;
+  return { reason: "native_projection_complete" } as const;
+}
+
 function normalizePortableBlock(block: Record<string, unknown>): { block: Record<string, unknown>; incomplete: boolean; linksIncomplete: boolean } {
   const normalized = { ...block };
   let incomplete = false;

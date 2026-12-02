@@ -1,0 +1,35 @@
+version = 1
+name = "Arabic editorial patterns review"
+extends = ["editorial-patterns"]
+
+[[gates]]
+id = "editorial.section_symmetry"
+kind = "editorial_section_symmetry"
+blocking = false
+min_paragraphs = 1
+require_matching_roles = true
+caveat_terms = ["هذا لا يعني", "لا تعني هذه الأرقام", "هذه البيانات لا تثبت", "هذه النتائج لا تثبت"]
+
+[[gates]]
+id = "editorial.scope_caveats"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["هذا لا يعني", "لا تعني هذه الأرقام", "هذه البيانات لا تثبت", "هذه النتائج لا تثبت"]
+window_words = 300
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.source_attribution"
+kind = "editorial_phrase_window"
+blocking = false
+terms = ["يشير التقرير إلى", "يوضح التقرير", "تشير الدراسة إلى", "توضح الدراسة", "يذكر الباحثون"]
+window_words = 250
+max_occurrences = 1
+
+[[gates]]
+id = "editorial.truism_candidates"
+kind = "forbidden_terms"
+blocking = false
+terms = ["هما جزءان مختلفان من"]
+case_insensitive = true
+review_only = true

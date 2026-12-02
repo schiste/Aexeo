@@ -95,6 +95,25 @@ describe("revision audits", () => {
     expect(revision.data.content[0]?.children[0]?.text).toBe("Historical sentence.");
   });
 
+  it("establishes list coverage for an explicitly selected native revision only", async () => {
+    const { ctx, revision } = host();
+    const [block] = revision.data.content;
+    const data: Record<string, unknown> = revision.data;
+    const evaluate = vi.fn(async (_document: import("../src/types.js").EmdashDocument) => report);
+    const audit = () => auditRevision(ctx as never, { collection: "posts", id: "one", revision: "rev1" },
+      { preset: { name: "article" }, contentFieldsByCollection: { posts: ["content"] }, evaluate });
+    data.content = [block, { ...block, listItem: "bullet", level: 1 }, { ...block, listItem: "bullet", level: 2 }];
+    expect(await audit()).toMatchObject({ input_coverage: { body: { list_structure_attestation: "native_projection_attested" } } });
+    expect(evaluate.mock.calls[0]?.[0].list_structure_complete).toBe(true);
+    data.content = [block, { _type: "custom" }, block];
+    expect(await audit()).toMatchObject({ input_coverage: { body: { list_structure_attestation: "not_attested",
+      list_structure_validation: { reason: "unsupported_block", path: ["content", 1] } } } });
+    expect(evaluate.mock.calls[1]?.[0].list_structure_complete).toBeUndefined();
+    data.content = [block, { ...block, listItem: "bullet", level: 2 }];
+    expect(await audit()).toMatchObject({ input_coverage: { body: { list_structure_attestation: "not_attested",
+      list_structure_validation: { reason: "invalid_list_structure", path: ["content", 1] } } } });
+  });
+
   it("audits an unsaved fragment against its base without trusting revision-only observations", async () => {
     const { ctx, revision } = host();
     const candidate = [{ _type: "block", children: [{ _type: "span", text: "Proposed sentence." }] }];

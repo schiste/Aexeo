@@ -291,6 +291,24 @@ independently enforce a publication gate or prevent a change after an audit.
 Reports contain editorial findings and require the same access controls and
 retention care as the source content.
 
+When a saved revision uses one explicitly configured Portable Text body field
+(or an explicitly selected fragment), Aexeo can verify list structure directly
+from its native blocks. Inspect `input_coverage.body.list_structure_attestation`
+and `list_structure_validation` for the outcome and the first blocking field
+or block path. Custom components require a host attestation covering their
+projection. The native check does not apply to unsaved candidates.
+
+To review a page end to end, start with the saved revision audit. Record its
+collection, entry, revision, locale and audit ID. Audit the rendered build
+artifact with the site preset, using the host's build manifest to confirm that
+the page URL and locale came from that exact revision. If the manifest cannot
+establish the match, keep the page result separate. Record the build identity
+and page URL alongside the revision audit. Review claims using dated source
+snapshots; record each source and the claim it supports. Keep unavailable
+observations explicit. This workflow joins three reports through host
+provenance; the MCP revision action itself does not run a site crawl or check
+source freshness.
+
 A host can explicitly supply `revisionExternalGates` as a runtime dependency
 of `createPlugin` to run custom extension gates for a historical revision or
 configured historical fragment. The callback receives `{ collection, id,

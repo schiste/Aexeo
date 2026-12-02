@@ -218,6 +218,34 @@ impl GateAccumulator {
 pub fn builtin_content_presets() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
+            "editorial-patterns-de".into(),
+            include_str!("../presets/editorial-patterns-de.toml").into(),
+        ),
+        (
+            "writing-review-de".into(),
+            include_str!("../presets/writing-review-de.toml").into(),
+        ),
+        (
+            "editorial-patterns-it".into(),
+            include_str!("../presets/editorial-patterns-it.toml").into(),
+        ),
+        (
+            "writing-review-it".into(),
+            include_str!("../presets/writing-review-it.toml").into(),
+        ),
+        (
+            "editorial-patterns-ar".into(),
+            include_str!("../presets/editorial-patterns-ar.toml").into(),
+        ),
+        (
+            "writing-review-ar".into(),
+            include_str!("../presets/writing-review-ar.toml").into(),
+        ),
+        (
+            "editorial-semantic-review".into(),
+            include_str!("../presets/editorial-semantic-review.toml").into(),
+        ),
+        (
             "linguistic-observations".into(),
             include_str!("../presets/linguistic-observations.toml").into(),
         ),

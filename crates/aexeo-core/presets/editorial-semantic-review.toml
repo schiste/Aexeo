@@ -1,0 +1,29 @@
+version = 1
+name = "Provider-backed editorial semantic review"
+
+[[gates]]
+id = "editorial.semantic_repeated_attribution"
+kind = "custom"
+extension = "editorial.semantic_review"
+severity = "warning"
+blocking = false
+[gates.parameters]
+check = "repeated_attribution"
+
+[[gates]]
+id = "editorial.semantic_repeated_caveats"
+kind = "custom"
+extension = "editorial.semantic_review"
+severity = "warning"
+blocking = false
+[gates.parameters]
+check = "repeated_caveats"
+
+[[gates]]
+id = "editorial.semantic_low_information"
+kind = "custom"
+extension = "editorial.semantic_review"
+severity = "warning"
+blocking = false
+[gates.parameters]
+check = "low_information"

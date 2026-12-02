@@ -1,0 +1,19 @@
+version = 1
+name = "Italian writing review starter"
+extends = ["writing-review", "transition-review-it"]
+
+[[gates]]
+id = "editorial.it_corporate_abstraction_review"
+kind = "forbidden_terms"
+terms = ["le sfide che devono affrontare", "le nostre soluzioni innovative"]
+case_insensitive = true
+review_only = true
+blocking = false
+
+[[gates]]
+id = "editorial.it_weak_verb_review"
+kind = "forbidden_terms"
+terms = ["fornire assistenza per"]
+case_insensitive = true
+review_only = true
+blocking = false
