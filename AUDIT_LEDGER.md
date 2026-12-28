@@ -1,0 +1,103 @@
+# Aexeo audit ledger
+
+Baseline [schiste/Aexeo main at 8b1a1a6](https://github.com/schiste/Aexeo/tree/8b1a1a6687d177e0ca16b2f3f0b5708d1f2db927). All source line numbers refer to that revision.
+
+## Execution order
+
+A checked box means discovery (A), a tested fast gate (B), remediation (C) and verification with diff review (D) are complete. Finish each audit before starting the next. Keep commits and PRs to 3–5 files. Preserve routes, schemas, database names, wire formats and published exports.
+
+### Wave 1 · Subtract first
+
+- [ ] **#4** Dead code, zombie exports and orphan artifacts · GREEN · Phase A complete, B–D pending
+- [ ] **#13** Bundle, dependency and supply-chain bloat · GREEN
+
+### Wave 2 · Trust and architectural boundaries
+
+- [ ] **#11** Configuration hygiene and secret isolation · GREEN
+- [ ] **#5** Type safety and boundary validation · GREEN
+- [ ] **#12** Redundant defensive checks · GREEN
+- [ ] **#14** Architectural layer boundaries · RED
+
+### Wave 3 · Domain correctness and concurrency
+
+- [ ] **#1** Implicit state machines and lifecycle flags · RED
+- [ ] **#7** Error swallowing and silent failures · GREEN
+- [ ] **#8** Race conditions and concurrency hazards · RED
+- [ ] **#9** Duplicate business logic and semantic drift · RED
+
+### Wave 4 · Latency, CPU and memory
+
+- [ ] **#2** Memory leaks and resource cleanup · YELLOW
+- [ ] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
+- [ ] **#6** Over-fetching and payload bloat · GREEN
+- [ ] **#10** CPU hotspots and render thrashing · YELLOW
+- [ ] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
+
+GREEN uses direct worker execution. YELLOW scopes discovery and patching to one directory or module at a time (max discovery, xhigh patching). RED requires frontier planner or human design review before a lightweight worker proceeds past Phase A.
+
+## Repository map
+
+- `Cargo.toml:1–9` lists the CLI, core, contracts, EmDash bridge and local tempfile crate. Rust 1.99.1 is pinned in `rust-toolchain.toml:14–16`. CI calls `scripts/check-repo.sh` through `.github/workflows/ci.yml:253`. The code checks include rustfmt, strict Clippy, workspace Clippy with warnings denied, all-target Cargo tests, Python suites, CLI integration tests and isolated crate checks (`scripts/check-code.sh:8–42`).
+- Root `package.json:1–7` is private Playwright tooling. The npm packages have separate manifests and lockfiles. EmDash uses TypeScript, React, esbuild, Vitest and bundled WASM smoke tests. The Cloudflare worker uses Wrangler, TypeScript and Node tests. See `.github/workflows/ci.yml:47–186` for package and Python adapter jobs.
+- Both package `tsconfig.json` files enable strict mode and unchecked index checks. Neither enables `noUnusedLocals` or `noUnusedParameters`. No Knip, ESLint or Stylelint gate was found in the package scripts or CI.
+
+## Wave 1 · Audit #4 · Phase A
+
+**Discovery complete.** Seven unused imports, seven unconsumed helper functions and one unused worker alias across ten files. Three further values are used locally and can be made private. No production code, tests, build files or CI settings changed. Phase B has not started.
+
+### Reachability and exclusions
+
+| Area | Roots and evidence | Disposition |
+| --- | --- | --- |
+| Rust | `crates/aexeo-cli/src/main.rs:13–16` calls the builder at `crates/aexeo-cli/src/cli.rs:5` and dispatcher at `crates/aexeo-cli/src/commands/utility.rs:49`. All 37 top-level registrations match dispatch arms. Following module declarations and path attributes from the CLI and four library roots across conditional configurations accounts for 157 source files (29 CLI, 111 core, 7 contracts, 9 bridge, 1 tempfile). | No detached Rust module or unbound top-level command found. Module membership does not establish that every function runs. Keep test targets, examples, and the fixture helper at `crates/aexeo-cli/tests/support.rs:20–21`, called at `crates/aexeo-cli/tests/intelligence_integration.rs:210–211`. |
+| WASM and worker | Nine JS bindings in `crates/aexeo-emdash-bridge/src/wasm.rs:49–390`. The bridge disables core defaults at `crates/aexeo-emdash-bridge/Cargo.toml:19`, while native builds use `net` at `crates/aexeo-core/Cargo.toml:11–13`. Cloudflare calls the default fetch handler at `packages/aexeo-crawl-worker/src/worker.ts:58–69` for preflight and POST /evaluate. | Preserve generated glue, declaration files, host callbacks and feature-specific paths. All four non-declaration worker modules have consumers or are entry points. |
+| EmDash | `packages/aexeo-emdash/package.json:28–54` publishes root, content, configured, admin and sandbox entries. `packages/aexeo-emdash/scripts/build-bundle.mjs:157,175,210,229,249` in that package builds them. Source and build graphs together account for all 43 non-declaration plugin modules. | Preserve all five export paths, including descriptor re-exports. No unnecessary public barrel identified. The runtime bundle uses a substitution detailed below. |
+| Admin UI | `packages/aexeo-emdash/src/index.ts:182` registers the React entry. `packages/aexeo-emdash/src/admin.tsx:27–41` maps seven paths. `packages/aexeo-emdash/src/configured.ts:454–469` explains /facts and the separate /document page. | No unrouted React page found. Keep /facts for bookmarks and /findings for triage. No confirmed unused React prop, store action, standalone stylesheet or static UI asset. HTML under CLI fixtures and evaluation trials is input data. |
+| Python and tooling | Checked 65 adapter files and 44 script files against CI, release workflows, hooks, package scripts, fixture loading and tests. See `.github/workflows/ci.yml:182–186,253`, `.github/workflows/release-internal.yml:156–158` and `scripts/build-semantic-release.sh:27–28`. | Keep dynamically discovered tests and packaged tools. Optional validation imports trigger dependency checks at `docs/specs/content-gate/v2/test_compare_offline_receipts.py:148–151` and `docs/specs/content-gate/v2/test_receipt_interop.py:282–287,297–301`. |
+
+No conventional ORM, migration registry, separate SPA router or SSR application was identified. Searches for deprecated handlers, permanently enabled rollout flags and commented implementations yielded no confirmed removals. Documentation examples, host registrations and test-only consumers were excluded.
+
+### Itemized remediation candidates
+
+Paths prefixed with **E/** are relative to `packages/aexeo-emdash/`. **W/** means `packages/aexeo-crawl-worker/`. Counts refer to bindings, so a row may cover more than one.
+
+| Location | Evidence and defect | Risk and proposed fix after the gate |
+| --- | --- | --- |
+| E/src/admin/PillarView.tsx:23,25 | TypeScript TS6196 for `FindingRow` and `LayerBreakdown`. | Low. Drop both type imports. Retain the payload and route types. |
+| E/src/data-route.ts:24 | TS6133 for `readFindings`. The function itself is live at E/src/plugin.ts:734. | Low. Remove the import specifier only. Preserve the response shape. |
+| E/tests/admin-route-parity.test.ts:5 | TS6196 for `SiteIntelligenceScore`. | Low. Drop the type import and keep `Finding` and all parity checks. |
+| E/scripts/build-bundle.mjs:16 | `writeFile` has no read in this module. JS unused-symbol diagnostic TS6133. | Low. Remove only this binding. The version sync script has its own live import. |
+| adapters/jev/test_audit_batch.py:1 | `json` has no AST name loads. | Low. Drop this import and retain the discovered test. |
+| adapters/jev/test_json_input.py:3 | `json` has no AST name loads. Occurrences at lines 27–28 are filename suffixes. | Low. Drop this import without changing input fixtures. |
+| E/src/findings-view.ts:475–481 | No reference to `topBlockersLine` outside its definition. The score widget at lines 460–473 deliberately returns an unavailable message. E/tests/score-widget.test.ts:10–24 asserts this. | Low. Remove the formatter. Preserve the widget, score type and message. |
+| E/src/evaluator.ts:24,33,37 | No source, test or published entry consumes `evaluate`, `errorFindings` or `findingsByRoute`. E/src/sandbox-entry.ts:24,98 imports only `scoreSite`. The map at E/src/plugin.ts:1131 is a different binding. | Moderate because of build substitution. Remove the three functions and resulting unused imports and private `EvaluateOptions` at line 18. Retain scoring and bridge contracts. |
+| E/src/evaluator-sandbox.ts:23,41,45 | The same three helpers have no consumers in the replacement module. E/scripts/build-bundle.mjs:33–41,185 redirects the sandbox import here. E/tests/sandbox-score.test.ts:3,22 references `scoreSite`. | Moderate. Narrow both implementations together. Keep the sandbox score stub and verify that no WASM enters the sandbox. |
+| W/src/wasm/init.ts:33 | Private worker alias `scoreIntelligence` is absent from the consumer import at W/src/worker.ts:27. | Low if confined to this alias. Keep the actual Rust binding at `crates/aexeo-emdash-bridge/src/wasm.rs:69`, glue, declarations and plugin scoring. |
+
+### Internal exports and other maintenance findings
+
+| Location | Evidence | Risk and proposed action |
+| --- | --- | --- |
+| E/src/findings-view.ts:347,356 | `severityFirst` and `uniqueRoutes` have local callers at lines 373–374 and 508, with no external import found. | Low. Remove only the two export modifiers after checking package declarations. Keep table exports at lines 440 and 544 imported dynamically by E/tests/admin-route-parity.test.ts:250. |
+| E/src/plugin.ts:577 | `SITE_GRAPH_RULE_IDS` is read at lines 414 and 591 in the same file. | Low. Keep the set and make it module-private. |
+| E/scripts/build-bundle.mjs:59–97,106–130,185 | The sandbox registers two WASM handlers. Neither loader matches a current sandbox input after evaluator substitution. Lines 55–58 explicitly reserve this machinery for possible future use. | Hold. Verify build intent and compare actual artifacts before retiring either plugin. The configured and content targets use different loading paths. |
+| E/src/index.ts:37–39 | Comment says the descriptor omits `adminEntry`. Line 182 sets it. | Low. Correct the comment to prevent a false orphan report. Leave registration intact. |
+
+### Compatibility holds
+
+| Location | Why a zero-caller result is insufficient | Decision |
+| --- | --- | --- |
+| `crates/aexeo-contracts/src/lib.rs:88,127` | `Layer::human_label` and `RuleLayers::touches` lack identified in-tree callers. The crate is supported under `CONTRACTS.md:12–23`. | Retain both. Check downstream usage before proposing an API change. |
+| `crates/aexeo-core/src/reporting.rs:1092`, `crates/aexeo-core/src/link_notes.rs:127` | `render_json` and `summary_lines` are public. The filtered summary at `crates/aexeo-core/src/link_notes.rs:145` has different semantics. | Retain both. Removing them could break callers or change report meaning. |
+| `crates/aexeo-core/src/time_shim.rs:46,50,54` | Three duration methods mirror native Instant on WASM. Same-name SystemTime calls do not establish use. | Keep conditional API parity. |
+| E/src/types.ts:116, E/src/plugin.ts:69–72 | `LAYERS_ORDERED` was documented as a root export at E/CHANGELOG.md:1382–1384. `capabilities` is an explicit compatibility alias. | Retain pending API review. No change to package exports. |
+| E/src/findings-view.ts:149,161–173 | The current widget ignores `emptyScoreText`, `score` and `truthLabel`. Configured and sandbox tuning still supply them at E/src/configured.ts:508–516 and E/src/sandbox-entry.ts:95–99. | Keep this compatibility shape and its tests. Avoid removing callbacks based solely on the current render path. |
+| `scripts/bench.sh:4–5` | No tracked caller found. This runs ten iterations for humans. `scripts/check-performance.sh:6–7` requests five iterations and JSON. | Retain as a manual entry point. Document its use if maintained. |
+
+### Discovery checks and next checkpoint
+
+- Used a dedicated Git worktree on the default branch revision. The Aethyme broker and Explore executables were unavailable. Three independent read-only reviews used source, manifest, module, workflow and caller tracing. Rust findings are static observations. Cargo was unavailable.
+- Ran TypeScript 7.0.2 with locked dependencies in a disposable copy using `npm ci --ignore-scripts`. Baseline `tsc --noEmit` passed for plugin source, plugin tests and the worker. Adding `--noUnusedLocals --noUnusedParameters` produced three source diagnostics and four total with tests included. The worker passed. A separate JS diagnostic scan flagged the unused build import. Python AST inspection covered 58 files.
+- In-memory esbuild inspection with dependencies and generated WASM externalized found 42 distinct plugin source inputs across five entries. The remaining non-declaration source, E/src/evaluator.ts, is the pre-substitution import target. A separate sandbox-only bundle with the evaluator redirect and no externals resolved 12 inputs, no WASM and no external imports. This was a reachability check. Full generated WASM builds and unit or integration suites were not run.
+- **Next is #4 Phase B.** Measure a sub-two-second check on installed dependencies, prove it detects a real violation, and protect public entries, aliases, test discovery and conditional bindings. Evaluate Knip with explicit roots, TypeScript unused checks, Python F401 and existing Rust warning checks. There are no owned stylesheets to scan today. No gate has been added or timed as a CI job.
+- Possible Phase C batches after the gate, counting the ledger in each commit, are the three TypeScript import files plus the build script, the two Python tests plus the private worker alias, and both evaluators plus findings-view and plugin. Keep holds out of remediation. Run focused tests, typechecks, applicable integration suites, the gate and a contract, race and error-handling diff review before each commit.
