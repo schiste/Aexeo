@@ -1,6 +1,7 @@
 {
   "workspaces": {
     ".": {
+      "ignoreDependencies": ["playwright"],
       "entry": ["scripts/*.js"],
       "project": ["scripts/*.js"]
     },

@@ -162,12 +162,17 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             packages/aexeo-emdash/package-lock.json
             packages/aexeo-crawl-worker/package-lock.json
       - name: Install dependencies
         run: |
+          npm ci --ignore-scripts
           npm ci --prefix packages/aexeo-emdash
           npm ci --prefix packages/aexeo-crawl-worker
+      # Knip resolves script binaries from the installed package trees.
+      - name: Check unused and undeclared dependencies
+        run: npm run check:deps
       # Nothing regenerates this hand-maintained declaration file, and the
       # worker's copy has drifted from the plugin's before.
       - name: Check the bridge declarations match
