@@ -270,14 +270,14 @@ async function readStoredToken(
       if (typeof stored === "string" && stored.length > 0) {
         return stored;
       }
-    } catch (err) {
+    } catch {
       // The host throws PluginSettingEncryptionError when the stored value
       // is an encrypted envelope the schema no longer declares as a secret
       // (a site downgraded from a build that had it), or when the value was
       // written under a key that is no longer in the rotation set. Report
       // it as unconfigured rather than failing the editor's save.
       store.log?.warn?.(
-        `aexeo: could not read the encrypted EVAL_TOKEN from plugin settings: ${describeError(err, "")}`,
+        "aexeo: could not read the encrypted EVAL_TOKEN from plugin settings. Check the host encryption key and re-save the token.",
       );
     }
   }
@@ -709,16 +709,14 @@ export async function handleAfterSaveConfigured(
     return;
   }
   if (persisted.status === "older") {
-    log?.info?.(`Aexeo afterSave skipped: ${document.route} has a newer save`);
+    log?.info?.("Aexeo afterSave skipped: a newer save exists");
     return;
   }
 
   const result = await evaluateSafely(evaluator, [document], { collections: [adapted.meta.collection], sourceItems: [sourceSnapshot] });
   recordAssessmentCoverage(ctx, result, [document]);
   if (!result.ok) {
-    log?.error?.(`afterSave evaluator failure (${result.reason})`, {
-      detail: result.detail,
-    });
+    log?.error?.("Aexeo afterSave evaluator failure", { reason: result.reason });
     // Findings from a previous revision are not results for this one.
     if (!(await isSuperseded(kv, stored))) {
       await kv.set(findingsKey(document.route), {
@@ -756,7 +754,7 @@ export async function handleAfterSaveConfigured(
   // Its findings describe a superseded revision if so; the newer writer owns
   // this route now.
   if (await isSuperseded(kv, stored)) {
-    log?.info?.(`Aexeo afterSave discarded: ${document.route} changed while evaluating`);
+    log?.info?.("Aexeo afterSave discarded: document changed while evaluating");
     return;
   }
   const cmsLocationCounts = { eligible: 0, mapped: 0 };
@@ -1108,9 +1106,7 @@ export async function evaluateAndPersistAll(
   const result = await evaluateSafely(options.evaluator, documents, { collections: documentCollections, sourceItems });
   recordAssessmentCoverage(ctx, result, documents);
   if (!result.ok) {
-    log?.error?.(`aexeo evaluator failure (${result.reason})`, {
-      detail: result.detail,
-    });
+    log?.error?.("Aexeo refresh evaluator failure", { reason: result.reason });
     summary.errors.push(`${result.reason}: ${result.detail}`);
     try { ctx.log?.info?.("aexeo.sitewide_coverage", { status: "evaluation_error" }); } catch { /* best effort */ }
     await kv.set(findingsKey("*"), {

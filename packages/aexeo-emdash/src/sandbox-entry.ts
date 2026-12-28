@@ -108,9 +108,7 @@ async function handleAdminRoute(
   ctx: SandboxCtx,
 ): Promise<BlockResponse> {
   const body = normalizeInteraction(input?.input);
-  ctx.log?.info?.(
-    `aexeo route: type=${body.type} page=${body.type === "page_load" ? body.page : ""}`,
-  );
+  ctx.log?.info?.("aexeo.admin_interaction", { type: body.type });
   const dispatch: DispatchCtx = { body, kv: ctx.kv, ctx };
   if (body.type === "page_load") {
     return handlePageLoad(dispatch, body.page);

@@ -246,6 +246,15 @@ function emptyStateCopy(response: BlockResponse): string | undefined {
  * paths have been observed to send.
  */
 describe("admin route parity across entrypoints", () => {
+  it("logs the interaction kind without the submitted page", async () => {
+    const ctx = fakeCtx(fakeKv());
+    const info = vi.fn();
+    ctx.log = { info, warn: vi.fn(), error: vi.fn() };
+    await sandboxAdmin()({ input: { type: "page_load", page: "/private-draft" } }, ctx);
+    expect(JSON.stringify(info.mock.calls)).toContain("page_load");
+    expect(JSON.stringify(info.mock.calls)).not.toContain("private-draft");
+  });
+
   it("shows advisory suggestions in document and findings tables", async () => {
     const { documentFindingsTable, findingsTable } = await import("../src/findings-view.js");
     const finding = { ...engineFindings[0], suggestion: "Review the wording in context." } as Finding;
