@@ -1,0 +1,18 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.js"],
+      "project": ["scripts/*.js"]
+    },
+    "packages/aexeo-emdash": {
+      "vitest": false,
+      "vite": false,
+      "entry": ["src/{index,content,configured,sandbox-entry}.ts", "tests/fixtures/plugin-host/src/plugin.ts", "tests/**/*.test.{ts,tsx}", "scripts/*.mjs"],
+      "project": ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}", "scripts/*.mjs"]
+    },
+    "packages/aexeo-crawl-worker": {
+      "entry": ["test/*.mjs"],
+      "project": ["src/**/*.ts", "test/*.mjs"]
+    }
+  }
+}

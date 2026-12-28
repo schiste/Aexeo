@@ -8,7 +8,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 ### Wave 1 · Subtract first
 
-- [ ] **#4** Dead code, zombie exports and orphan artifacts · GREEN · Phase A complete, B–D pending
+- [x] **#4** Dead code, zombie exports and orphan artifacts · GREEN
 - [ ] **#13** Bundle, dependency and supply-chain bloat · GREEN
 
 ### Wave 2 · Trust and architectural boundaries
@@ -129,3 +129,11 @@ Enabled worker unused checks and removed the unconsumed local score alias. The b
 ### #4 Phase C · Batch 5
 
 After batch 1, Knip detected one more unnecessary export at E/src/plugin.ts:1481. The remaining call at line 734 is local. Made `readFindings` and the three previously identified live values private. Removed the seven unconsumed helper functions and the internal options type. Compared all five esbuild outputs with the pre-removal build and all five entry declarations with the baseline. All ten files were byte-identical. Plugin typechecks, 448 tests, WASM smoke tests, startup verification and the new export check passed. Review confirmed the sandbox substitution, bridge calls, local reads and score behavior are unchanged.
+
+### #4 Phase D · Verification and CI
+
+Batches [1171](https://github.com/schiste/Aexeo/pull/1171) through [1175](https://github.com/schiste/Aexeo/pull/1175) landed on main. The new CI job checks files and value exports with Knip, JavaScript unused bindings with Oxlint and Python imports with Ruff. Existing typecheck and Rust jobs enforce the compiler rules. Vitest source patterns are explicit to avoid invoking test host setup during static analysis.
+
+A disposable copy at 863c65d with only root dependencies installed passed the JavaScript gate in 1.08 s and Ruff in 0.03 s, excluding setup. Injecting an unused export into E/src/adapter.ts produced the expected location and a failing status. Removing it restored a pass. Nineteen release gate tests, documentation links and the repository quality command passed. The root lockfile adds only development tools and their dependencies. No runtime, public contract, control flow or error-handling changes in the gate batch.
+
+The original 15 candidates were removed. Four still-used bindings became private. The conditional helper remains available to native crawlers. Public and compatibility holds remain intentionally in place. No stylesheet rule runs because no package owns a stylesheet. Revisit this when introducing CSS. No repository letter-grade scale was found. Report measured results, remaining risks and CI status separately from any qualitative assessment.
