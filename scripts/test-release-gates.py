@@ -88,6 +88,40 @@ class ReleaseGuardTests(unittest.TestCase):
         self.assert_refused(self.guard(gh_stdout="{}"), "could not determine")
 
 
+class InstallerAuthTests(unittest.TestCase):
+    def test_only_send_credentials_via_curl_stdin(self):
+        for script, end, download in (
+            ("install-aexeo.sh", "while [ $# -gt 0 ]", "download_asset_with_curl"),
+            ("bootstrap-aexeo.template.sh", '[ -f "$VERSION_FILE" ]', "download_asset"),
+        ):
+            # Exercise each standalone script's real functions, stopping before installation.
+            functions, marker, _ = (ROOT / "scripts" / script).read_text().partition(end)
+            self.assertTrue(marker)
+            fake_curl = """
+curl() {
+    printf '%s\\n' "$@"
+    cat >&2
+}
+"""
+            for call in ("curl_json https://example.invalid", f"{download} out https://example.invalid"):
+                for token in ("", "stand-in", "stand-in\rmore", "stand-in\nmore"):
+                    with self.subTest(script=script, call=call, token=token):
+                        result = subprocess.run(
+                            ["sh", "-c", functions + fake_curl + call], input="",
+                            env={**os.environ, "GITHUB_TOKEN": token}, capture_output=True, text=True,
+                        )
+                        self.assertNotIn("stand-in", result.stdout)
+                        if "\r" in token or "\n" in token:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertEqual(result.stdout, "")
+                            self.assertNotIn("stand-in", result.stderr)
+                            continue
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("https://example.invalid", result.stdout)
+                        self.assertEqual("@-" in result.stdout.splitlines(), bool(token))
+                        self.assertEqual(result.stderr, "Authorization: Bearer stand-in\n" if token else "")
+
+
 class SyntaxReleaseTests(unittest.TestCase):
     def test_archive_contains_runnable_adapter_without_models(self):
         with tempfile.TemporaryDirectory() as directory:
