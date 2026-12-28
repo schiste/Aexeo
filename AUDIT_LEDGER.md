@@ -125,3 +125,7 @@ Removed the two unused Python imports and the build script import. The legacy WA
 ### #4 Phase C · Batch 4
 
 Enabled worker unused checks and removed the unconsumed local score alias. The bridge binding and plugin scoring stay intact. Added regression tests for default permissions after sidecar configuration and the historical five-pillar order. Corrected the misleading admin entry comment. Worker and plugin typechecks, 36 host tests, 34 workerd tests and public declaration and bundle comparisons passed. No route, asynchronous initialization or exception behavior changed.
+
+### #4 Phase C · Batch 5
+
+After batch 1, Knip detected one more unnecessary export at E/src/plugin.ts:1481. The remaining call at line 734 is local. Made `readFindings` and the three previously identified live values private. Removed the seven unconsumed helper functions and the internal options type. Compared all five esbuild outputs with the pre-removal build and all five entry declarations with the baseline. All ten files were byte-identical. Plugin typechecks, 448 tests, WASM smoke tests, startup verification and the new export check passed. Review confirmed the sandbox substitution, bridge calls, local reads and score behavior are unchanged.
