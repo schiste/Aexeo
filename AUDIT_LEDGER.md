@@ -169,3 +169,9 @@ Disabled unused Clap derive macros and gated base64 with net. Only clap_derive a
 ### Phases B–D · Release builds
 
 The new release command test rejected both unlocked invocations in 0.30 s. The native script now builds just aexeo-cli and stages from the selected Cargo target directory. Both scripts pass --locked. All 20 release gate tests passed. Verified native Linux staging and checksum, CLI help with the same executable name, and both WASM builds. Review confirmed the only staged help difference was Clap displaying the platform-specific executable filename. No target checks, checksums, smoke tests or published paths were removed.
+
+### Phases B–D · Plugin bundle
+
+Before editing source, size-limit rejected the configured bundle by 519,718 bytes. Direct Zod builders preserve the validator and schema behavior and retain just one locale. The configured output fell to 387,625 bytes raw (59.2% smaller) and 80,277 gzip (49.4% smaller). Five raw byte budgets allow approximately 10% growth above measured outputs, rounded up to whole decimal kB. CI checks the actual bundle after esbuild. The separate WASM artifact is excluded from the JavaScript numbers.
+
+Clean locked installation and size checks passed in 0.17 s for the check alone. All five public entry declarations matched. Plugin typechecks, 448 Vitest tests, WASM smoke tests, 34 workerd tests and both production npm audits passed. Reviewed the diff for schema defaults, asynchronous loading and errors. Only import binding selection changed in application code. Retained the runtime Zod declaration so the existing production advisory check continues to cover the shipped validator.

@@ -57,16 +57,16 @@ import type { Finding, SiteIntelligenceScore } from "./types.js";
 // peer dep is optional in package.json so consumers without emdash
 // installed still get a buildable package).
 import { definePlugin } from "emdash";
-import { z } from "zod";
+import { enum as zEnum, type infer as Infer, json, number, strictObject, string, uuid } from "zod";
 import { auditCandidate, auditRevision, getRevisionAudit } from "./revision-audit.js";
 import type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
 export type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
 import { getReviewDisposition, getReviewHistory, setReviewDisposition, type ReviewRequest } from "./review-dispositions.js";
 
-const candidateSchema = z.strictObject({ collection: z.string().min(1).max(128), id: z.string().min(1).max(128), revision: z.string().min(1).max(128), field: z.string().min(1).max(128), candidate: z.json() });
+const candidateSchema = strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128), candidate: json() });
 
-const reviewKeySchema = z.strictObject({ audit_id: z.uuid(), gate_id: z.string().min(1).max(128), finding_index: z.number().int().min(0) });
-const reviewSchema = reviewKeySchema.extend({ decision: z.enum(["retain_with_explanation", "needs_revision", "not_applicable"]), explanation: z.string().trim().min(1).max(2000) });
+const reviewKeySchema = strictObject({ audit_id: uuid(), gate_id: string().min(1).max(128), finding_index: number().int().min(0) });
+const reviewSchema = reviewKeySchema.extend({ decision: zEnum(["retain_with_explanation", "needs_revision", "not_applicable"]), explanation: string().trim().min(1).max(2000) });
 
 // Resolve the final collection list from the user's three knobs.
 // Exposed at module scope so its precedence rules can be unit-tested
@@ -304,9 +304,9 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
     // permission. Reading findings only needs plugins:read (editor); anything
     // that writes stays admin, stated explicitly so the split is visible.
     mcp: { tools: {
-      audit_revision: { description: "Evaluate a CMS revision or an explicitly configured fragment using its editorial preset.", route: "audit-revision", input: z.strictObject({ collection: z.string().min(1).max(128), id: z.string().min(1).max(128), revision: z.string().min(1).max(128), field: z.string().min(1).max(128).optional() }) },
+      audit_revision: { description: "Evaluate a CMS revision or an explicitly configured fragment using its editorial preset.", route: "audit-revision", input: strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() }) },
       audit_candidate: { description: "Evaluate an unsaved proposed fragment against a CMS revision without modifying content.", route: "audit-candidate", input: candidateSchema },
-      get_audit: { description: "Retrieve an editorial audit and check whether its revision is still current.", route: "get-revision-audit", input: z.strictObject({ audit_id: z.uuid() }) },
+      get_audit: { description: "Retrieve an editorial audit and check whether its revision is still current.", route: "get-revision-audit", input: strictObject({ audit_id: uuid() }) },
       set_review: { description: "Record an explained decision for one finding in an exact audit.", route: "set-revision-review", input: reviewSchema },
       get_review_history: { description: "Retrieve advisory review submissions for one finding; history completeness is not guaranteed.", route: "get-revision-review-history", input: reviewKeySchema },
       get_review: { description: "Retrieve the decision for one finding in an exact audit.", route: "get-revision-review", input: reviewKeySchema },
@@ -315,7 +315,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       "audit-revision": {
         permission: "plugins:manage",
         request: { body: "json" },
-        input: z.strictObject({ collection: z.string().min(1).max(128), id: z.string().min(1).max(128), revision: z.string().min(1).max(128), field: z.string().min(1).max(128).optional() }),
+        input: strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() }),
         handler: async (ctx: SandboxCtx & { input: { collection: string; id: string; revision: string; field?: string } }) => {
           const startedAt = Date.now();
           const result = await auditRevision(ctx as never, ctx.input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, revisionExternalGates: runtime.revisionExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, revisionLinkObservations: runtime.revisionLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
@@ -327,7 +327,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         permission: "plugins:manage",
         request: { body: "json" },
         input: candidateSchema,
-        handler: async (ctx: SandboxCtx & { input: z.infer<typeof candidateSchema> }) => {
+        handler: async (ctx: SandboxCtx & { input: Infer<typeof candidateSchema> }) => {
           const startedAt = Date.now();
           const result = await auditCandidate(ctx as never, ctx.input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, candidateExternalGates: runtime.candidateExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, candidateLinkObservations: runtime.candidateLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
           try { ctx.log?.info("aexeo.candidate_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : {}), duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
@@ -337,7 +337,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       "get-revision-audit": {
         permission: "plugins:read",
         request: { body: "json" },
-        input: z.strictObject({ audit_id: z.uuid() }),
+        input: strictObject({ audit_id: uuid() }),
         handler: async (ctx: SandboxCtx & { input: { audit_id: string } }) => {
           const startedAt = Date.now();
           const result = await getRevisionAudit(ctx as never, ctx.input.audit_id);
