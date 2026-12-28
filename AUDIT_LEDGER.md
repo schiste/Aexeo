@@ -230,3 +230,7 @@ Python discovery and Playwright probe paths now load from private configuration 
 ### Phase C · Worker bindings
 
 Three real workerd cases reproduced a private JSON fragment in 500 responses. Only known validation messages cross the boundary now. Invalid SITE_URL no longer enables CORS, while valid HTTP(S) origins are normalized. One shared binding interface covers presets. TypeScript, 36 Worker cases and configured plugin integration passed. Reviewed request ordering, status codes, the legacy array and v2 coverage payload, telemetry opt-in and preflight handling.
+
+### Phase C · HTTP diagnostics
+
+Four targeted tests failed before remediation. Captures mark both CF credentials sensitive. Reqwest error chains keep causes while omitting request URLs. Diagnostic context strips user information, query and fragment. Named timeout values remain unchanged. Reviewed key ownership, validation warnings and intentional payload data. All 1,984 workspace tests, rustfmt and doc links passed. SECURITY.md documents the remaining explicit exports.

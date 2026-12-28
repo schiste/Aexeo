@@ -44,6 +44,7 @@ pub(crate) struct HttpFetcher {
 }
 
 const MAX_REDIRECTS: usize = 10;
+const CRAWL_TIMEOUT: Duration = Duration::from_secs(30);
 const REDACTED_HEADER_VALUE: &str = "[redacted]";
 
 pub(crate) fn normalize_base_url(base_url: &str) -> String {
@@ -126,7 +127,7 @@ impl HttpFetcher {
             .user_agent(crawl_user_agent(runtime.crawl_headers))
             .redirect(Policy::none())
             .dns_resolver(egress.resolver())
-            .timeout(Duration::from_secs(30));
+            .timeout(CRAWL_TIMEOUT);
         let client = customize(builder).build()?;
         Ok(Self {
             client,
@@ -410,6 +411,7 @@ fn is_sensitive_header(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
         "authorization",
+        "cf-access-client-id",
         "cookie",
         "token",
         "secret",
@@ -594,11 +596,15 @@ mod tests {
         headers.append("set-cookie", "session=abc; Secure".parse().unwrap());
         headers.append("x-auth-token", "abc".parse().unwrap());
         headers.append("authorization", "Bearer abc".parse().unwrap());
+        headers.append("CF-Access-Client-Id", "test-id".parse().unwrap());
+        headers.append("CF-Access-Client-Secret", "test-value".parse().unwrap());
         headers.append("content-type", "text/html".parse().unwrap());
         let captured = super::response_headers(&headers);
         assert_eq!(captured["set-cookie"], "[redacted]");
         assert_eq!(captured["x-auth-token"], "[redacted]");
         assert_eq!(captured["authorization"], "[redacted]");
+        assert_eq!(captured["cf-access-client-id"], "[redacted]");
+        assert_eq!(captured["cf-access-client-secret"], "[redacted]");
         assert_eq!(captured["content-type"], "text/html");
     }
 
