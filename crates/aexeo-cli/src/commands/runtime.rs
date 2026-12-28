@@ -26,7 +26,10 @@ use crate::output::{
     emit_config_warnings, render_audit_command_json_with_graph, render_diff_command_json,
 };
 
-fn apply_runtime_cli_overrides(config: &mut aexeo_core::Config, submatches: &ArgMatches) {
+fn apply_runtime_cli_overrides(
+    config: &mut aexeo_core::Config,
+    submatches: &ArgMatches,
+) -> Result<()> {
     if let Some(values) = submatches.get_many::<String>("seed") {
         config.crawl_seeds = values.cloned().collect();
     }
@@ -50,7 +53,7 @@ fn apply_runtime_cli_overrides(config: &mut aexeo_core::Config, submatches: &Arg
     ) {
         config.accessibility.strict = true;
     }
-    apply_cf_access_credentials(config, submatches);
+    apply_cf_access_credentials(config, submatches)
 }
 
 /// Inject Cloudflare Access service-token headers into the runtime
@@ -62,7 +65,10 @@ fn apply_runtime_cli_overrides(config: &mut aexeo_core::Config, submatches: &Arg
 /// and the secret must be present together; if only one resolves,
 /// neither header gets set (better to fail visibly at the Access
 /// gate than to send a half-credential).
-fn apply_cf_access_credentials(config: &mut aexeo_core::Config, submatches: &ArgMatches) {
+fn apply_cf_access_credentials(
+    config: &mut aexeo_core::Config,
+    submatches: &ArgMatches,
+) -> Result<()> {
     // try_get_one rather than get_one because not every runtime
     // subcommand registers these flags (only `crawl` does today).
     // get_one would panic on the others; try_get_one returns Ok(None)
@@ -77,16 +83,15 @@ fn apply_cf_access_credentials(config: &mut aexeo_core::Config, submatches: &Arg
         .ok()
         .flatten()
         .cloned();
-    let id = cli_id.or_else(|| std::env::var("CF_ACCESS_CLIENT_ID").ok());
-    let secret = cli_secret.or_else(|| std::env::var("CF_ACCESS_CLIENT_SECRET").ok());
-    if let (Some(id), Some(secret)) = (id, secret) {
+    if let Some(access) = crate::env::AccessCredentials::load(cli_id, cli_secret)? {
         config
             .crawl_headers
-            .insert("CF-Access-Client-Id".to_string(), id);
+            .insert("CF-Access-Client-Id".to_string(), access.id);
         config
             .crawl_headers
-            .insert("CF-Access-Client-Secret".to_string(), secret);
+            .insert("CF-Access-Client-Secret".to_string(), access.secret);
     }
+    Ok(())
 }
 
 /// Read a seed file as the link context it gives on its own; its inventory
@@ -397,7 +402,7 @@ pub fn command_crawl(submatches: &ArgMatches) -> Result<i32> {
     let loaded = load_config_with_diagnostics(&cwd, explicit_config.as_deref())?;
     let mut config = loaded.config;
     let warnings = loaded.warnings;
-    apply_runtime_cli_overrides(&mut config, submatches);
+    apply_runtime_cli_overrides(&mut config, submatches)?;
     let baseline_path = submatches.get_one::<String>("baseline");
     let regressions_only = submatches.get_flag("regressions-only");
     if regressions_only && baseline_path.is_none() {
@@ -616,7 +621,7 @@ pub fn command_verify(submatches: &ArgMatches) -> Result<i32> {
     let loaded = load_config_with_diagnostics(&cwd, explicit_config.as_deref())?;
     let mut config = loaded.config;
     let warnings = loaded.warnings;
-    apply_runtime_cli_overrides(&mut config, submatches);
+    apply_runtime_cli_overrides(&mut config, submatches)?;
     let format = submatches
         .get_one::<String>("format")
         .map(String::as_str)
@@ -689,7 +694,7 @@ pub fn command_profile_runtime(submatches: &ArgMatches) -> Result<i32> {
     let loaded = load_config_with_diagnostics(&cwd, explicit_config.as_deref())?;
     let mut config = loaded.config;
     let warnings = loaded.warnings;
-    apply_runtime_cli_overrides(&mut config, submatches);
+    apply_runtime_cli_overrides(&mut config, submatches)?;
     let format = submatches
         .get_one::<String>("format")
         .map(String::as_str)
@@ -874,7 +879,7 @@ pub fn command_perf_baseline(submatches: &ArgMatches) -> Result<i32> {
     let loaded = load_config_with_diagnostics(&cwd, explicit_config.as_deref())?;
     let mut config = loaded.config;
     let warnings = loaded.warnings;
-    apply_runtime_cli_overrides(&mut config, submatches);
+    apply_runtime_cli_overrides(&mut config, submatches)?;
     let target_url = required_arg(submatches, "url")?;
     let format = submatches
         .get_one::<String>("format")

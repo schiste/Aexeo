@@ -273,19 +273,15 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
         Some("main") => HtmlContentScope::Main,
         _ => HtmlContentScope::Document,
     };
-    let change_path = std::env::var_os("CONTENT_GATE_CHANGE_FILE")
-        .user_context("CONTENT_GATE_CHANGE_FILE is required")?;
-    let verdict_path = std::env::var_os("CONTENT_GATE_VERDICT_FILE")
-        .user_context("CONTENT_GATE_VERDICT_FILE is required")?;
-    protect_input(Path::new(&change_path), Path::new(&verdict_path), "change")?;
+    let crate::env::ContentChangePaths {
+        change_path,
+        verdict_path,
+    } = crate::env::ContentChangePaths::load()?;
+    protect_input(&change_path, &verdict_path, "change")?;
     let previous_verdict = args
         .get_one::<String>("verify-verdict")
         .map(|path| -> Result<Verdict> {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "previous verdict",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "previous verdict")?;
             let mut data = Vec::new();
             File::open(path)
                 .user_context("opening previous verdict")?
@@ -302,11 +298,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
     let baseline_verdict = args
         .get_one::<String>("baseline-verdict")
         .map(|path| -> Result<Verdict> {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "baseline verdict",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "baseline verdict")?;
             let mut data = Vec::new();
             File::open(path)
                 .user_context("opening baseline verdict")?
@@ -336,7 +328,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
     }
     .user_context("invalid change document")?;
     if args.get_flag("export-link-observations") {
-        return export_link_observations(args, &change, Path::new(&verdict_path), html_scope);
+        return export_link_observations(args, &change, &verdict_path, html_scope);
     }
     let mut sources = builtin_content_presets();
     if let Some(entries) = args.get_many::<String>("preset-source") {
@@ -347,7 +339,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
             if name.is_empty() || path.is_empty() {
                 user_bail!("--preset-source requires NAME=PATH");
             }
-            protect_input(Path::new(path), Path::new(&verdict_path), "preset source")?;
+            protect_input(Path::new(path), &verdict_path, "preset source")?;
             sources.insert(
                 name.into(),
                 fs::read_to_string(path).user_context("reading preset source")?,
@@ -361,22 +353,14 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
     let external = args
         .get_one::<String>("extension-results")
         .map(|path| {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "external results",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "external results")?;
             super::content::load_external_gate_results(path, true)
         })
         .transpose()?;
     let collection: Option<CollectionSnapshot> = args
         .get_one::<String>("collection-snapshot")
         .map(|path| -> Result<_> {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "collection snapshot",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "collection snapshot")?;
             let mut data = Vec::new();
             File::open(path)
                 .user_context("opening collection snapshot")?
@@ -398,11 +382,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
     let evidence: Option<ChangeEvidenceInventory> = args
         .get_one::<String>("evidence-inventory")
         .map(|path| -> Result<_> {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "evidence inventory",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "evidence inventory")?;
             let mut data = Vec::new();
             File::open(path)
                 .user_context("opening evidence inventory")?
@@ -417,7 +397,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
         .transpose()?;
     let mut provider = HostFiles::new(
         args.get_one::<String>("content-root").map(String::as_str),
-        Some(Path::new(&verdict_path)),
+        Some(&verdict_path),
     )?;
     if let Some(path) = args.get_one::<String>("host-content-map") {
         let root = args
@@ -428,17 +408,13 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
             Path::new(path),
             Path::new(root),
             &change,
-            Some(Path::new(&verdict_path)),
+            Some(&verdict_path),
         )?;
     }
     let snapshots = args
         .get_one::<String>("link-observations")
         .map(|path| -> Result<ChangeLinkSnapshots> {
-            protect_input(
-                Path::new(path),
-                Path::new(&verdict_path),
-                "link observations",
-            )?;
+            protect_input(Path::new(path), &verdict_path, "link observations")?;
             let mut data = Vec::new();
             File::open(path)
                 .user_context("opening link observations")?
@@ -472,7 +448,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
                 evidence: evidence.as_ref(),
             },
             &mut provider,
-            Path::new(&verdict_path),
+            &verdict_path,
             html_scope,
         );
     }
@@ -873,7 +849,7 @@ pub fn command_content_change(args: &ArgMatches) -> Result<i32> {
     } else {
         serde_json::to_vec_pretty(&verdict)?
     };
-    write_atomic(Path::new(&verdict_path), &json).user_context("writing verdict")?;
+    write_atomic(&verdict_path, &json).user_context("writing verdict")?;
     Ok(code)
 }
 
