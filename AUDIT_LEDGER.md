@@ -214,3 +214,7 @@ Both standalone installers now pass the bearer header over curl standard input, 
 ### Phase C · Jev startup
 
 Both authenticated commands validate the key before reading private files. Twelve invalid cases failed before remediation. All 41 Jev tests passed with the real CLI and local HTTP, including exit status 2 and no diagnostic echo. Ruff passed. Review confirmed no changes to CLEF, endpoints or request shape. Eight source findings remain.
+
+### Phase C · Release and corpus diagnostics
+
+Four failing privacy cases now pass. GitHub API failures retain the exit status. Corpus and SciFact failures use one-based positions without exposing identifiers. Checked success payloads, nonzero exits and subprocess handling in the diff. All 24 release, 33 content evaluator and six SciFact-related tests passed, including offline archive checks. Ruff passed.
