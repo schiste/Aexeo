@@ -181,3 +181,28 @@ Clean locked installation and size checks passed in 0.17 s for the check alone. 
 [1177](https://github.com/schiste/Aexeo/pull/1177), [1178](https://github.com/schiste/Aexeo/pull/1178) and [1179](https://github.com/schiste/Aexeo/pull/1179) landed on main. Knip runs the dependency check in the integration job because binary resolution needs both package installations. Only root Playwright is explicitly excluded, based on the Rust loader above. The separate static job runs restricted imports and existing unused checks. Probes caught an undeclared package, unused dependency, aggregate Zod import and unused JS import. Clean runs took 1.26 s for dependencies and 1.00 s for the static job command with installed packages and no competing builds. Concurrent builds increased wall times above 2 s. Two unrelated nonblocking array constructor warnings remain at E/src/inventory.ts:148,173.
 
 Reviewed job permissions, package boundaries and runtime error paths. Both npm production audits were clean. Full GitHub validation for the patched revision was still pending when this entry was written. Earlier runs with the old serde_json failed the RustSec check. No advisory was suppressed.
+
+## #11 · Configuration hygiene and secret isolation
+
+### Phase A · Discovery at 879c655
+
+Here and below each new audit uses its named base revision. C/ denotes crates/aexeo-core/src/, L/ crates/aexeo-cli/src/, E/ packages/aexeo-emdash/ and W/ packages/aexeo-crawl-worker/. The tracked tree scan with Gitleaks 8.30.0 found zero leaks. No private value was confirmed in the browser bundle.
+
+| Location | Defect or exclusion | Risk and proposed action |
+| --- | --- | --- |
+| .gitignore:1, .github/workflows/ci.yml:22,181 | No repository-wide private env file guard or bundle scan. | Ignore local credentials, check tracked files and scan public browser assets after bundling. Keep sandbox and worker bindings server-side. |
+| L/commands/content_change.rs:276–280, L/commands/runtime.rs:80–88 | Required paths and credential pairs resolved in command bodies. | Use typed startup readers per command. Preserve OS paths, alias checks and per-field flag precedence. |
+| C/plugin.rs:54, C/runtime/playwright.rs:560 | Process configuration in services. | Isolate native optional path readers. Preserve working-directory precedence, feature gates and non-Unicode paths. |
+| C/runtime/http.rs:409–422, C/integrations/snippet.rs:89–92, C/integrations/indexnow.rs:150–174,227–231, L/commands/common.rs:32–37 | Missing CF client ID marker and URL-bearing errors reach CLI error chains. | Mark both credential headers sensitive. Strip request URLs from causes and redact contexts. Name integration timeouts without changing durations. |
+| E/src/sandbox.ts:100–101, E/src/sandbox-entry.ts:331–335 | Divergent host reads fail in isolates without process. | Share one optional environment reader. Keep explicit option precedence and fail closed on missing hosts. |
+| E/src/plugin.ts:279–280,321–323,712,719–727,759,1111–1124, E/src/sandbox-entry.ts:111–113 | Encrypted read errors, page strings and routes reach diagnostics. | Use fixed events and status. Retain the encrypted storage contract and legacy reads. |
+| E/src/sidecar.ts:83–116,159–161, E/src/configured.ts:156–158, E/src/content-evaluator.ts:283–284, E/src/admin/Findings.tsx:211 | Raw exceptions and response text can be stored and rendered. | Allow only known safe reasons and status. Preserve result shapes and actionable validation errors. |
+| W/src/worker.ts:43–69,179–181,204–208, W/src/content-presets.ts:53–83 | Raw CORS binding and evaluator errors. Malformed JSON errors can echo input. | Parse origins and preset maps at the worker boundary. Allow only safe configuration messages. Retain auth status, OPTIONS and exact true checks. |
+| adapters/jev/review.py:107–109, adapters/jev/batch.py:59–61 | Duplicate startup key lookup accepts unusable headers. | Share validation and preserve exit code 2 and credential-free CLEF. |
+| scripts/install-aexeo.sh:40,57, scripts/bootstrap-aexeo.template.sh:45,60 | Expanded bearer headers in process arguments. | Use standard input and reject multiline values. Test authenticated and anonymous downloads. |
+| scripts/check-release-ci.py:34,65,67, adapters/jev/import_scifact.py:46–75, scripts/evaluate-content-gates.py:563,589,700 | Untrusted CLI output and record identifiers in diagnostics. | Limit remote errors to safe summaries and check intended ID reporting for control characters. |
+| C/config/render.rs:192–194,361, C/runtime/playwright.rs:220,314, E/src/presence-check.ts:133,181,230,282,331 | Explicit configuration print and capture artifacts, documented provider defaults and service binding URLs. | Document sensitive outputs. Keep round-trip data, known protocols, loopback restrictions and build-time constants. |
+
+### Phase B · Secret checks
+
+The source check reported six Rust, two TypeScript and two Python reads plus four interpolated installer headers in 0.25 s. Activate this check in CI once those batches land. Pinned Gitleaks detected a temporary synthetic key and passed the clean 9.15 MB snapshot in 1.38 s. The public bundle check rejected a synthetic private Vite name and passed the real descriptor and admin build in 0.05 s. The descriptor legitimately declares the EVAL_TOKEN setting label. Added local ignore patterns, keeping example templates trackable. Verified Python compilation, Ruff, both ignore cases, the archive checksum and 20 release tests. Reviewed the diff for unchanged runtime contracts and redacted output.
