@@ -9,8 +9,11 @@ use std::time::Duration;
 
 use super::{normalize_directives, restrictive_max_snippet};
 use crate::config::{Config, load_config};
+use crate::link_graph::redact_url;
 use crate::site::{Page, Site, build_page_from_source, load_site, route_from_urlish};
 use reqwest::blocking::Client;
+
+const SNIPPET_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SnippetInspection {
@@ -85,11 +88,12 @@ pub fn inspect_snippet_controls_with_config(
 }
 
 pub fn inspect_snippet_controls_url(url: &str) -> Result<SnippetInspection> {
-    let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let client = Client::builder().timeout(SNIPPET_FETCH_TIMEOUT).build()?;
     let response = client
         .get(url)
         .send()
-        .with_context(|| format!("failed to fetch URL: {url}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("failed to fetch URL: {}", redact_url(url)))?;
     let effective_url = response.url().to_string();
     let headers = response
         .headers()
@@ -129,6 +133,15 @@ mod tests {
         }
         fs::write(path, text).unwrap();
     }
+    #[test]
+    fn snippet_failure_redacts_the_entire_error_chain() {
+        // Unsupported scheme gives a deterministic request failure without making a connection.
+        let error = inspect_snippet_controls_url("ftp://example.invalid/path?query=private-marker")
+            .unwrap_err();
+        assert!(error.downcast_ref::<reqwest::Error>().is_some());
+        assert!(!format!("{error:#}").contains("private-marker"));
+    }
+
     #[test]
     fn inspects_snippet_controls_from_static_site() {
         let temp_dir = tempfile::tempdir().unwrap();

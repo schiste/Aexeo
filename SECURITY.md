@@ -33,6 +33,12 @@ Known limits:
 - In the Playwright engine, cookies are held by the browser, which scopes them by host and, for `https` targets, the `Secure` flag, not by port. A cookie for `http://example.com` also reaches `http://example.com:81`.
 - A target whose DNS answers are non-public when the crawl starts is treated as local preview for that crawl. Its operator can use this to turn private-network blocking off.
 
+## Sensitive command output
+
+Treat `aexeo-cli config print` output as a copy of the configuration file. JSON and TOML preserve configured headers, cookies, and basic authentication so the output can be reloaded. Keep it out of CI logs and shared reports.
+
+Playwright console capture records text supplied by the page. Traces can contain request headers. Snippet reports and IndexNow payloads and ledgers retain caller-supplied URLs. Review these artifacts before sharing them, even when diagnostic messages have been redacted.
+
 ## Response
 
 Reports will be triaged privately. When a fix ships, the public advisory should include affected versions, mitigation steps, and upgrade guidance.

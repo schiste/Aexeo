@@ -12,8 +12,12 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 
 use super::{ensure_reports_dir, now_epoch_seconds};
+use crate::link_graph::redact_url;
 use crate::reporting::reports_dir;
 use url::Url;
+
+const KEY_VALIDATION_TIMEOUT: Duration = Duration::from_secs(15);
+const SUBMISSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IndexNowValidation {
@@ -97,7 +101,7 @@ fn indexnow_host(site_url: &str) -> Result<String> {
     parsed
         .host_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow::anyhow!("site URL '{}' is missing a host", site_url))
+        .ok_or_else(|| anyhow::anyhow!("site URL is missing a host"))
 }
 
 fn validate_indexnow_key_format(key: &str) -> Vec<String> {
@@ -130,14 +134,14 @@ pub fn validate_indexnow(
                     false,
                     false,
                     None,
-                    Some(format!("missing key file at {}", path.display())),
+                    Some("missing local key file".to_string()),
                 )
             } else {
                 let content = fs::read_to_string(path).unwrap_or_default();
                 ("local".to_string(), true, content.trim() == key, None, None)
             }
         } else {
-            let client = Client::builder().timeout(Duration::from_secs(15)).build()?;
+            let client = Client::builder().timeout(KEY_VALIDATION_TIMEOUT).build()?;
             match client.get(&key_location).send() {
                 Ok(response) => {
                     let status_code = response.status().as_u16();
@@ -149,7 +153,8 @@ pub fn validate_indexnow(
                             Some(status_code),
                             Some(format!(
                                 "remote key file check returned HTTP {} from {}",
-                                status_code, key_location
+                                status_code,
+                                redact_url(site_url)
                             )),
                         )
                     } else {
@@ -169,8 +174,9 @@ pub fn validate_indexnow(
                     false,
                     None,
                     Some(format!(
-                        "failed to fetch remote key file {}: {}",
-                        key_location, error
+                        "failed to fetch remote key file for {}: {}",
+                        redact_url(site_url),
+                        error.without_url()
                     )),
                 ),
             }
@@ -216,7 +222,7 @@ pub fn submit_indexnow(
             validation.errors.join("; ")
         );
     }
-    let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let client = Client::builder().timeout(SUBMISSION_TIMEOUT).build()?;
     let payload = json!({
         "host": validation.host,
         "key": key,
@@ -228,7 +234,13 @@ pub fn submit_indexnow(
         .header("content-type", "application/json")
         .body(payload.to_string())
         .send()
-        .with_context(|| format!("failed to submit IndexNow payload to {}", endpoint))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| {
+            format!(
+                "failed to submit IndexNow payload to {}",
+                redact_url(endpoint)
+            )
+        })?;
     let status_code = response.status().as_u16();
     let response_body = response
         .text()
@@ -262,17 +274,18 @@ fn validate_indexnow_url_ownership(host: &str, urls: &[String]) -> Vec<String> {
         let parsed = match Url::parse(url) {
             Ok(parsed) => parsed,
             Err(error) => {
-                errors.push(format!("invalid URL '{}': {}", url, error));
+                errors.push(format!("invalid URL: {error}"));
                 continue;
             }
         };
         if !matches!(parsed.scheme(), "http" | "https") {
-            errors.push(format!("URL '{}' must use http or https", url));
+            errors.push("URL must use http or https".to_string());
         }
         if parsed.host_str() != Some(host) {
             errors.push(format!(
                 "URL '{}' is not owned by IndexNow host '{}'",
-                url, host
+                redact_url(url),
+                host
             ));
         }
     }
@@ -292,8 +305,8 @@ pub fn plan_indexnow_submission(
     let mut warnings = validation.warnings.clone();
     if !validation.key_file_present {
         errors.push(format!(
-            "IndexNow key file must be present before submission: {}",
-            validation.key_location
+            "IndexNow key file must be present before submission for {}",
+            redact_url(site_url)
         ));
     }
     if normalized_urls.is_empty() {
@@ -487,6 +500,33 @@ mod tests {
         }
         fs::write(path, text).unwrap();
     }
+    #[test]
+    fn indexnow_redacts_diagnostics_without_rewriting_inputs() {
+        // Both requests use unsupported schemes to fail before network I/O.
+        let target = "ftp://example.invalid/path?query=private-marker";
+        let validation = validate_indexnow(target, "examplekey", None).unwrap();
+        assert_eq!(validation.site_url, target);
+        assert!(!validation.warnings.is_empty());
+        assert!(!validation.warnings.join(" ").contains("private-marker"));
+        let error = submit_indexnow(target, target, "examplekey", &[target.into()]).unwrap_err();
+        assert!(error.downcast_ref::<reqwest::Error>().is_some());
+        assert!(!format!("{error:#}").contains("private-marker"));
+    }
+
+    #[test]
+    fn indexnow_redacts_invalid_and_unowned_urls() {
+        let errors = validate_indexnow_url_ownership(
+            "example.invalid",
+            &[
+                "unparseable-private-marker".into(),
+                "https://other.invalid/article?key=private-marker".into(),
+            ],
+        );
+        assert_eq!(errors.len(), 2);
+        assert!(!errors.join(" ").contains("private-marker"));
+        assert!(errors[1].contains("https://other.invalid/article"));
+    }
+
     #[test]
     fn validates_indexnow_key_files() {
         let temp_dir = tempfile::tempdir().unwrap();
