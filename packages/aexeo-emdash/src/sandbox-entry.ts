@@ -1,3 +1,4 @@
+import { readEvaluatorHost } from "./env.js";
 import { sandboxListCoverage } from "./sandbox-list-coverage.js";
 import type {
   EvaluatorFn,
@@ -327,9 +328,7 @@ async function renderSetupPage(
 // (CI builds that set AEXEO_EVALUATOR_HOST and do expose env to the plugin)
 // the form rejects hosts the bridge would refuse anyway.
 function runtimeAllowedHosts(): readonly string[] {
-  const env: Record<string, string | undefined> | undefined =
-    typeof process === "undefined" ? undefined : process.env;
-  return buildAllowedHosts(env?.["AEXEO_EVALUATOR_HOST"] ?? null);
+  return buildAllowedHosts(readEvaluatorHost());
 }
 
 async function handleSetupSubmit(

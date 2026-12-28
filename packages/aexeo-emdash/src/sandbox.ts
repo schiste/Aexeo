@@ -20,6 +20,7 @@ import {
   buildCapabilities,
 } from "./plugin.js";
 import type { PluginSettingField } from "./plugin.js";
+import { readEvaluatorHost } from "./env.js";
 import { PACKAGE_VERSION } from "./version.js";
 
 // Local mirror of emdash's PluginDescriptor / SandboxedPluginDescriptor
@@ -97,8 +98,7 @@ export interface AexeoSandboxedOptions {
 export function aexeoPluginSandboxed(
   options: AexeoSandboxedOptions = {},
 ): SandboxedPluginDescriptor {
-  const evaluatorHost =
-    options.evaluatorHost ?? process.env.AEXEO_EVALUATOR_HOST ?? null;
+  const evaluatorHost = readEvaluatorHost(options.evaluatorHost);
   return {
     id: "aexeo-emdash",
     version: PACKAGE_VERSION,
