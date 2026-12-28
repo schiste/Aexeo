@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "knip": "6.59.0",
+    "oxlint": "1.100.0",
     "playwright": "^1.52.0"
+  },
+  "scripts": {
+    "check:dead": "knip --include files,exports && oxlint -A all -D no-unused-vars scripts/*.js packages/*/scripts/*.mjs packages/*/test/*.mjs"
   }
 }
