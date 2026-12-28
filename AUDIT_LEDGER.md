@@ -226,3 +226,7 @@ Command-specific readers preserve non-Unicode paths, per-field overrides and opt
 ### Phase C · Native runtime configuration
 
 Python discovery and Playwright probe paths now load from private configuration functions at operation startup. Inspected invocation timing and feature gates. No cached process state or changed path fallback. All 1,224 core tests, rustfmt and the repository quality check passed. Only two sandbox environment reads remain.
+
+### Phase C · Worker bindings
+
+Three real workerd cases reproduced a private JSON fragment in 500 responses. Only known validation messages cross the boundary now. Invalid SITE_URL no longer enables CORS, while valid HTTP(S) origins are normalized. One shared binding interface covers presets. TypeScript, 36 Worker cases and configured plugin integration passed. Reviewed request ordering, status codes, the legacy array and v2 coverage payload, telemetry opt-in and preflight handling.

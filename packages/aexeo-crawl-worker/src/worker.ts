@@ -25,7 +25,7 @@
 // matching the SITE_URL var so the browser admits the response.
 
 import { ensureInitialized, evaluateContent, evaluateDocuments, projectContentInput } from "./wasm/init.js";
-import { contentPresetFindings } from "./content-presets.js";
+import { contentPresetFindings, PresetConfigurationError, type ContentPresetEnv } from "./content-presets.js";
 import { WORKER_VERSION } from "./version.js";
 
 // emdash's PLUGIN_HTTP_MAX_REQUEST_BYTES: the most its sandbox bridge can send
@@ -40,19 +40,9 @@ const MIN_TOKEN_LENGTH = 32;
 // plugins parse as such. The plugin warns when this differs from its version.
 const VERSION_HEADER = "x-aexeo-version";
 
-export interface Env {
+export interface Env extends ContentPresetEnv {
   SITE_URL: string;
   EVAL_TOKEN: string;
-  CONTENT_PRESET?: string;
-  CONTENT_PRESET_BY_COLLECTION_JSON?: string;
-  CONTENT_PRESET_BY_LOCALE_JSON?: string;
-  CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON?: string;
-  CONTENT_PRESET_SOURCES_JSON?: string;
-  CONTENT_EVIDENCE_SOURCES_JSON?: string;
-  CONTENT_GATE_PROVIDER?: { fetch(input: string, init: RequestInit): Promise<Response> };
-  CONTENT_GATE_TELEMETRY?: string;
-  CONTENT_PRESET_SELECTION_TELEMETRY?: string;
-  CONTENT_PROSE_VARIANCE_TELEMETRY?: string;
 }
 
 export default {
@@ -177,8 +167,10 @@ async function evaluateRoute(request: Request, env: Env): Promise<Response> {
     const findings = [...existing, ...additional];
     raw = JSON.stringify(assessments === undefined ? findings : { findings, assessments, capabilities: ["observed_metadata_fields_v1"] });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonResponse(env, { error: `evaluation failed: ${message}` }, 500);
+    const error = err instanceof PresetConfigurationError
+      ? `evaluation failed: ${err.message}`
+      : "evaluation failed";
+    return jsonResponse(env, { error }, 500);
   }
   // Legacy callers receive the original findings array. Version 2 callers
   // also receive gate coverage for storage and display in the sandbox.
@@ -204,10 +196,19 @@ function preflight(env: Env): Response {
 }
 
 function corsHeaders(env: Env): Record<string, string> {
-  return {
-    "access-control-allow-origin": env.SITE_URL,
-    "access-control-max-age": "86400",
-  };
+  // CORS is optional for server-side callers. Fail closed for a missing
+  // or malformed binding instead of reflecting credentials, paths or '*'.
+  if (!env.SITE_URL || !/^https?:\/\/[^/?#@\s]+\/?$/i.test(env.SITE_URL)) return {};
+  try {
+    const site = new URL(env.SITE_URL);
+    if (site.hostname.includes("*") || site.pathname !== "/") return {};
+    return {
+      "access-control-allow-origin": site.origin,
+      "access-control-max-age": "86400",
+    };
+  } catch {
+    return {};
+  }
 }
 
 function jsonResponse(env: Env, payload: unknown, status = 200): Response {
