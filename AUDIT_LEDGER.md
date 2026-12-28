@@ -9,7 +9,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 ### Wave 1 · Subtract first
 
 - [x] **#4** Dead code, zombie exports and orphan artifacts · GREEN
-- [ ] **#13** Bundle, dependency and supply-chain bloat · GREEN
+- [x] **#13** Bundle, dependency and supply-chain bloat · GREEN
 
 ### Wave 2 · Trust and architectural boundaries
 
@@ -175,3 +175,9 @@ The new release command test rejected both unlocked invocations in 0.30 s. The n
 Before editing source, size-limit rejected the configured bundle by 519,718 bytes. Direct Zod builders preserve the validator and schema behavior and retain just one locale. The configured output fell to 387,625 bytes raw (59.2% smaller) and 80,277 gzip (49.4% smaller). Five raw byte budgets allow approximately 10% growth above measured outputs, rounded up to whole decimal kB. CI checks the actual bundle after esbuild. The separate WASM artifact is excluded from the JavaScript numbers.
 
 Clean locked installation and size checks passed in 0.17 s for the check alone. All five public entry declarations matched. Plugin typechecks, 448 Vitest tests, WASM smoke tests, 34 workerd tests and both production npm audits passed. Reviewed the diff for schema defaults, asynchronous loading and errors. Only import binding selection changed in application code. Retained the runtime Zod declaration so the existing production advisory check continues to cover the shipped validator.
+
+### Phase D · Dependency and import gates
+
+[1177](https://github.com/schiste/Aexeo/pull/1177), [1178](https://github.com/schiste/Aexeo/pull/1178) and [1179](https://github.com/schiste/Aexeo/pull/1179) landed on main. Knip runs the dependency check in the integration job because binary resolution needs both package installations. Only root Playwright is explicitly excluded, based on the Rust loader above. The separate static job runs restricted imports and existing unused checks. Probes caught an undeclared package, unused dependency, aggregate Zod import and unused JS import. Clean runs took 1.26 s for dependencies and 1.00 s for the static job command with installed packages and no competing builds. Concurrent builds increased wall times above 2 s. Two unrelated nonblocking array constructor warnings remain at E/src/inventory.ts:148,173.
+
+Reviewed job permissions, package boundaries and runtime error paths. Both npm production audits were clean. Full GitHub validation for the patched revision was still pending when this entry was written. Earlier runs with the old serde_json failed the RustSec check. No advisory was suppressed.

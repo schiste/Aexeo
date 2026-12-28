@@ -1,0 +1,19 @@
+{
+  "overrides": [
+    { "files": ["**/*.js", "**/*.mjs"], "rules": { "no-unused-vars": "error" } }
+  ],
+  "rules": {
+    "no-restricted-imports": ["error", {
+      "paths": [
+        { "name": "zod", "importNames": ["z"], "message": "Import individual schema builders so unused locales can be removed." },
+        { "name": "lodash", "message": "Use native helpers or a specific module." },
+        { "name": "moment", "message": "Use native date formatting." },
+        { "name": "axios", "message": "Use fetch." },
+        { "name": "uuid", "message": "Use crypto.randomUUID for random IDs." },
+        { "name": "rimraf", "message": "Use node:fs rm in Node tooling." },
+        { "name": "glob", "message": "Use node:fs glob in compatible Node runtimes." },
+        { "name": "aws-sdk", "message": "Use the individual service client." }
+      ]
+    }]
+  }
+}
