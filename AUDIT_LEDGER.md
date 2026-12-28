@@ -165,3 +165,7 @@ The [earlier validation job](https://github.com/schiste/Aexeo/actions/runs/52406
 ### Phase C · Rust dependencies
 
 Disabled unused Clap derive macros and gated base64 with net. Only clap_derive and heck left the lockfile. Updated serde_json to 1.0.157 and pin-project-lite to 0.2.19 without unrelated upgrades. Cargo audit 0.22.2 scanned 212 dependencies against 1,698 RustSec advisories with no findings. The locked graph gate passed in 0.57 s. Rustfmt, 1,977 workspace tests, all five isolated crate checks, CLI help comparison and the patched WASM smoke suite passed. Verified no exported type or feature default changed. The patched WASM measured 4,601,167 bytes, up from 4,590,845. The smaller build graph does not imply a smaller binary.
+
+### Phases B–D · Release builds
+
+The new release command test rejected both unlocked invocations in 0.30 s. The native script now builds just aexeo-cli and stages from the selected Cargo target directory. Both scripts pass --locked. All 20 release gate tests passed. Verified native Linux staging and checksum, CLI help with the same executable name, and both WASM builds. Review confirmed the only staged help difference was Clap displaying the platform-specific executable filename. No target checks, checksums, smoke tests or published paths were removed.

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -227,6 +228,22 @@ class SyntaxReleaseTests(unittest.TestCase):
 
 
 class PinTests(unittest.TestCase):
+    def test_release_builds_lock_and_select_shipped_crates(self):
+        for path, crate in (
+            ("scripts/build_internal_release.sh", "aexeo-cli"),
+            ("packages/aexeo-emdash/scripts/build-wasm.sh", "aexeo-emdash-bridge"),
+        ):
+            with self.subTest(path=path):
+                script = (ROOT / path).read_text().replace("\\\n", " ")
+                builds = re.findall(r"(?m)^\s*cargo build (.+)$", script)
+                self.assertEqual(len(builds), 1)
+                args = shlex.split(builds[0])
+                self.assertIn("--locked", args)
+                self.assertIn("--release", args)
+                self.assertNotIn("--workspace", args)
+                self.assertEqual([args[i + 1] for i, a in enumerate(args)
+                                  if a in ("-p", "--package")], [crate])
+
     def test_release_builds_arm64_on_supported_macos_runner(self):
         workflow = WORKFLOWS[1].read_text()
         self.assertRegex(workflow, r"(?m)^\s*- runner: macos-15\s*\n\s*target: darwin-arm64\s*$")

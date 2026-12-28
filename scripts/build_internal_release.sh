@@ -84,11 +84,11 @@ fi
 # ci.yml succeeded on main for the tagged commit. Re-running the gate per release matrix job would add minutes
 # of extra dependency installs on every runner without producing any
 # additional signal.
-cargo build --release
+cargo build --locked --release -p aexeo-cli
 
 mkdir -p dist
 OUT_BIN="dist/aexeo-cli-$TARGET"
-cp target/release/aexeo-cli "$OUT_BIN"
+cp "${CARGO_TARGET_DIR:-target}/release/aexeo-cli" "$OUT_BIN"
 shasum -a 256 "$OUT_BIN" > "$OUT_BIN.sha256"
 
 # Smoke test the produced binary so a broken build never reaches a release.
