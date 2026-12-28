@@ -109,3 +109,11 @@ On a2c5221, TypeScript unused checks caught all four imports. Knip 6.59.0 found 
 ### #4 Phase C · Batch 1
 
 Enabled both unused checks in the plugin compiler configuration and removed four import specifiers. Source and test typechecks passed, as did 447 Vitest tests and 1,977 Rust workspace tests with local test servers allowed. All five public entry declaration hashes match the baseline. Diff review found no runtime control flow, error handling or contract changes. The version sync script rewrites the worker version during typecheck. That unrelated generated change was reverted.
+
+### #4 Phase A addendum · Feature-specific finding
+
+The isolated WASM build exposed an unused crate-private re-export at `crates/aexeo-core/src/site.rs:17` and helper at `crates/aexeo-core/src/site/parser.rs:246`. The only caller is `runtime/graph.rs:37`, gated by `crates/aexeo-core/src/lib.rs:53`. Removing the helper breaks crawling. Match the caller's net feature on both definitions and reject future dead code or unused imports in isolated builds.
+
+### #4 Phase B–D · Batch 2
+
+With dead code and unused imports denied in the core manifest, the no-default-features check failed at both addendum locations. Matching the runtime feature cleared both errors. The isolated check took 0.80 s warm, with compilation and lock contention taking longer. Rustfmt, 1,977 workspace tests, release WASM, plugin WASM smoke tests, bridge declaration comparison and 34 workerd tests passed. Review confirmed the helper is crate-private and the network-enabled path is unchanged.

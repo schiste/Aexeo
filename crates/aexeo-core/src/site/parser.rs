@@ -243,6 +243,7 @@ fn capture_links(markup: &str, lines: &LineIndex) -> Vec<Link> {
 /// Routes of the root-relative links the audit reads from a page, exactly as
 /// [`build_page_from_source`] targets them for the broken-link rule. A crawl
 /// enqueues these too, so it never reports a link broken without requesting it.
+#[cfg(feature = "net")]
 pub(crate) fn audited_link_targets(raw: &str) -> Vec<String> {
     scan_anchors(&mask_non_markup(raw))
         .into_iter()
