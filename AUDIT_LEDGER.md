@@ -218,3 +218,7 @@ Both authenticated commands validate the key before reading private files. Twelv
 ### Phase C · Release and corpus diagnostics
 
 Four failing privacy cases now pass. GitHub API failures retain the exit status. Corpus and SciFact failures use one-based positions without exposing identifiers. Checked success payloads, nonzero exits and subprocess handling in the diff. All 24 release, 33 content evaluator and six SciFact-related tests passed, including offline archive checks. Ruff passed.
+
+### Phase C · CLI configuration
+
+Command-specific readers preserve non-Unicode paths, per-field overrides and optional paired authorization. Blank paths and malformed credentials now fail without exposing values. Verified all 613 CLI tests and rustfmt. Reviewed every path alias guard, atomic write and propagated runtime error. Four source findings remain.
