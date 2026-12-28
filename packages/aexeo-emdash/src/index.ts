@@ -34,9 +34,8 @@ import { PACKAGE_VERSION } from "./version.js";
 //   import { createPlugin } from "@aeptus/aexeo-emdash/configured";
 //   plugins.push(createPlugin(<options>));
 //
-// adminEntry is omitted because the plugin's admin pages are rendered
-// server-side via Block Kit (returned from the route handler), not
-// client-side React components.
+// The configured plugin registers its React pages through adminEntry.
+// The host still uses Block Kit for routes without a React page.
 export interface ConfiguredPluginDescriptor {
   id: string;
   version: string;

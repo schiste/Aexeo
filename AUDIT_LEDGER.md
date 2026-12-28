@@ -121,3 +121,7 @@ With dead code and unused imports denied in the core manifest, the no-default-fe
 ### #4 Phase C · Batch 3
 
 Removed the two unused Python imports and the build script import. The legacy WASM fixture now copies its source before deleting the deliberately absent coverage field. This preserves the original and the negative assertion. Ruff F401, Oxlint, all 40 Jev tests with the real CLI, the plugin bundle, WASM smoke tests and 20-process startup check passed. The diff changes no error or async behavior.
+
+### #4 Phase C · Batch 4
+
+Enabled worker unused checks and removed the unconsumed local score alias. The bridge binding and plugin scoring stay intact. Added regression tests for default permissions after sidecar configuration and the historical five-pillar order. Corrected the misleading admin entry comment. Worker and plugin typechecks, 36 host tests, 34 workerd tests and public declaration and bundle comparisons passed. No route, asynchronous initialization or exception behavior changed.
