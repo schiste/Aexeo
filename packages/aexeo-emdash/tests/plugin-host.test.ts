@@ -12,7 +12,8 @@ import {
   type CustomBlockMappings,
   type EmdashContentItem,
 } from "../src/adapter.js";
-import { buildAllowedHosts, buildCapabilities } from "../src/plugin.js";
+import { LAYERS_ORDERED } from "../src/types.js";
+import { buildAllowedHosts, buildCapabilities, capabilities } from "../src/plugin.js";
 import { aexeoPlugin } from "../src/index.js";
 
 let host: PluginRuntimeTestHost | undefined;
@@ -501,6 +502,18 @@ describe("EmDash content adaptation", () => {
       "network:request",
     ]);
     expect(buildAllowedHosts("evaluator.test")).toEqual(["evaluator.test"]);
+    // Configuring a sidecar must not widen the legacy default permissions.
+    expect(capabilities).toEqual(["content:read"]);
+  });
+
+  it("preserves the five-pillar display order used by existing hosts", () => {
+    expect(LAYERS_ORDERED).toEqual([
+      "retrievability",
+      "citability",
+      "absorbability",
+      "entity_legitimacy",
+      "accessibility",
+    ]);
   });
 
   it("maps declared custom block fields and rejects partial mappings", () => {
