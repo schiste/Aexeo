@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
 
+#[cfg(feature = "net")]
 pub(crate) use parser::audited_link_targets;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
