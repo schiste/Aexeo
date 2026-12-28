@@ -2,9 +2,9 @@
 """Explicitly send bounded claim/source pairs for review; labels are never sent."""
 import argparse
 import json
+from env import require_api_key
 from json_input import loads as strict_json
 import math
-import os
 from pathlib import Path
 import sys
 import urllib.error
@@ -56,9 +56,7 @@ def main():
     parser.add_argument("--max-cases", required=True, type=int)
     parser.add_argument("--unlabeled", action="store_true", help="Review claims without benchmark labels")
     args = parser.parse_args()
-    key = os.environ.get("TYPESAFE_API_KEY")
-    if not key:
-        parser.error("TYPESAFE_API_KEY is required")
+    key = require_api_key(parser)
     try:
         examples = strict_json(args.examples.read_text(encoding="utf-8"))
         result = run_cases(examples, args.model, args.minimum_probability, args.max_cases, key, require_labels=not args.unlabeled)

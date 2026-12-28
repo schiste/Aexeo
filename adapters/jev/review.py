@@ -2,9 +2,9 @@
 """Create an Aexeo evidence review using an explicitly invoked Jev request."""
 import argparse
 import json
+from env import require_api_key
 from json_input import loads as strict_json
 import math
-import os
 from pathlib import Path
 import sys
 import urllib.error
@@ -104,9 +104,7 @@ def main():
     if not math.isfinite(args.minimum_probability) or not 0 <= args.minimum_probability <= 1:
         parser.error("minimum probability must be between 0 and 1")
     validate_source_assessment(parser, args)
-    key = os.environ.get("TYPESAFE_API_KEY")
-    if not key:
-        parser.error("TYPESAFE_API_KEY is required")
+    key = require_api_key(parser)
     try:
         with args.source.open(encoding="utf-8", newline="") as source_file:
             source = source_file.read()
