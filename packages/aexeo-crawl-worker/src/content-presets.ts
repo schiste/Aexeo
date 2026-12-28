@@ -48,11 +48,23 @@ async function providerResults(provider: NonNullable<ContentPresetEnv["CONTENT_G
   return text;
 }
 
+// Only operator-facing messages built from known binding names and fixed text
+// may cross the worker boundary. Parser and bridge exceptions can contain data.
+export class PresetConfigurationError extends Error {}
+
+function bindingJson(raw: string, name: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch (cause) {
+    throw new PresetConfigurationError(`${name} must be valid JSON`, { cause });
+  }
+}
+
 function stringMap(raw: string | undefined, name: string): Record<string, string> {
   if (!raw) return {};
-  const value: unknown = JSON.parse(raw);
+  const value = bindingJson(raw, name);
   if (typeof value !== "object" || value === null || Array.isArray(value) || Object.values(value).some((item) => typeof item !== "string")) {
-    throw new Error(`${name} must be a JSON object with string values`);
+    throw new PresetConfigurationError(`${name} must be a JSON object with string values`);
   }
   return value as Record<string, string>;
 }
@@ -67,17 +79,19 @@ export async function contentPresetFindings(
 ): Promise<unknown[]> {
   const byCollection = stringMap(env.CONTENT_PRESET_BY_COLLECTION_JSON, "CONTENT_PRESET_BY_COLLECTION_JSON");
   const byLocale = stringMap(env.CONTENT_PRESET_BY_LOCALE_JSON, "CONTENT_PRESET_BY_LOCALE_JSON");
-  const nestedRaw: unknown = env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON ? JSON.parse(env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON) : {};
+  const nestedRaw = env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON
+    ? bindingJson(env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON, "CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON")
+    : {};
   if (typeof nestedRaw !== "object" || nestedRaw === null || Array.isArray(nestedRaw) ||
       Object.values(nestedRaw).some((locales) => typeof locales !== "object" || locales === null || Array.isArray(locales) || Object.values(locales).some((value) => typeof value !== "string"))) {
-    throw new Error("CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON must be an object of locale maps with string values");
+    throw new PresetConfigurationError("CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON must be an object of locale maps with string values");
   }
   const byCollectionLocale = nestedRaw as Record<string, Record<string, string>>;
   const sources = stringMap(env.CONTENT_PRESET_SOURCES_JSON, "CONTENT_PRESET_SOURCES_JSON");
   const evidence = env.CONTENT_EVIDENCE_SOURCES_JSON === undefined ? undefined : stringMap(env.CONTENT_EVIDENCE_SOURCES_JSON, "CONTENT_EVIDENCE_SOURCES_JSON");
   const needsCollections = Object.keys(byCollection).length > 0 || Object.keys(byCollectionLocale).length > 0;
   if (needsCollections && (!Array.isArray(collections) || collections.length !== documents.length || collections.some((item) => typeof item !== "string"))) {
-    throw new Error("collection names are required for every document when collection presets are configured");
+    throw new PresetConfigurationError("collection names are required for every document when collection presets are configured");
   }
   const findings: unknown[] = [];
   const selection = { ...(env.CONTENT_PRESET === undefined ? {} : { name: env.CONTENT_PRESET }), byCollection, byLocale, byCollectionLocale };
@@ -94,7 +108,7 @@ export async function contentPresetFindings(
       const selected = selectContentPreset(selection, collection, locale);
       if (counts) counts[selected.source]++;
       const name = selected.name;
-      if (name === "" && selected.source !== "fallback") throw new Error("empty selected preset name");
+      if (name === "" && selected.source !== "fallback") throw new PresetConfigurationError("empty selected preset name");
       if (!name) continue;
       const documentJson = JSON.stringify(document);
       type Report = {
@@ -137,7 +151,7 @@ export async function contentPresetFindings(
       }
       const locations = new Map((report.source_locations ?? []).map((location) => [`${location.gate_id}:${location.finding_index}`, location]));
       for (const gate of report.gates) {
-        if (gate.status === "not_checked" && assessments === undefined) throw new Error(`content preset incomplete: ${gate.gate_id}: ${gate.reason}`);
+        if (gate.status === "not_checked" && assessments === undefined) throw new PresetConfigurationError("content preset incomplete");
         findings.push(...gate.findings.map((finding, index) => {
           if (assessments === undefined) return finding; // Keep the legacy response shape.
           if (typeof finding !== "object" || finding === null || Array.isArray(finding)) throw new Error("invalid content finding");

@@ -401,3 +401,32 @@ min_stddev_words=2
     } finally { await harness.close(); }
   });
 });
+
+describe("private worker bindings", () => {
+  for (const [site, origin] of [
+    ["https://example.test/", "https://example.test"],
+    ["https://private-user@example.test/path", null],
+    ["*", null],
+  ]) {
+    it(`only exposes a valid site origin and safe configuration errors (${site})`, async () => {
+      const harness = createTestHarness({ workers: [{ config: {
+        name: "private-vars", main: fileURLToPath(new URL("../src/worker.ts", import.meta.url)), compatibility_date: "2026-10-01",
+        vars: { SITE_URL: site, EVAL_TOKEN: TOKEN, CONTENT_PRESET_BY_LOCALE_JSON: "private-sentinel" },
+      } }] });
+      try {
+        await harness.listen();
+        const worker = harness.getWorker("private-vars");
+        const response = await post(worker, JSON.stringify({ documents: [] }));
+        assert.equal(response.status, 500);
+        const { error } = await response.json();
+        assert.doesNotMatch(error, /private-sentinel/);
+        assert.match(error, /CONTENT_PRESET_BY_LOCALE_JSON must be valid JSON/);
+        const options = await worker.fetch("https://worker.test/evaluate", { method: "OPTIONS" });
+        assert.equal(options.status, 204);
+        for (const result of [options, response]) {
+          assert.equal(result.headers.get("access-control-allow-origin"), origin);
+        }
+      } finally { await harness.close(); }
+    });
+  }
+});
