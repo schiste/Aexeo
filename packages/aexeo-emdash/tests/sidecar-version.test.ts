@@ -40,10 +40,40 @@ describe("sidecar version check", () => {
   });
 
   it.each([
+    ["an invalid version header", "private-draft", true],
     ["a worker that predates the header", null, true],
     ["a host that exposes no headers", null, false],
   ])("warns for %s", async (_name, version, withHeaders) => {
     const { warnings } = await run(version, withHeaders);
     expect(warnings[0]).toContain("unknown");
+    expect(warnings[0]).not.toContain("private-draft");
+  });
+});
+
+describe("sidecar diagnostics", () => {
+  const config = { url: "https://evaluator.test", authToken: "private-draft" };
+  const failed = async (): Promise<never> => { throw new Error(config.authToken); };
+
+  it("keeps a safe failure category without storing transport or parser input", async () => {
+    const network = await evaluateViaSidecar({ fetch: failed }, config, []);
+    const unreadable = await evaluateViaSidecar({
+      fetch: async () => ({ status: 200, ok: true, text: failed }),
+    }, config, []);
+    const invalid = await evaluateViaSidecar({
+      fetch: async () => ({ status: 200, ok: true, text: async () => config.authToken }),
+    }, config, []);
+    expect(network).toMatchObject({ ok: false, reason: "network_error" });
+    for (const result of [unreadable, invalid]) {
+      expect(result).toMatchObject({ ok: false, reason: "invalid_response" });
+    }
+    expect(JSON.stringify([network, unreadable, invalid])).not.toContain(config.authToken);
+  });
+
+  it("retains HTTP status without copying a worker error body", async () => {
+    const result = await evaluateViaSidecar({
+      fetch: async () => ({ status: 500, ok: false, text: async () => config.authToken }),
+    }, config, []);
+    expect(result).toMatchObject({ ok: false, reason: "server_error", detail: expect.stringContaining("500") });
+    expect(JSON.stringify(result)).not.toContain(config.authToken);
   });
 });

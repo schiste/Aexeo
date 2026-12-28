@@ -13,6 +13,13 @@ const report: ContentReport = { preset: "custom", input_id: "/test", applied_fix
 const externalReport: ContentReport = { ...report, gates: [{ ...report.gates[0]!, gate_id: "external", required_capability: "extension" as const, status: "not_checked", findings: [], reason: "extension unavailable" }] };
 
 describe("configured content preset", () => {
+  it("keeps private draft text out of preset error details", async () => {
+    const evaluate = async (): Promise<never> => { throw new Error("private-draft"); };
+    const result = await withContentPreset(base, { name: "article" }, evaluate)([doc]);
+    expect(result).toMatchObject({ ok: false, reason: "content_preset_error" });
+    expect(JSON.stringify(result)).not.toContain("private-draft");
+  });
+
   it("adds findings without replacing the existing evaluator", async () => {
     const result = await withContentPreset(base, { name: "custom" }, async () => report)([doc]);
     expect(result.ok && result.findings[0]).toMatchObject({ rule_id: "heading", aexeo_origin: "content_preset" });

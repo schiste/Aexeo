@@ -238,3 +238,7 @@ Four targeted tests failed before remediation. Captures mark both CF credentials
 ### Phase C · Host diagnostics
 
 Encrypted setting read failures no longer concatenate host messages. Admin and evaluation logs use fixed context and bounded categories. Two sentinel tests failed before remediation and passed with 146 other focused cases. Both plugin typechecks passed. Reviewed save ordering, stale-result checks, legacy token reads and encrypted writes.
+
+### Phase C · Stored evaluator details
+
+Four initial sentinel failures now pass. Network and content failures retain the status or reason with stable guidance, without copying response bodies, collection names or parser messages into editor details. Version log fields accept numeric releases. Both typechecks and 146 focused tests passed. Reviewed response shapes and telemetry cleanup on early returns.
