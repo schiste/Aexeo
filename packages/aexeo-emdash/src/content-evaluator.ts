@@ -131,7 +131,9 @@ export function withContentPreset(
         const attested = collection !== undefined && collectionListStructureAttested(preset.listStructureCompleteByCollection, collection);
         const document = attested ? { ...originalDocument, list_structure_complete: true } : originalDocument;
         if (preset.collections !== undefined) {
-          if (collection === undefined) throw new Error("collection is required for a scoped content preset");
+          if (collection === undefined) {
+            return { ok: false, reason: "content_preset_error", detail: "collection is required for a scoped content preset" };
+          }
           if (!preset.collections.includes(collection)) {
             assessments[document.route] = { status: "not_configured", reason: "collection_excluded" };
             continue;
@@ -140,7 +142,7 @@ export function withContentPreset(
         const selected = selectContentPreset(preset, collection, document.lang);
         if (selectionCounts) selectionCounts[selected.source]++;
         const name = selected.name;
-        if (!name) throw new Error(`empty preset name for collection ${collection}`);
+        if (!name) return { ok: false, reason: "content_preset_error", detail: "empty preset name for collection" };
         // Inspect the resolved gates before sending private content to a host.
         // A configured provider replaces static snapshots. Never fall back to
         // another document's evidence when the provider is unavailable.
@@ -280,8 +282,8 @@ export function withContentPreset(
       }
       selectionStatus = "success";
       return { ok: true, findings, assessments, ...(preset.autoAuditFragments === true ? { fragments } : {}) };
-    } catch (error) {
-      return { ok: false, reason: "content_preset_error", detail: error instanceof Error ? error.message : String(error) };
+    } catch {
+      return { ok: false, reason: "content_preset_error", detail: "The content preset could not be evaluated. Check its configuration." };
     } finally {
       if (selectionCounts && onPresetSelectionTelemetry) emitTelemetry(onPresetSelectionTelemetry, { counts: selectionCounts, status: selectionStatus });
     }
