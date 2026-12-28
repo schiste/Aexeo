@@ -31,7 +31,7 @@ def convert(claims, corpus):
     examples = []
     claim_ids = set()
     no_evidence = 0
-    for claim in claims:
+    for ordinal, claim in enumerate(claims, 1):
         claim_id = str(claim["id"])
         text = claim["claim"]
         evidence = claim["evidence"]
@@ -43,17 +43,17 @@ def convert(claims, corpus):
             continue
         for doc_id, rationales in sorted(evidence.items()):
             if doc_id not in documents or not isinstance(rationales, list) or not rationales:
-                raise ValueError(f"missing document or rationale for {claim_id}:{doc_id}")
+                raise ValueError(f"missing document or rationale for claim {ordinal}")
             abstract = documents[doc_id]
             for index, rationale in enumerate(rationales):
                 label = rationale["label"]
                 sentences = rationale["sentences"]
                 if (label not in LABELS or not isinstance(sentences, list) or not sentences
                         or any(isinstance(n, bool) or not isinstance(n, int) or n < 0 or n >= len(abstract) for n in sentences)):
-                    raise ValueError(f"invalid rationale for {claim_id}:{doc_id}:{index}")
+                    raise ValueError(f"invalid rationale for claim {ordinal}, rationale {index + 1}")
                 source = "\n".join(abstract[n] for n in sentences)
                 if not source.strip():
-                    raise ValueError(f"empty rationale for {claim_id}:{doc_id}:{index}")
+                    raise ValueError(f"empty rationale for claim {ordinal}, rationale {index + 1}")
                 examples.append({"id": f"scifact:{claim_id}:{doc_id}:{index}", "claim": text,
                                  "source_text": source, "label": LABELS[label],
                                  "dataset": "SciFact", "document_id": doc_id, "claim_id": claim_id})

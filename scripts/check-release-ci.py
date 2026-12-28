@@ -27,11 +27,12 @@ def fetch_runs(repo, sha):
             "-f", f"branch={BRANCH}",
             "-F", "per_page=100",
         ],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
         text=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"gh api exited {result.returncode}: {result.stderr.strip()}")
+        raise RuntimeError(f"gh api exited {result.returncode}")
     return json.loads(result.stdout)["workflow_runs"]
 
 

@@ -549,7 +549,7 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
         resolved_policy_hash = policy_hash(resolved_policy)
         resolved_typed_hash = typed_policy_hash(resolved_policy)
         review_metrics = aggregate_review_events(corpus, split, review_log, resolved_typed_hash) if review_log is not None else None
-        for item in examples:
+        for ordinal, item in enumerate(examples, 1):
             item_arguments = example_arguments(arguments, corpus, item, directory)
             expected_evidence = evidence_hash(corpus, item)
             if "extension_results" in item:
@@ -560,7 +560,7 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
             result = subprocess.run(item_arguments, input=item["text"], text=True, capture_output=True, check=False)
             durations.append((time.perf_counter() - started) * 1000)
             if result.returncode not in (0, 1, 2):
-                raise ValueError(f"CLI failed for {item['id']}: exit {result.returncode}")
+                raise ValueError(f"CLI failed for {split} example {ordinal}: exit {result.returncode}")
             report = json.loads(result.stdout)
             check_projection(report, projection)
             check_input_format(report, corpus)
@@ -586,7 +586,7 @@ def evaluate(binary, corpus, split, review_log=None, reject_normalized_overlap=F
                 report_has_input = False
             gates = [gate for gate in report["gates"] if gate["gate_id"] == corpus["gate_id"]]
             if len(gates) != 1 or gates[0]["status"] not in {"passed", "failed", "not_checked"}:
-                raise ValueError(f"missing or invalid gate for {item['id']}")
+                raise ValueError(f"missing or invalid gate for {split} example {ordinal}")
             actual, expected = gates[0]["status"], item["expected"]
             record_result(counts, actual, expected)
             bound_review = item.get("review_status") == "reviewed" and review_is_bound(item, projection, corpus, evidence_hash(corpus, item))

@@ -39,7 +39,7 @@ class ReleaseGuardTests(unittest.TestCase):
             payload = Path(tmp) / "payload.json"
             payload.write_text(gh_stdout if gh_stdout is not None else json.dumps({"workflow_runs": runs}))
             gh = Path(tmp) / "gh"
-            gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args_log}"\ncat "{payload}"\nexit {gh_exit}\n')
+            gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args_log}"\ncat "{payload}"\necho private-gh-detail >&2\nexit {gh_exit}\n')
             gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
             result = subprocess.run(
                 [sys.executable, str(GUARD), "--repo", "o/r", "--sha", SHA],
@@ -82,6 +82,11 @@ class ReleaseGuardTests(unittest.TestCase):
         for other in ({"head_sha": "b" * 40}, {"event": "pull_request"}, {"head_branch": "feature"}):
             self.assert_refused(self.guard([run(**other)]), "no ci.yml push run")
 
+    def test_gh_failure_keeps_diagnostics_private(self):
+        result = self.guard(gh_exit=3)
+        self.assert_refused(result, "gh api exited 3")
+        self.assertNotIn("private-gh-detail", result.stderr)
+
     def test_query_failures_fail_closed(self):
         self.assert_refused(self.guard([run()], gh_exit=1), "could not determine")
         self.assert_refused(self.guard(gh_stdout="not json"), "could not determine")
@@ -120,6 +125,41 @@ curl() {
                         self.assertIn("https://example.invalid", result.stdout)
                         self.assertEqual("@-" in result.stdout.splitlines(), bool(token))
                         self.assertEqual(result.stderr, "Authorization: Bearer stand-in\n" if token else "")
+
+
+class DiagnosticPrivacyTests(unittest.TestCase):
+    def assert_private_failure(self, *args, reason):
+        result = subprocess.run([sys.executable, *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertNotIn("private-", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_import_diagnostics_omit_claim_and_document_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            claims, corpus = Path(tmp) / "claims", Path(tmp) / "corpus"
+            claims.write_text(json.dumps({"id": "private-claim", "claim": "text",
+                                          "evidence": {"private-document": []}}))
+            corpus.write_text("")
+            self.assert_private_failure(ROOT / "adapters/jev/import_scifact.py", claims, corpus,
+                                        reason="missing document or rationale")
+
+    def test_evaluation_diagnostics_omit_example_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus, cli = Path(tmp) / "corpus", Path(tmp) / "cli"
+            corpus.write_text(json.dumps({"version": 1, "preset": "x", "gate_id": "g", "examples": [
+                {"id": "private-example", "split": "holdout", "text": "draft", "expected": "passed"},
+            ]}))
+            for code, reason in [(3, "CLI failed"), (0, "missing or invalid gate")]:
+                with self.subTest(code=code):
+                    cli.write_text(
+                        '#!/bin/sh\n'
+                        'echo \'{"gates":[]}\'\n'
+                        f'if [ "$2" = "-" ]; then exit {code}; fi\n'
+                    )
+                    cli.chmod(0o700)
+                    self.assert_private_failure(ROOT / "scripts/evaluate-content-gates.py", corpus,
+                                                "--binary", cli, reason=reason)
 
 
 class SyntaxReleaseTests(unittest.TestCase):
