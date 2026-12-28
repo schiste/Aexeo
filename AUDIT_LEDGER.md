@@ -206,3 +206,7 @@ Here and below each new audit uses its named base revision. C/ denotes crates/ae
 ### Phase B · Secret checks
 
 The source check reported six Rust, two TypeScript and two Python reads plus four interpolated installer headers in 0.25 s. Activate this check in CI once those batches land. Pinned Gitleaks detected a temporary synthetic key and passed the clean 9.15 MB snapshot in 1.38 s. The public bundle check rejected a synthetic private Vite name and passed the real descriptor and admin build in 0.05 s. The descriptor legitimately declares the EVAL_TOKEN setting label. Added local ignore patterns, keeping example templates trackable. Verified Python compilation, Ruff, both ignore cases, the archive checksum and 20 release tests. Reviewed the diff for unchanged runtime contracts and redacted output.
+
+### Phase C · Installer credentials
+
+Both standalone installers now pass the bearer header over curl standard input, clear its environment copy and refuse whitespace or control characters. The 16-case test failed in 12 cases before the change and passed afterwards. Both shell syntax checks and all 21 release tests passed. Reviewed anonymous and authenticated JSON and binary requests for preserved arguments, output paths and error propagation. Source findings fell from 14 to 10.

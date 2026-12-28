@@ -33,37 +33,24 @@ RUN_SMOKE_TEST=1
 RELEASE_TAG=""
 RELEASE_REPO="${AEXEO_RELEASE_REPO:-schiste/Aexeo}"
 
-curl_json() {
-    url="$1"
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        curl -fsSL \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "$url"
-    else
-        curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "$url"
+github_curl() {
+    if [ -z "${GITHUB_TOKEN:-}" ]; then
+        curl -fsSL "$@"
+        return
     fi
+    case "$GITHUB_TOKEN" in
+        *[![:graph:]]*) echo "Invalid GITHUB_TOKEN" >&2; return 2 ;;
+    esac
+    # Keep the header off the process command line and out of curl's environment.
+    printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | GITHUB_TOKEN= curl -fsSL -H @- "$@"
+}
+
+curl_json() {
+    github_curl -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$1"
 }
 
 download_asset_with_curl() {
-    output_path="$1"
-    asset_url="$2"
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        curl -fsSL \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" \
-            -o "$output_path" \
-            "$asset_url"
-    else
-        curl -fsSL \
-            -H "Accept: application/octet-stream" \
-            -o "$output_path" \
-            "$asset_url"
-    fi
+    github_curl -H "Accept: application/octet-stream" -o "$1" "$2"
 }
 
 while [ $# -gt 0 ]; do

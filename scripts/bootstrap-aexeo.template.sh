@@ -39,34 +39,24 @@ LOCK_FILE="$HERE/.aexeo-version.lock"
 err() { printf '%s\n' "$*" >&2; }
 die() { err "bootstrap-aexeo: $*"; exit 1; }
 
-curl_json() {
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        curl -fsSL \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$1"
-    else
-        curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            "$1"
+github_curl() {
+    if [ -z "${GITHUB_TOKEN:-}" ]; then
+        curl -fsSL "$@"
+        return
     fi
+    case "$GITHUB_TOKEN" in
+        *[![:graph:]]*) echo "Invalid GITHUB_TOKEN" >&2; return 2 ;;
+    esac
+    # Keep the header off the process command line and out of curl's environment.
+    printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | GITHUB_TOKEN= curl -fsSL -H @- "$@"
+}
+
+curl_json() {
+    github_curl -H "Accept: application/vnd.github+json" "$1"
 }
 
 download_asset() {
-    output_path="$1"
-    asset_url="$2"
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        curl -fsSL \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" \
-            -o "$output_path" \
-            "$asset_url"
-    else
-        curl -fsSL \
-            -H "Accept: application/octet-stream" \
-            -o "$output_path" \
-            "$asset_url"
-    fi
+    github_curl -H "Accept: application/octet-stream" -o "$1" "$2"
 }
 
 [ -f "$VERSION_FILE" ] || die "missing $VERSION_FILE; create it with a constraint like ^0.7"
