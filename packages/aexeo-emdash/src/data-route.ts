@@ -21,7 +21,6 @@ import {
   evaluateAndPersistAll,
   readAllDocuments,
   readAllStoredDocuments,
-  readFindings,
   readStoredFacts,
 } from "./plugin.js";
 import type { Finding } from "./types.js";

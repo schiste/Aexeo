@@ -20,9 +20,7 @@
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type {
-  FindingRow,
   FindingsPayload,
-  LayerBreakdown,
   RouteSummary,
 } from "../data-route.js";
 import {

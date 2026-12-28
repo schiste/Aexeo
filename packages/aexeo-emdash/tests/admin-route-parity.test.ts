@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { KvNamespace, SandboxCtx } from "../src/plugin.js";
 import type { BlockResponse } from "../src/findings-view.js";
-import type { Finding, SiteIntelligenceScore } from "../src/types.js";
+import type { Finding } from "../src/types.js";
 
 // Host-only dependencies the entrypoints pull in at module scope. Both
 // stubs are needed to import them from a plain Node test:
