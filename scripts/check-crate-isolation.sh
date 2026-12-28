@@ -24,6 +24,24 @@ set -eu
 
 prefix=${AEXEO_TIMINGS_SCOPE_PREFIX:-}
 
+# Workspace feature unification can hide network dependencies in the WASM
+# bridge. Inspect each resolved production graph separately, without compiling.
+cli_tree=$(cargo tree --locked -p aexeo-cli --edges normal --prefix none)
+bridge_tree=$(cargo tree --locked -p aexeo-emdash-bridge --features wasm \
+    --target wasm32-unknown-unknown --edges normal --prefix none)
+failed=0
+if printf '%s\n' "$cli_tree" | grep '^clap_derive '; then
+    echo "The CLI uses clap builders and does not need derive macros." >&2
+    failed=1
+fi
+if printf '%s\n' "$bridge_tree" | grep -E '^(base64|reqwest|tokio) '; then
+    echo "Keep network and Playwright dependencies out of the WASM bridge." >&2
+    failed=1
+fi
+if [ "$failed" -ne 0 ] || [ "${1:-}" = "--graph-only" ]; then
+    exit "$failed"
+fi
+
 # Read crate names out of the workspace manifest rather than hardcoding a list,
 # so a new member is covered the day it is added instead of the day someone
 # remembers.

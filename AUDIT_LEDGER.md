@@ -137,3 +137,31 @@ Batches [1171](https://github.com/schiste/Aexeo/pull/1171) through [1175](https:
 A disposable copy at 863c65d with only root dependencies installed passed the JavaScript gate in 1.08 s and Ruff in 0.03 s, excluding setup. Injecting an unused export into E/src/adapter.ts produced the expected location and a failing status. Removing it restored a pass. Nineteen release gate tests, documentation links and the repository quality command passed. The root lockfile adds only development tools and their dependencies. No runtime, public contract, control flow or error-handling changes in the gate batch.
 
 The original 15 candidates were removed. Four still-used bindings became private. The conditional helper remains available to native crawlers. Public and compatibility holds remain intentionally in place. No stylesheet rule runs because no package owns a stylesheet. Revisit this when introducing CSS. No repository letter-grade scale was found. Report measured results, remaining risks and CI status separately from any qualitative assessment.
+
+## Wave 1 · Audit #13
+
+### Phase A · Discovery at e3d0278
+
+The dead-code job passed in [1176](https://github.com/schiste/Aexeo/pull/1176). For this audit, E/ again denotes packages/aexeo-emdash/.
+
+| Location | Defect or exclusion | Risk and proposed action |
+| --- | --- | --- |
+| Cargo.toml:27, Cargo.lock:205,221,508 | Builder-only CLI at crates/aexeo-cli/src/cli.rs:3–10 pulls clap_derive and heck. | Avoid two compile-time dependencies. Remove the derive feature, regenerate only the affected lock entries and test CLI output. |
+| crates/aexeo-core/Cargo.toml:17,21 | base64 enters the bridge even though only runtime/playwright.rs:2–3 uses it. The runtime has a net feature guard at src/lib.rs:53. | Limit base64 to net. Compare CLI and wasm32 normal dependency trees. No claim about final binary savings. |
+| scripts/build_internal_release.sh:87–95, E/scripts/build-wasm.sh:65–70 | Whole-workspace native builds stage only the CLI. Both release build commands allow lock resolution. | Scope the native build to aexeo-cli and lock both builds. Preserve archive names, target checks and smoke tests. |
+| E/src/configured.ts:60,66–69,307–340 | The aggregate Zod import retains 64 locale modules. The 949,718-byte configured bundle compresses to 158,614 bytes with gzip. | Prefer static ESM property imports. A production-equivalent in-memory build measured 387,625 bytes and 80,277 gzip. All 150 generated schema parity cases matched. Keep the validator and avoid a new host peer requirement. |
+| E/scripts/build-bundle.mjs:157–264 | Five bundles lack enforced byte limits. The other raw sizes are index 18,761, admin 62,663, content 54,194 and sandbox 114,091. | Add size limits on actual build output. React and WASM already stay external. No heavy below-the-fold editor, chart, PDF or icon library found. |
+| package.json:8, knip.json:4–5 | Playwright appears unused to Knip but is required by embedded JS at crates/aexeo-core/src/runtime/playwright.rs:25. | Preserve it with a scoped exception. Check unused dependencies and restrict heavy imports. |
+| adapters/syntax/review.py:582–607, scripts/build-semantic-release.sh:24–31 | Optional spaCy is already lazy. Offline tests are distributed intentionally. | Retain model isolation and the archive inventory. No removable Python production dependency found. |
+
+### Phase B · Rust graph gate
+
+The new `sh scripts/check-crate-isolation.sh --graph-only` check detected both the unused CLI macro and WASM base64 edge in 0.38 s. It uses locked normal dependency trees including the actual bridge target and features.
+
+### Phase A addendum · Registry checks
+
+The [earlier validation job](https://github.com/schiste/Aexeo/actions/runs/52406982479/job/162109308294) failed the existing cargo-audit gate on Cargo.lock:1270 at e3d0278. serde_json 1.0.154 is affected by RUSTSEC-2026-0650, RUSTSEC-2026-0659 and RUSTSEC-2026-0649. Require 1.0.157 or newer for all four consuming crates. Cargo.lock:969 also pins yanked pin-project-lite 0.2.17. Update this transitive dependency to the non-yanked 0.2.19. Recheck fixtures, CLI output and the bridge.
+
+### Phase C · Rust dependencies
+
+Disabled unused Clap derive macros and gated base64 with net. Only clap_derive and heck left the lockfile. Updated serde_json to 1.0.157 and pin-project-lite to 0.2.19 without unrelated upgrades. Cargo audit 0.22.2 scanned 212 dependencies against 1,698 RustSec advisories with no findings. The locked graph gate passed in 0.57 s. Rustfmt, 1,977 workspace tests, all five isolated crate checks, CLI help comparison and the patched WASM smoke suite passed. Verified no exported type or feature default changed. The patched WASM measured 4,601,167 bytes, up from 4,590,845. The smaller build graph does not imply a smaller binary.
