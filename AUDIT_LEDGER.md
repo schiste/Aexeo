@@ -117,3 +117,7 @@ The isolated WASM build exposed an unused crate-private re-export at `crates/aex
 ### #4 Phase B–D · Batch 2
 
 With dead code and unused imports denied in the core manifest, the no-default-features check failed at both addendum locations. Matching the runtime feature cleared both errors. The isolated check took 0.80 s warm, with compilation and lock contention taking longer. Rustfmt, 1,977 workspace tests, release WASM, plugin WASM smoke tests, bridge declaration comparison and 34 workerd tests passed. Review confirmed the helper is crate-private and the network-enabled path is unchanged.
+
+### #4 Phase C · Batch 3
+
+Removed the two unused Python imports and the build script import. The legacy WASM fixture now copies its source before deleting the deliberately absent coverage field. This preserves the original and the negative assertion. Ruff F401, Oxlint, all 40 Jev tests with the real CLI, the plugin bundle, WASM smoke tests and 20-process startup check passed. The diff changes no error or async behavior.

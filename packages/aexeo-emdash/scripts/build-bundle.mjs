@@ -13,7 +13,7 @@
 // for the wasm-bindgen "bundler"-target glue that imports the raw .wasm
 // file as if it were a module.
 
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
