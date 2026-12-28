@@ -222,3 +222,7 @@ Four failing privacy cases now pass. GitHub API failures retain the exit status.
 ### Phase C · CLI configuration
 
 Command-specific readers preserve non-Unicode paths, per-field overrides and optional paired authorization. Blank paths and malformed credentials now fail without exposing values. Verified all 613 CLI tests and rustfmt. Reviewed every path alias guard, atomic write and propagated runtime error. Four source findings remain.
+
+### Phase C · Native runtime configuration
+
+Python discovery and Playwright probe paths now load from private configuration functions at operation startup. Inspected invocation timing and feature gates. No cached process state or changed path fallback. All 1,224 core tests, rustfmt and the repository quality check passed. Only two sandbox environment reads remain.

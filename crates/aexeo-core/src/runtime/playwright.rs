@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::egress::{CrawlEgress, FetchRefused};
 use super::http::{FetchResult, redact_sensitive_headers};
 use crate::config::RuntimeConfig;
+use crate::config::env::configured_playwright_executable;
 use crate::link_graph::redact_url;
 
 // Runners live in a private temp dir, so `playwright` is resolved from the
@@ -554,10 +555,6 @@ fn private_runner_dir() -> Result<PathBuf> {
         "could not create a playwright runner dir in {}",
         parent.display()
     )
-}
-
-fn configured_playwright_executable() -> Option<PathBuf> {
-    std::env::var_os("AEXEO_PLAYWRIGHT_EXECUTABLE").map(PathBuf::from)
 }
 
 fn encode_spec(spec: &PlaywrightSpec<'_>) -> Result<String> {

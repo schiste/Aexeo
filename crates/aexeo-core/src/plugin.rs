@@ -49,14 +49,6 @@ fn resolve_module_file(module_name: &str, search_roots: &[PathBuf]) -> Result<Pa
     )
 }
 
-fn current_search_roots() -> Vec<PathBuf> {
-    let mut roots = vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))];
-    if let Some(paths) = std::env::var_os("PYTHONPATH") {
-        roots.extend(std::env::split_paths(&paths));
-    }
-    roots
-}
-
 fn extract_assignment_value(raw: &str, name: &str) -> Option<String> {
     let marker = format!("{} =", name);
     let start = raw.find(&marker)? + marker.len();
@@ -171,7 +163,7 @@ fn validate_module_file(module_name: &str, path: &Path) -> Result<PluginManifest
 }
 
 pub fn validate_python_plugin_module(module_name: &str) -> Result<PluginManifestCheck> {
-    let roots = current_search_roots();
+    let roots = crate::config::env::python_search_roots();
     let path = resolve_module_file(module_name, &roots)?;
     validate_module_file(module_name, &path)
 }
