@@ -344,7 +344,7 @@ export async function readAllFindings(kv: KvNamespace): Promise<FindingRow[]> {
   return (await readFindingsSnapshot(kv)).findings;
 }
 
-export function severityFirst(a: Finding, b: Finding): number {
+function severityFirst(a: Finding, b: Finding): number {
   const rank = (severity: string) => (severity === "error" ? 0 : 1);
   const diff = rank(a.severity) - rank(b.severity);
   if (diff !== 0) {
@@ -353,7 +353,7 @@ export function severityFirst(a: Finding, b: Finding): number {
   return a.rule_id.localeCompare(b.rule_id);
 }
 
-export function uniqueRoutes(rows: FindingRow[]): string[] {
+function uniqueRoutes(rows: FindingRow[]): string[] {
   const routes = new Set<string>();
   for (const row of rows) {
     routes.add(row.document_route);
@@ -470,14 +470,6 @@ export async function renderScoreWidget(
       { type: "context", text: "CMS records do not include the rendered site. Run an Aexeo site audit on the built site to assess SEO and page-level signals." },
     ],
   };
-}
-
-export function topBlockersLine(score: SiteIntelligenceScore): string {
-  const top = score.blockers.slice(0, 3).map((blocker) => blocker.message);
-  if (top.length === 0) {
-    return "No blockers identified.";
-  }
-  return `Top blockers: ${top.join(" • ")}`;
 }
 
 export async function renderDocumentPanel(

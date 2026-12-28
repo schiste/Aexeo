@@ -574,7 +574,7 @@ export async function handleAfterSave(
 // Evaluating the stored document set on each save would also answer them,
 // but it costs a full-site evaluation in the editor's save hook, on top of
 // a KV list that already returns every stored body.
-export const SITE_GRAPH_RULE_IDS: ReadonlySet<string> = new Set([
+const SITE_GRAPH_RULE_IDS: ReadonlySet<string> = new Set([
   "LNK001", // internal link target missing from the site
   "LNK002", // no inbound links
   "LNK003", // weak anchor, checked only when the target route exists
@@ -1478,7 +1478,7 @@ export async function readAllStoredDocuments(
   return out;
 }
 
-export async function readFindings(
+async function readFindings(
   kv: KvNamespace,
   route: string,
 ): Promise<Finding[]> {
