@@ -3,6 +3,14 @@ dist/
 build/
 target/
 
+# Local credentials and Worker development bindings
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
 # macOS filesystem sidecars. On a non-HFS volume (external exFAT drive,
 # network share, container bind mount) macOS writes a `._<name>` resource
 # fork beside every real file. This is not cosmetic here: a sidecar keeps
