@@ -386,7 +386,7 @@ describe("sidecar config storage", () => {
     h.kv.set(CONFIG_URL_KEY, CONFIG.url);
     const throwing: PluginSettingsAccess = {
       get: async () => {
-        throw new Error("Plugin secret setting has an invalid encrypted envelope");
+        throw new Error(`Invalid encrypted envelope for ${CONFIG.token}`);
       },
       set: async () => {},
     };
@@ -398,6 +398,8 @@ describe("sidecar config storage", () => {
       }),
     ).toBeNull();
     expect(h.warn).toHaveLength(1);
+    expect(h.warn[0]).toContain("encrypted EVAL_TOKEN");
+    expect(h.warn[0]).not.toContain(CONFIG.token);
   });
 
   it("reports no configuration until both halves are present", async () => {

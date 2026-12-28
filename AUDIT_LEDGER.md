@@ -234,3 +234,7 @@ Three real workerd cases reproduced a private JSON fragment in 500 responses. On
 ### Phase C · HTTP diagnostics
 
 Four targeted tests failed before remediation. Captures mark both CF credentials sensitive. Reqwest error chains keep causes while omitting request URLs. Diagnostic context strips user information, query and fragment. Named timeout values remain unchanged. Reviewed key ownership, validation warnings and intentional payload data. All 1,984 workspace tests, rustfmt and doc links passed. SECURITY.md documents the remaining explicit exports.
+
+### Phase C · Host diagnostics
+
+Encrypted setting read failures no longer concatenate host messages. Admin and evaluation logs use fixed context and bounded categories. Two sentinel tests failed before remediation and passed with 146 other focused cases. Both plugin typechecks passed. Reviewed save ordering, stale-result checks, legacy token reads and encrypted writes.
