@@ -63,6 +63,7 @@ if [ -f "$API_DTS" ]; then
 fi
 
 cargo build \
+  --locked \
   --manifest-path "$ROOT_DIR/Cargo.toml" \
   -p aexeo-emdash-bridge \
   --release \
