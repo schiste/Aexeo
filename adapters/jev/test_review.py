@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import batch
 import review
 
 
@@ -14,6 +15,22 @@ class ReviewTests(unittest.TestCase):
     def response(self, choice="supported", probability=0.9):
         return {"model": "jev-pinned", "answers": {"support": {"type": "choice", "choice": choice,
                                         "probabilities": {choice: probability}}}}
+
+    def test_invalid_key_fails_before_reading_private_inputs(self):
+        for main, args in (
+            (review.main, ["review.py", "--claim", "claim", "--source", "absent.txt"]),
+            (batch.main, ["batch.py", "absent.json", "--max-cases", "1"]),
+        ):
+            args += ["--model", "jev-pinned", "--minimum-probability", "0.9"]
+            for key in (None, "", "   ", "secret\rheader", "secret\nheader", "secret\t", "secret\x7f", "secreté"):
+                env = {} if key is None else {"TYPESAFE_API_KEY": key}
+                with self.subTest(script=args[0], key=key), patch.dict(os.environ, env, clear=True), \
+                        patch("sys.argv", args), contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as failure:
+                        main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn("TYPESAFE_API_KEY", err.getvalue())
+                    self.assertNotIn("secret", err.getvalue())
 
     def test_threshold_and_independent_reliability(self):
         result = review.review_from_response("claim", "source", "uncertain", 0.95, self.response())
