@@ -559,3 +559,7 @@ The new ast-grep scan caught three-flag hooks, object literals and interface fix
 ### Phase C · Findings state
 
 Shared tagged state for loading, failure, ready and refresh replaces the two sets of booleans. A duplicate request event is idempotent and impossible completions throw InvalidStateTransitionError. Only an active effect may publish results. Reviewed stale results, cancellation, retained data and the two different summary messages. 104 focused tests including three transition cases, both typechecks and all lint checks passed.
+
+### Phase C · Presence refresh and mandatory exhaustiveness
+
+The presence view now keeps a successful payload during refresh, reports failure alongside it and permits retry after an initial failure. Explicitly handle an absent truth source before the exhaustive switch. CI runs both the ast-grep and typed checks. Reviewed the four source labels, existing fallback label, error rendering, cancellation and pending clicks. 104 focused tests and both compiler projects passed.

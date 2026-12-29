@@ -6,6 +6,7 @@
     "correctness": "off"
   },
   "rules": {
-    "typescript/no-unnecessary-condition": "error"
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/switch-exhaustiveness-check": "error"
   }
 }

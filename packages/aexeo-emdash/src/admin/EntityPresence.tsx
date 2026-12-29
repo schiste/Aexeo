@@ -23,10 +23,9 @@
 // what is publicly observable; the static audit doesn't grade it."
 
 import * as React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useResource } from "./use-resource.js";
 import type { SourceResult, SourceStatus } from "../presence-check.js";
 import { loadPresence } from "./manifest-api.js";
-import type { PresenceData } from "./payloads.js";
 
 const SOURCE_LABELS: Record<string, string> = {
   wikipedia: "Wikipedia",
@@ -44,52 +43,29 @@ const SOURCE_ORDER = [
   "common_crawl",
 ];
 
+function currentPresence(signal: AbortSignal) {
+  return loadPresence("data", signal);
+}
+
+async function refreshPresence(signal: AbortSignal) {
+  return { data: await loadPresence("refresh", signal), notice: null };
+}
+
 export function EntityPresence(): React.JSX.Element {
-  const [data, setData] = useState<PresenceData | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const res = await loadPresence("data");
-      setData(res);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
-    setBusy("refresh");
-    setLoadError(null);
-    try {
-      const res = await loadPresence("refresh");
-      setData(res);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (loadError !== null) {
+  const { state, retry, refresh } = useResource(currentPresence, refreshPresence);
+  if (state.status === "failed") {
     return (
-      <div className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-        Failed to load presence data: {loadError}
+      <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+        Failed to load presence data: {state.error}{" "}
+        <button type="button" className="underline" onClick={retry}>Retry</button>
       </div>
     );
   }
-
-  if (data === null) {
-    return (
-      <div className="text-sm text-kumo-subtle">Loading presence data…</div>
-    );
+  if (state.status === "loading") {
+    return <div className="text-sm text-kumo-subtle">Loading presence data…</div>;
   }
-
+  const { data } = state;
+  const refreshing = state.status === "refreshing";
   if (data.state === "no_manifest") {
     return (
       <div className="rounded border border-kumo-line bg-kumo-canvas p-3 text-sm">
@@ -123,13 +99,18 @@ export function EntityPresence(): React.JSX.Element {
         </div>
         <button
           type="button"
-          onClick={() => void refresh()}
-          disabled={busy !== null}
+          onClick={refresh}
+          disabled={refreshing}
           className="rounded border border-kumo-line px-3 py-1 text-xs hover:bg-kumo-canvas disabled:opacity-50"
         >
-          {busy === "refresh" ? "Checking…" : "Refresh"}
+          {refreshing ? "Checking…" : "Refresh"}
         </button>
       </header>
+      {state.status === "ready" && state.notice !== null && (
+        <p role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          {state.notice}
+        </p>
+      )}
 
       {data.state === "empty" && (
         <div className="rounded border border-kumo-line bg-kumo-canvas p-3 text-sm">

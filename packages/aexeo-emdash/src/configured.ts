@@ -677,6 +677,7 @@ async function scoreLocally(
 // signal), schema-only (partial), manifest-only (rare; manifest authored
 // but no JSON-LD on pages), or none (no inputs at all).
 function formatTruthLabel(score: SiteIntelligenceScore): string {
+  if (score.structured_truth_source === undefined) return "Truth";
   switch (score.structured_truth_source) {
     case "schema_and_manifest":
       return "Truth (manifest+schema)";
@@ -686,7 +687,5 @@ function formatTruthLabel(score: SiteIntelligenceScore): string {
       return "Truth (schema only)";
     case "none":
       return "Truth (no signal)";
-    default:
-      return "Truth";
   }
 }
