@@ -27,6 +27,7 @@
 
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
+import { AdminBoundary } from "./AdminBoundary.js";
 import { RevisionReviews } from "./RevisionReviews.js";
 import { useResource } from "./use-resource.js";
 import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice } from "../cms-coverage.js";
@@ -163,7 +164,7 @@ export function Findings(): React.JSX.Element {
         </section>
       )}
 
-      <RevisionReviews />
+      <AdminBoundary area="reviews"><RevisionReviews /></AdminBoundary>
       {payload.routes.filter(showRouteDetails).map((route) => (
         <section key={route.route} className="rounded border border-kumo-line p-3 text-sm">
           <strong>{route.route}</strong>

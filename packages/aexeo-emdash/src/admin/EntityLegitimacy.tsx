@@ -17,6 +17,7 @@
 //      disagrees with on-page schema.org) — rendered by PillarView.
 
 import * as React from "react";
+import { AdminBoundary } from "./AdminBoundary.js";
 import { EntityPresence } from "./EntityPresence.js";
 import { Facts } from "./Facts.js";
 import { PillarView } from "./PillarView.js";
@@ -37,11 +38,11 @@ export function EntityLegitimacy(): React.JSX.Element {
               observe.
             </p>
             <div className="mt-3">
-              <Facts />
+              <AdminBoundary area="manifest"><Facts /></AdminBoundary>
             </div>
           </section>
           <section className="rounded border border-kumo-line p-3">
-            <EntityPresence />
+            <AdminBoundary area="presence"><EntityPresence /></AdminBoundary>
           </section>
         </div>
       }
