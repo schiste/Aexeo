@@ -8,6 +8,8 @@ const bridge = vi.hoisted(() => ({
 }));
 vi.mock("../src/wasm-init.js", () => bridge);
 
+const { handleDataRoute } = await import("../src/data-route.js");
+const { renderDocumentPanel } = await import("../src/findings-view.js");
 const { handleFactsRoute } = await import("../src/facts-route.js");
 
 const VALID = {
@@ -127,5 +129,38 @@ describe("facts route", () => {
       call(ctx, { kind: "save", manifest_json: "{}" }),
     ).rejects.toThrow(/missing organization/);
     expect(store.has(FACTS_KEY)).toBe(false);
+  });
+});
+
+describe("runtime validation at administrative boundaries", () => {
+  it.each(["validate", "save"])("rejects malformed %s responses before rendering or writing", async kind => {
+    const { ctx, store } = ctxWith();
+    for (const invalid of [
+      { ...VALID, validation: { valid: "false", errors: [] } },
+      { ...VALID, validation: { valid: true, errors: [false] } },
+      { ...VALID, assessment: { mismatches: [{ field: "brand", severity: "unknown" }] } },
+    ]) {
+      bridge.validateFactsManifest.mockResolvedValue(JSON.stringify(invalid));
+      await expect(call(ctx, { kind, manifest_json: "{}" })).rejects.toThrow(/invalid.*validation/i);
+      expect(store.size).toBe(0);
+    }
+  });
+
+  it("requires an object even if the bridge accepts a scalar", async () => {
+    const { ctx, store } = ctxWith();
+    await expect(call(ctx, { kind: "save", manifest_json: "null" })).rejects.toThrow(/manifest/i);
+    expect(store.size).toBe(0);
+  });
+
+  it("reports unusable stored findings as an evaluation error in both views", async () => {
+    const { ctx } = ctxWith({ ...DOCUMENT, "findings:/a": { route: "/a", findings: [null] } });
+    const { payload } = await handleDataRoute(ctx, {
+      refresh: false, collections: ["pages"], evaluator: async () => ({ ok: true, findings: [] }),
+    });
+    expect(payload.layerBreakdown.map(entry => entry.layer)).toEqual([
+      "retrievability", "citability", "absorbability", "entity_legitimacy",
+    ]);
+    expect(payload.routes[0]?.assessment).toMatchObject({ status: "error", reason: "invalid_stored_record" });
+    expect(JSON.stringify(await renderDocumentPanel(ctx.kv, "/a"))).toContain("Evaluation failed");
   });
 });

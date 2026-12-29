@@ -1,3 +1,5 @@
+import { parseFactValidationResult } from "./facts-schema.js";
+import { listStoredFindings, readStoredFindings } from "./stored-records.js";
 import { isCmsObservableFinding, type CmsBodyCoverage, type CmsMetadataCoverage } from "./cms-coverage.js";
 import type { CustomBlockMappings, DescriptionField, MetadataFields, UnmappedComponents } from "./adapter.js";
 // Data route for the React admin findings page.
@@ -174,9 +176,7 @@ async function buildFindingsPayload(
 
   // Walk the findings KV namespace once. Each entry is keyed by
   // findings:<route> and the value is { route, findings: Finding[] }.
-  const entries = await ctx.kv.list<{ route: string; findings: Finding[]; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage; body_projected_blocks?: number; metadata_coverage?: CmsMetadataCoverage; body_unmapped_components?: UnmappedComponents }>(
-    "findings:",
-  );
+  const entries = await listStoredFindings(ctx.kv);
   const findings: FindingRow[] = [];
   const sitewide: Finding[] = [];
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
@@ -243,12 +243,8 @@ async function buildFindingsPayload(
   // the last refresh — see persistManifestStateFindings). The data path
   // never re-derives them, so the Findings page load cost stays at one
   // KV read regardless of document count.
-  const cached = await ctx.kv.get<{ findings: Finding[] }>(
-    MANIFEST_FINDINGS_KEY,
-  );
-  if (cached !== undefined && cached !== null) {
-    sitewide.push(...cached.findings);
-  }
+  const cached = await readStoredFindings(ctx.kv, MANIFEST_FINDINGS_KEY);
+  if (cached !== null) sitewide.push(...cached.findings);
 
   // Per-layer breakdown computed AFTER manifest-state findings have
   // been added to `sitewide` so the totals are stable. Each finding is
@@ -309,7 +305,7 @@ function computeLayerBreakdown(
     if (finding.severity === "error") bucket.errors += 1;
     else bucket.warnings += 1;
   }
-  return ordered.map((layer) => buckets.get(layer)!);
+  return [...buckets.values()];
 }
 
 // KV slot for cached manifest-state findings. Populated on refresh,
@@ -372,15 +368,7 @@ async function deriveManifestStateFindings(
       JSON.stringify(manifest),
       JSON.stringify(documents),
     );
-    const result = JSON.parse(raw) as {
-      validation: { valid: boolean; errors: string[] };
-      assessment: {
-        mismatches: Array<{
-          field: string;
-          severity: "error" | "warning";
-        }>;
-      };
-    };
+    const result = parseFactValidationResult(raw);
     const out: Finding[] = [];
     if (!result.validation.valid || result.validation.errors.length > 0) {
       out.push({
