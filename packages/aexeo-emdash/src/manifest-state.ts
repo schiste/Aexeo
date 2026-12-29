@@ -9,9 +9,25 @@ import { validateFactsManifest } from "./wasm-init.js";
 // engine's per-route persist loop never overwrites it.
 const MANIFEST_FINDINGS_KEY = "meta:facts-findings";
 
+const UNAVAILABLE = "Truth manifest validation is unavailable. Refresh the findings to try again.";
+
+function unavailable(): Finding {
+  return {
+    rule_id: "FACTS001", message: UNAVAILABLE, severity: "warning", path: "",
+    line: 0, column: 0, scope: "sitewide", suggestion: null,
+    layers: { primary: "entity_legitimacy", secondaries: [] },
+  };
+}
+
 export async function readManifestStateFindings(kv: KvNamespace): Promise<Finding[]> {
-  const cached = await readStoredFindings(kv, MANIFEST_FINDINGS_KEY);
-  return cached?.findings ?? [];
+  try {
+    const cached = await readStoredFindings(kv, MANIFEST_FINDINGS_KEY);
+    if (cached?.assessment?.status === "error") return [unavailable()];
+    return cached?.findings ?? [];
+  } catch {
+    // The rest of the findings page can still be displayed.
+    return [unavailable()];
+  }
 }
 
 // Save first. Both the save and refresh paths derive findings from the
@@ -21,9 +37,10 @@ export async function saveManifest(kv: KvNamespace, manifest: Record<string, unk
   await persistManifestStateFindings(kv);
 }
 
-export async function persistManifestStateFindings(kv: KvNamespace): Promise<void> {
+export async function persistManifestStateFindings(kv: KvNamespace): Promise<string | undefined> {
   const findings = await deriveManifestStateFindings(kv);
-  await kv.set(MANIFEST_FINDINGS_KEY, { findings });
+  await kv.set(MANIFEST_FINDINGS_KEY, { findings: findings ?? [unavailable()] });
+  return findings === null ? UNAVAILABLE : undefined;
 }
 
 // Synthesize sitewide findings about the truth manifest itself. These
@@ -37,7 +54,8 @@ export async function persistManifestStateFindings(kv: KvNamespace): Promise<voi
 //   FACTS002 — manifest stale (deferred until last-observed schema set
 //              is tracked)
 //   FACTS003 — manifest disagrees with on-page schema.org
-async function deriveManifestStateFindings(kv: KvNamespace): Promise<Finding[]> {
+// Only a completed check can produce an empty findings list.
+async function deriveManifestStateFindings(kv: KvNamespace): Promise<Finding[] | null> {
   const manifest = await readStoredFacts(kv);
   if (manifest === null) {
     return [
@@ -102,8 +120,7 @@ async function deriveManifestStateFindings(kv: KvNamespace): Promise<Finding[]> 
     }
     return out;
   } catch {
-    // Don't let a bridge call failure break the findings page; the
-    // manifest can stay broken until the editor opens the validate UI.
-    return [];
+    // Neither bridge exceptions nor malformed responses are validation results.
+    return null;
   }
 }

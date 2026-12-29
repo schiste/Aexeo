@@ -139,7 +139,12 @@ export async function handleDataRoute(
     // Persisting under a meta KV slot means the data path can read them
     // alongside engine findings without firing a fresh WASM round-trip on
     // every Findings-page load.
-    await persistManifestStateFindings(ctx.kv);
+    try {
+      const issue = await persistManifestStateFindings(ctx.kv);
+      if (issue) summary.errors.push(issue);
+    } catch (cause) {
+      throw new Error("Could not refresh stored manifest findings.", { cause });
+    }
   }
   const payload = await buildFindingsPayload(ctx);
   return { payload, summary };
