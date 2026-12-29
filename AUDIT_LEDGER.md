@@ -1031,3 +1031,7 @@ The first run of `npm run check:payloads` reported 20 real sites in 0.35 s. Inli
 ### Phase C · Revision editor
 
 Project the validated response at selection time. Three repeated findings with 100 KB paths retain less than 512 serialized bytes in the fixture. The editor keeps gate-local indices, reasons, identity and limitations. Reviewed read and save bindings, cancellation and repeated messages. Both typechecks, 18 focused tests and typed, dead-code and layer checks passed.
+
+### Phase C · SciFact import
+
+Plan claims once and stream corpus validation, storing only referenced sentence positions. A weak-reference test failed before and now verifies unrelated text is released during iteration. Nine import and split tests and Ruff passed. Reviewed repeated indices, order, malformed unused documents and duplicate IDs. If both files are invalid, a claims error may now appear first.
