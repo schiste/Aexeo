@@ -555,3 +555,7 @@ Exclude HTTP evidence flags, independent gate measurements, optional manifest pr
 ### Phase B · State checks
 
 The new ast-grep scan caught three-flag hooks, object literals and interface fixtures, and ignored separate scopes and native attributes. No existing group of three matching booleans. The check ran in 0.49 s. Enabling typed switch exhaustiveness also caught E/src/configured.ts:680 where a default masks the missing undefined case. Map it explicitly and retain its Truth label. Knip and regular lint passed. Reviewed dev-only platform dependencies.
+
+### Phase C · Findings state
+
+Shared tagged state for loading, failure, ready and refresh replaces the two sets of booleans. A duplicate request event is idempotent and impossible completions throw InvalidStateTransitionError. Only an active effect may publish results. Reviewed stale results, cancellation, retained data and the two different summary messages. 104 focused tests including three transition cases, both typechecks and all lint checks passed.

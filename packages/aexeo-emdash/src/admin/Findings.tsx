@@ -28,17 +28,21 @@
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { RevisionReviews } from "./RevisionReviews.js";
-import { useCallback, useEffect, useState } from "react";
+import { useResource } from "./use-resource.js";
 import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice } from "../cms-coverage.js";
 import { describeGate, describeSourceMapping, summarizeGates } from "../assessment-display.js";
-import type { FindingsPayload, RouteSummary } from "../data-route.js";
+import type { RouteSummary } from "../data-route.js";
 import type { DocumentAssessment } from "../plugin.js";
 import type { FindingSeverity } from "../types.js";
 
-interface FetchState {
-  loading: boolean;
-  error: string | null;
-  payload: FindingsPayload | null;
+async function refreshPage(signal: AbortSignal) {
+  const { payload, summary } = await refreshFindings(signal);
+  if (!summary) return { data: payload, notice: null };
+  const { documentsScanned, routesUpdated, totalFindings, errors } = summary;
+  const notice = errors.length > 0
+    ? `Refresh completed with ${errors.length} errors: ${errors.join(" • ")}`
+    : `Refreshed ${routesUpdated} routes (${totalFindings} findings across ${documentsScanned} documents)`;
+  return { data: payload, notice };
 }
 
 /** Use the aggregate when supplied, otherwise derive it from legacy finding rows. */
@@ -69,61 +73,11 @@ export function showRouteDetails(route: Pick<RouteSummary, "assessment" | "body_
 }
 
 export function Findings(): React.JSX.Element {
-  const [state, setState] = useState<FetchState>({
-    loading: true,
-    error: null,
-    payload: null,
-  });
-  const [refreshing, setRefreshing] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    try {
-      const payload = await loadFindings();
-      setState({ loading: false, error: null, payload });
-    } catch (err) {
-      setState({
-        loading: false,
-        error: err instanceof Error ? err.message : String(err),
-        payload: null,
-      });
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    setToast(null);
-    try {
-      const data = await refreshFindings();
-      setState({ loading: false, error: null, payload: data.payload });
-      if (data.summary) {
-        const { documentsScanned, routesUpdated, totalFindings, errors } = data.summary;
-        if (errors.length > 0) {
-          setToast(`Refresh completed with ${errors.length} errors: ${errors.join(" • ")}`);
-        } else {
-          setToast(
-            `Refreshed ${routesUpdated} routes (${totalFindings} findings across ${documentsScanned} documents)`,
-          );
-        }
-      }
-    } catch (err) {
-      setToast(
-        `Refresh failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (state.loading && state.payload === null) {
+  const { state, retry, refresh } = useResource(loadFindings, refreshPage);
+  if (state.status === "loading") {
     return <div className="p-4 text-sm text-kumo-subtle">Loading findings…</div>;
   }
-  if (state.error !== null) {
+  if (state.status === "failed") {
     return (
       <div className="p-4">
         <h1 className="text-xl font-semibold">SEO findings</h1>
@@ -132,7 +86,7 @@ export function Findings(): React.JSX.Element {
         </p>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={retry}
           className="mt-3 rounded border border-kumo-line px-3 py-1.5 text-sm hover:bg-kumo-tint"
         >
           Retry
@@ -140,10 +94,9 @@ export function Findings(): React.JSX.Element {
       </div>
     );
   }
-  const payload = state.payload;
-  if (payload === null) {
-    return <div className="p-4 text-sm text-kumo-subtle">No data.</div>;
-  }
+  const payload = state.data;
+  const refreshing = state.status === "refreshing";
+  const toast = state.status === "ready" ? state.notice : null;
 
   // Older payloads lack the aggregate. Their finding rows still provide the
   // distinct routes, including findings that predate indexed route summaries.
@@ -172,7 +125,7 @@ export function Findings(): React.JSX.Element {
         </div>
         <button
           type="button"
-          onClick={() => void refresh()}
+          onClick={refresh}
           disabled={refreshing}
           className="rounded bg-kumo-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-kumo-brand/90 disabled:opacity-50"
         >
