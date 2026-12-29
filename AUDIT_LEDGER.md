@@ -333,3 +333,7 @@ Five negative tests exposed mutable candidate fields and malformed or misbound K
 ### Phase C · CMS settings and KV
 
 Validated document, metadata, assessment and settings inputs before use. Three malformed-record regressions reproduced earlier failures. Bare legacy documents and missing span marks are normalized without dropping extensions. Malformed stored assessments become explicit errors. Reviewed collision ordering, in-place compaction and stale-write checks. Both typechecks, 156 tests including the upcoming KV regression fixtures, Knip, lint, WASM and declaration checks passed.
+
+### Phase C · Stored findings views
+
+The sandbox list and detail paths now share the checked KV reader and narrow submitted interactions. Added negative fixtures for malformed settings and records plus legacy normalization. Reviewed returned errors, old documents and evaluation coverage. Both typechecks, 155 combined editor tests, Knip, lint, WASM scripts and size limits passed.
