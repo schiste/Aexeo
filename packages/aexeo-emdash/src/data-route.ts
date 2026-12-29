@@ -25,7 +25,7 @@ import {
   readAllStoredDocuments,
   readStoredFacts,
 } from "./plugin.js";
-import type { Finding } from "./types.js";
+import type { Finding, FindingSeverity } from "./types.js";
 import { validateFactsManifest } from "./wasm-init.js";
 
 // What the React component receives. Stable wire format — bumping
@@ -94,25 +94,8 @@ export interface RouteSummary {
   body_unmapped_components?: UnmappedComponents;
 }
 
-export interface FindingRow {
-  aexeo_origin?: "content_preset";
-  aexeo_source_location?: Finding["aexeo_source_location"];
-  aexeo_cms_location?: Finding["aexeo_cms_location"];
+export interface FindingRow extends Finding {
   route: string;
-  rule_id: string;
-  severity: string;
-  message: string;
-  path: string;
-  line: number;
-  column: number;
-  scope: string;
-  suggestion: string | null;
-  // Layer assignment for this rule. Set by the bridge during
-  // evaluateDocuments enrichment. Optional because legacy KV entries
-  // written before the enrichment landed don't carry it; the plugin
-  // falls back to "citability" for those (the most common layer)
-  // rather than dropping the row.
-  layers?: import("./types.js").RuleLayers;
 }
 
 interface DataRouteOptions {
@@ -201,7 +184,7 @@ async function buildFindingsPayload(
       if (!isCmsObservableFinding(finding, entry.value.body_coverage === "complete") || (sitewideAssessment?.status === "error" && isSiteGraphFinding(finding))) continue;
       bucket.findings.push(finding);
       if (finding.severity === "error") bucket.errors += 1;
-      else if (finding.severity === "warning") bucket.warnings += 1;
+      else bucket.warnings += 1;
       findings.push({ ...finding, route });
     }
   }
@@ -276,12 +259,7 @@ async function buildFindingsPayload(
   };
 }
 
-function computeLayerBreakdown(
-  findings: ReadonlyArray<{
-    severity: string;
-    layers?: import("./types.js").RuleLayers;
-  }>,
-): LayerBreakdown[] {
+function computeLayerBreakdown(findings: readonly Finding[]): LayerBreakdown[] {
   const ordered = [
     "retrievability",
     "citability",
@@ -408,10 +386,8 @@ async function deriveManifestStateFindings(
   }
 }
 
-function severityRank(severity: string): number {
-  if (severity === "error") return 0;
-  if (severity === "warning") return 1;
-  return 2;
+function severityRank(severity: FindingSeverity): number {
+  return severity === "error" ? 0 : 1;
 }
 
 function buildEditUrl(meta: { collection: string; id: string }): string {

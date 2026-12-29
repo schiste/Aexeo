@@ -410,3 +410,7 @@ Resolve the source and verify the host data once before iterating fragment field
 ### Phase C · Host capabilities
 
 Consolidated support for partial loggers and checked untrusted pages and items before use. Dispatch the normalized final form case directly. Reviewed optional logger method binding, error propagation and invalid listing counters. Both compiler checks, typed lint and 112 focused plugin tests including the host build passed.
+
+### Phase C · Finding rows
+
+Carry validated severity and layers into the route, badges and pillar view. Keep the optional layer check, original layer list, ordering and public response properties. Reviewed rendering of legacy rows. Both compiler checks, typed lint and 62 focused tests passed.

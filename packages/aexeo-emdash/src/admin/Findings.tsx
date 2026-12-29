@@ -34,6 +34,7 @@ import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNot
 import { describeGate, describeSourceMapping, summarizeGates } from "../assessment-display.js";
 import type { FindingsPayload, RouteSummary } from "../data-route.js";
 import type { DocumentAssessment } from "../plugin.js";
+import type { FindingSeverity } from "../types.js";
 
 const PLUGIN_ID = "aexeo-emdash";
 const API_BASE = "/_emdash/api";
@@ -327,13 +328,11 @@ function RouteLinks({
   );
 }
 
-function SeverityBadge({ severity }: { severity: string }): React.JSX.Element {
+function SeverityBadge({ severity }: { severity: FindingSeverity }): React.JSX.Element {
   const classes =
     severity === "error"
       ? "bg-red-500/10 text-red-700 border-red-500/40"
-      : severity === "warning"
-        ? "bg-yellow-500/10 text-yellow-800 border-yellow-500/40"
-        : "bg-kumo-tint text-kumo-subtle border-kumo-line";
+      : "bg-yellow-500/10 text-yellow-800 border-yellow-500/40";
   return (
     <span
       className={`inline-block rounded border px-1.5 py-0.5 text-xs font-medium ${classes}`}
