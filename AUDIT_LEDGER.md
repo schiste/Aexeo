@@ -1131,3 +1131,7 @@ Index seven-field surface identities, reciprocal alternate targets and normalize
 ### Phase C · Route selectors and entity names
 
 Replaced backtracking globs with a bounded matcher over UTF-16 units. Resolve the common selectors once per bucket. The first test counted two route reads for two policies. A shared context read fixed that. Unmatched parentheses no longer trigger repeated suffix searches. Verified wildcard, slash, Unicode, newline, literal, status and sitewide behavior, 190 tests, typechecks and lint.
+
+### Phase C · Plugin coverage
+
+Combined aggregate counts and skipped telemetry work with no info logger. Already incomplete inventories retain per-route protection and skip a redundant whole-inventory comparison. Identity checks keep fresh reads on both sides of evaluation, with deep validation for every matching row. Reviewed metadata defaults, collisions, legacy rows and failed refresh cleanup. Both typechecks, scoped lint and 162 tests passed.

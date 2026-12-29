@@ -72,6 +72,22 @@ export function toStoredDocument(value: unknown): StoredDocument | null {
   };
 }
 
+// A save needs two fresh reads, before adaptation and inside the write lock.
+// Reject unrelated identities cheaply, but never trust a matching row until
+// its full body and metadata have passed the usual legacy-aware decoder.
+export async function listOwnedDocuments(kv: KvNamespace, collection: string, id: string): Promise<KvEntry<StoredDocument>[]> {
+  const owned: KvEntry<StoredDocument>[] = [];
+  for (const { key, value } of await kv.list<unknown>("document:")) {
+    if (!isObject(value)) continue;
+    if ("document" in value && isObject(value.meta)) {
+      if (value.meta.id !== id || value.meta.collection !== collection) continue;
+    } else if (collection !== "" || value.route !== id) continue;
+    const stored = toStoredDocument(value);
+    if (stored && stored.meta.id === id && stored.meta.collection === collection) owned.push({ key, value: stored });
+  }
+  return owned;
+}
+
 // Host KV only offers full prefix reads. Validate each legacy or current row
 // before projecting, so a malformed body still excludes the entire document.
 async function visitDocumentIndex(kv: KvNamespace, visit: (route: string, meta: EmdashContentMeta) => void) {
