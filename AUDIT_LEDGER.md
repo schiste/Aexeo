@@ -514,3 +514,7 @@ After moving origin handling and fetch outcomes, the graph still found two paths
 ### Phase C · Site primitives
 
 Route normalization and hidden-style recognition now live in dedicated helpers below the site parser. Verified original function text, crate exports, DOM order and fallback handling. 36 site tests, formatting and diff checks passed.
+
+### Phase C · Link positions
+
+Optional annotated extraction now lives above basic link extraction. Retained the original public export and reviewed ambiguous anchors, href matching and source map failures. 35 evidence tests, formatting and diff checks passed. No cycle in the site and evidence group remains.
