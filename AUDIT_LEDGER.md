@@ -313,3 +313,7 @@ Removed ten assertions and a portable block double cast. Translation and stack c
 ### Phase C · WASM inputs
 
 The original WASM accepted duplicate metadata and malformed coverage. The bridge now rejects duplicate object members and validates supplied boolean and capability fields, preserving omitted coverage and open CMS properties. Reviewed typed errors, size ceilings and projection ordering. Rustfmt, 23 new checks against real bindings, all eight WASM smoke scripts, the worker build and all five entry declaration comparisons passed.
+
+### Phase C · Validation bundle budget
+
+A candidate content decoder build measured 61,145 bytes against the existing 60,000 cap. Esbuild now strips whitespace from the content, sandbox and admin bundles without renaming identifiers. Before adding the decoder the three measured 44,340 (rounded), 93,806 and 45,219 bytes. No budgets increased. Added provider projection and assessment rejection tests. Verified 15 sidecar tests, typechecks, all five sizes and declarations and all eight WASM scripts.
