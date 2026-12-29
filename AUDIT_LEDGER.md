@@ -746,3 +746,7 @@ Serialize trend appends. Publish Search Console rows from the exact in-memory ar
 ### Phase C · Safe staged fixes
 
 An added gate caught the old clobbering writer. Three tests reproduced ten writers creating the same file, a changed source and a symlink swap. All 26 focused cases passed. Reviewed atomic no-clobber creation, mode preservation and cleanup. Hard-link support is required for new files. On Linux and macOS, cooperating writers lock the source. A non-cooperating editor can still race the final check and rename. Core Clippy, no-default-features and formatting passed.
+
+### Phase C · Checkpoint cleanup correction
+
+The full CLI suite exposed a regression in #1277 after its merge. A finished crawl left a lock sibling. Nonblocking checkpoint leases now unlink only a marker they created, before closing on Unix. Reject retired descriptors by device and inode. Windows uses exclusive creation with delete-on-close. The existing zero-leftovers test and failure-release test now pass, followed by all 2,012 Rust tests, both Clippy runs, the Rust public interface probe and formatting. Reviewed contention, path reuse and cleanup. Persistent locks for queued report writers are unchanged.
