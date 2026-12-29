@@ -10,6 +10,15 @@ class BatchTests(unittest.TestCase):
         self.examples = [{"id": "one", "claim": "A", "source_text": "B", "label": "supported"},
                          {"id": "two", "claim": "C", "source_text": "D", "label": "uncertain"}]
 
+    def test_invalid_checkpoint_never_restarts_provider_requests(self):
+        for checkpoint in ({}, "", 0, False):
+            with self.subTest(checkpoint=checkpoint):
+                calls = []
+                with self.assertRaisesRegex(ValueError, "saved reviews must be a list"):
+                    batch.run_cases(self.examples, "jev-version", 0.9, 2, "key",
+                                    lambda *args: calls.append(args), existing=checkpoint)
+                self.assertEqual(calls, [])
+
     def test_bounded_batch_does_not_send_labels(self):
         calls = []
         def fake(*args):

@@ -394,3 +394,7 @@ Keep validation at separate public entry points, nullable stored fields, omissio
 ### Phase B · Type-aware lint
 
 Pinned the type-aware Oxlint checker as a development tool. `npm run check:typed` detected the 52 original conditions in 0.89 s. Knip passed. Enable automatic execution in the integration job once the findings are cleared. Reviewed the lockfile for platform bindings and integrity hashes. No runtime changes.
+
+### Phase C · Jev checkpoints
+
+Before the fix, the regression test failed on all four malformed checkpoint values. Now only None defaults to an empty list. Each malformed value fails before fetching. Reviewed validation order, resume behavior and caller errors. Jev ran 44 tests with one skip. Ruff and the type boundary check passed.

@@ -28,7 +28,9 @@ def run_cases(examples, model, threshold, maximum, key, fetch=fetch_review, exis
                 or not isinstance(example["source_text"], str) or not example["source_text"].strip()):
             raise ValueError("invalid or duplicated case")
         ids.add(key_id)
-    saved = existing or []
+    saved = [] if existing is None else existing
+    if not isinstance(saved, list):
+        raise ValueError("saved reviews must be a list")
     if saved:
         reviewer, saved_threshold, _ = validate_saved(examples, saved)
         if (reviewer != f"{provider}:{model}" or saved_threshold != threshold
