@@ -1127,3 +1127,7 @@ Client pages show up to 100 items per list without new requests. Memoized lists 
 ### Phase C · Surface and link indexing
 
 Index seven-field surface identities, reciprocal alternate targets and normalized per-page alias URLs. Reviewed first-observation precedence, stable ordering, repeated findings and checks for every hop. 79 tests passed including 4,096 duplicate pairs, 768 alternate edges and 256 two-hop arrivals. Formatting, strict Clippy and quality passed.
+
+### Phase C · Route selectors and entity names
+
+Replaced backtracking globs with a bounded matcher over UTF-16 units. Resolve the common selectors once per bucket. The first test counted two route reads for two policies. A shared context read fixed that. Unmatched parentheses no longer trigger repeated suffix searches. Verified wildcard, slash, Unicode, newline, literal, status and sitewide behavior, 190 tests, typechecks and lint.

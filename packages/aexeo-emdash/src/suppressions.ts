@@ -110,67 +110,63 @@ export function compileSuppressions(
         : new Set(rule.statuses),
   }));
   return {
-    apply(context, findings) {
-      return findings.filter(
-        (finding) =>
-          !compiled.some((rule) => {
-            if (!rule.matchRoute(context.route)) return false;
-            if (rule.ruleIds !== null && !rule.ruleIds.has(finding.rule_id)) {
-              return false;
-            }
-            // Collection/status selectors only match when the context
-            // carries the corresponding field. Sitewide findings (route
-            // "*") have neither, so a rule that uses these selectors
-            // will not match them — which is the right behavior, since
-            // sitewide findings are inherently cross-document.
-            if (rule.collections !== null) {
-              if (
-                context.collection === undefined ||
-                !rule.collections.has(context.collection)
-              ) {
-                return false;
-              }
-            }
-            if (rule.statuses !== null) {
-              if (
-                context.status === undefined ||
-                !rule.statuses.has(context.status)
-              ) {
-                return false;
-              }
-            }
-            return true;
-          }),
-      );
+    apply({ route, collection, status }, findings) {
+      if (findings.length === 0) return [];
+      // Route, collection and status are shared by every finding in the bucket.
+      // Sitewide buckets have neither a collection nor a status.
+      const hidden = new Set<string>();
+      for (const rule of compiled) {
+        if (rule.collections && (collection === undefined || !rule.collections.has(collection))) continue;
+        if (rule.statuses && (status === undefined || !rule.statuses.has(status))) continue;
+        if (!rule.matchRoute(route)) continue;
+        if (!rule.ruleIds) return [];
+        for (const id of rule.ruleIds) hidden.add(id);
+      }
+      return findings.filter(finding => !hidden.has(finding.rule_id));
     },
   };
 }
 
 type RouteMatcher = (route: string) => boolean;
-
 const matchAlways: RouteMatcher = () => true;
+const lineBreak = /[\n\r\u2028\u2029]/;
 
-/// Convert a glob to a route matcher. Implementation note: we go via regex
-/// because the alternative (hand-rolled state machine) is error-prone for
-/// `**` interaction with `/`. The regex is anchored on both sides.
-///
-/// Order matters in the substitution: `**` MUST be replaced before `*` or
-/// the single-`*` rule will eat both stars.
+// Each position records whether the pattern so far matches that many UTF-16
+// units of the route. Wildcards extend matches forward. Literals update in
+// reverse so they consume exactly one unit. No branching or recursive retries.
 function globToMatcher(pattern: string): RouteMatcher {
-  // Preserve the leading slash convention: a pattern like "/about" should
-  // match exactly the route "/about", and the regex must be anchored.
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  // Three-pass substitution for the glob metacharacters:
-  //   1. ** → placeholder (so we can distinguish from *)
-  //   2. *  → [^/]*
-  //   3. placeholder → .*
-  // The `?` is straightforward and goes last.
-  const DOUBLE_STAR_TOKEN = ""; // any char never appearing in a route
-  const body = escaped
-    .replace(/\*\*/g, DOUBLE_STAR_TOKEN)
-    .replace(/\*/g, "[^/]*")
-    .replace(new RegExp(DOUBLE_STAR_TOKEN, "g"), ".*")
-    .replace(/\?/g, "[^/]");
-  const re = new RegExp(`^${body}$`);
-  return (route) => re.test(route);
+  const wildcard = pattern.search(/[*?]/);
+  if (wildcard < 0) return route => route === pattern;
+  const prefix = pattern.slice(0, wildcard);
+  const tokens: string[] = [];
+  for (let i = wildcard; i < pattern.length; i++) {
+    if (pattern.startsWith("**", i)) {
+      tokens.push("**");
+      i++;
+    } else {
+      tokens.push(pattern.charAt(i));
+    }
+  }
+  return route => {
+    if (!route.startsWith(prefix)) return false;
+    const length = route.length - prefix.length;
+    const matched = new Uint8Array(length + 1);
+    matched[0] = 1;
+    for (const token of tokens) {
+      if (token === "*" || token === "**") {
+        for (let i = 1; i <= length; i++) {
+          const unit = route.charAt(prefix.length + i - 1);
+          // The old double-star matched any non-line-break, including slashes.
+          if (matched[i - 1] && (token === "*" ? unit !== "/" : !lineBreak.test(unit))) matched[i] = 1;
+        }
+      } else {
+        for (let i = length; i > 0; i--) {
+          const unit = route.charAt(prefix.length + i - 1);
+          matched[i] = matched[i - 1] && (token === "?" ? unit !== "/" : unit === token) ? 1 : 0;
+        }
+        matched[0] = 0;
+      }
+    }
+    return matched[length] === 1;
+  };
 }

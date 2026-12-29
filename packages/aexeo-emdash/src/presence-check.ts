@@ -469,11 +469,28 @@ const LEGAL_FORMS = new Set([
   "pty", "sa", "sarl", "sas", "srl",
 ]);
 
+// Replace the first open through the next close. If no close remains,
+// keep the unmatched tail without searching it again for every open.
+function withoutDisambiguators(name: string): string {
+  const parts: string[] = [];
+  let start = 0;
+  for (;;) {
+    const open = name.indexOf("(", start);
+    if (open === -1) break;
+    const close = name.indexOf(")", open + 1);
+    if (close === -1) break;
+    parts.push(name.slice(start, open));
+    start = close + 1;
+  }
+  if (start === 0) return name;
+  parts.push(name.slice(start));
+  return parts.join(" ");
+}
+
 // Drops a parenthetical disambiguator, case, punctuation, a leading "the", and
 // trailing legal forms. A name made only of those words keeps them.
 function normalizeEntityName(name: string): string {
-  const words = name
-    .replace(/\([^)]*\)/g, " ")
+  const words = withoutDisambiguators(name)
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length > 0);
