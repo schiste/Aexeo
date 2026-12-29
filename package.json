@@ -5,11 +5,13 @@
   "devDependencies": {
     "knip": "6.59.0",
     "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
     "playwright": "^1.52.0"
   },
   "scripts": {
     "check:config": "python3 scripts/check-secret-boundaries.py",
     "check:dead": "knip --include files,exports && oxlint -c .oxlintrc.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src scripts/*.js packages/*/scripts/*.mjs packages/*/test/*.mjs",
-    "check:deps": "knip --dependencies --include devDependencies"
+    "check:deps": "knip --dependencies --include devDependencies",
+    "check:typed": "oxlint --type-aware -c .oxlintrc.typed.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src"
   }
 }
