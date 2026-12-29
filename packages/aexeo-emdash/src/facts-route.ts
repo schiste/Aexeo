@@ -17,8 +17,8 @@ import { PluginRouteError } from "emdash";
 import { isObject, parseJson } from "./json.js";
 import { parseFactValidationResult } from "./facts-schema.js";
 import type { SandboxCtx } from "./plugin.js";
-import { FACTS_KEY, readAllDocuments, readStoredFacts } from "./plugin.js";
-import { persistManifestStateFindings } from "./data-route.js";
+import { readAllDocuments, readStoredFacts } from "./plugin.js";
+import { saveManifest } from "./manifest-state.js";
 import {
   generateFactsPrompt,
   validateFactsManifest,
@@ -114,12 +114,6 @@ async function handleSave(ctx: SandboxCtx, manifest: string): Promise<unknown> {
     );
   }
   if (!isObject(parsed)) throw PluginRouteError.badRequest("manifest must be an object");
-  await ctx.kv.set(FACTS_KEY, parsed);
-  // Re-derive the cached manifest-state findings so the Findings page
-  // reflects the new FACTS001 (cleared) / FACTS003 (cleared if no
-  // mismatches) state on its next data-path load. Without this, the
-  // editor saves, navigates back to /findings, and sees the old finding
-  // still listed until they click Refresh.
-  await persistManifestStateFindings(ctx);
+  await saveManifest(ctx.kv, parsed);
   return { saved: true };
 }

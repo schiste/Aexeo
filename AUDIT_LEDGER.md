@@ -470,3 +470,7 @@ Shared pure URL and result guards now serve the admin payload, cache reader and 
 ### Phase C · Coverage schema
 
 Extracted the coverage and unmapped-component guards from stored records. The same guard functions check cached and admin data. Checked nullable legacy fields and array validation. Compiler checks, Knip, lint and 170 focused tests passed.
+
+### Phase C · Manifest service
+
+The data and facts routes now share manifest operations through a KV interface. Verified facts and cache keys, save-before-recompute order and missing-manifest handling. Existing catch-to-empty behavior is recorded for #7. Both typechecks, Knip, typed lint and 140 focused tests passed.
