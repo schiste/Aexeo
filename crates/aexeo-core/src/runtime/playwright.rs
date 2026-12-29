@@ -163,29 +163,39 @@ for (const [address, prefix] of [
   NON_PUBLIC.addSubnet(address, prefix, 'ipv6');
 }
 
-const hostVerdicts = new Map();
+const MAX_PENDING_HOSTS = 64;
 
-function hostIsNonPublic(urlString) {
+async function lookupIsNonPublic(hostname) {
+  try {
+    const answers = await dns.lookup(hostname, { all: true });
+    return !answers.length || answers.some(({ address }) => {
+      const family = net.isIP(address);
+      return !family || NON_PUBLIC.check(address, family === 6 ? 'ipv6' : 'ipv4');
+    });
+  } catch {
+    return true;
+  }
+}
+
+async function hostIsNonPublic(urlString, pendingHosts) {
   let hostname;
   try {
     const url = new URL(urlString);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return Promise.resolve(false);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
     hostname = url.hostname.replace(/^\[|\]$/g, '');
   } catch {
-    return Promise.resolve(false);
+    return true;
   }
-  if (!hostVerdicts.has(hostname)) {
-    const lookup = net.isIP(hostname)
-      ? Promise.resolve([{ address: hostname, family: net.isIP(hostname) }])
-      : dns.lookup(hostname, { all: true }).catch(() => []);
-    hostVerdicts.set(
-      hostname,
-      lookup.then((answers) =>
-        answers.some(({ address, family }) => NON_PUBLIC.check(address, family === 6 ? 'ipv6' : 'ipv4'))
-      )
-    );
-  }
-  return hostVerdicts.get(hostname);
+  const family = net.isIP(hostname);
+  if (family) return NON_PUBLIC.check(hostname, family === 6 ? 'ipv6' : 'ipv4');
+
+  // Share only overlapping checks. A later hop can have different DNS answers.
+  const pending = pendingHosts.get(hostname);
+  if (pending) return pending;
+  if (pendingHosts.size >= MAX_PENDING_HOSTS) return true;
+  const lookup = lookupIsNonPublic(hostname).finally(() => pendingHosts.delete(hostname));
+  pendingHosts.set(hostname, lookup);
+  return lookup;
 }
 
 // CDP Fetch rather than page.route: route handlers see only the first URL of a
@@ -204,9 +214,10 @@ async function installEgressGuard(context, page, spec) {
   }
   const crawlOrigin = originKey(spec.crawlOrigin);
   const session = await context.newCDPSession(page);
+  const pendingHosts = new Map();
   session.on('Fetch.requestPaused', async ({ requestId, request, resourceType }) => {
     try {
-      if (!spec.allowPrivateNetwork && (await hostIsNonPublic(request.url))) {
+      if (!spec.allowPrivateNetwork && (await hostIsNonPublic(request.url, pendingHosts))) {
         if (resourceType === 'Document') guard.blockedDocument = request.url;
         await session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         return;

@@ -1199,3 +1199,7 @@ A ten-call burst through two built SDK entry points produced ten explicit instan
 ### Phase C · Worker response privacy
 
 Mark JSON private and no-store for successes and errors. CORS preflight handling is unchanged. Verified v1, v2, authentication failures, bad input, not found and configured-plugin calls in workerd. All 52 cases, typechecking and lint passed. Reviewed response headers, status codes, failure and cancellation paths.
+
+### Phase C · Browser DNS
+
+A controlled resolver reproduced reuse of a public verdict after a changed answer. Now each guard joins overlapping lookups for the same host, allows at most 64 distinct unresolved hostnames and drops all settled entries. Empty, failed, malformed and saturated lookups deny the request. The browser resolves independently, so this does not pin the connection. Reviewed literal IPs, override and header behavior. All 33 focused cases passed with real Chromium enabled. Cache, resource, CPU and I/O checks passed.

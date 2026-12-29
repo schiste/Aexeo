@@ -82,6 +82,99 @@ fn mock_run(source: &str, fail_at: &str) -> Result<(String, String)> {
 }
 
 #[test]
+fn egress_guard_shares_only_bounded_in_flight_dns_lookups() -> Result<()> {
+    let runner = MaterializedRunner::write(&[
+        PLAYWRIGHT_RUNNER_HELPERS,
+        r#"
+import assert from 'node:assert/strict';
+const origin = 'https://crawl.test/';
+const allowed = 'Fetch.continueRequest';
+const denied = 'Fetch.failRequest';
+async function install(options = {}) {
+  let pause;
+  const replies = new Map();
+  const session = {
+    on(event, handler) { assert.equal(event, 'Fetch.requestPaused'); pause = handler; },
+    async send(method, params) { replies.set(params.requestId, { method, ...params }); }
+  };
+  const context = { async newCDPSession() { return session; } };
+  const guard = await installEgressGuard(context, {}, { crawlOrigin: origin, ...options });
+  let next = 0;
+  async function fetch(url, resourceType = 'Image') {
+    const requestId = String(++next);
+    await pause({ requestId, request: { url, headers: {} }, resourceType });
+    return replies.get(requestId);
+  }
+  return { guard, fetch };
+}
+
+const publicIp = { address: '8.8.8.8', family: 4 };
+const privateIp = { address: '::1', family: 6 };
+const calls = [];
+let resolveHost = async () => [publicIp];
+dns.lookup = (host, options) => { calls.push([host, options]); return resolveHost(); };
+const { fetch, guard } = await install();
+const first = await Promise.all([fetch(origin), fetch(origin + 'image')]);
+assert.deepEqual(first.map(reply => reply.method), [allowed, allowed]);
+assert.deepEqual(calls, [['crawl.test', { all: true }]]);
+
+resolveHost = async () => [publicIp, privateIp];
+assert.equal((await fetch(origin, 'Document')).method, denied);
+assert.equal(guard.blockedDocument, origin);
+for (const failure of [
+  async () => [],
+  async () => [{ address: 'invalid', family: 4 }],
+  async () => { throw new Error('lookup rejected'); },
+  () => { throw new Error('lookup threw'); }
+]) {
+  resolveHost = failure;
+  assert.equal((await fetch(origin)).method, denied);
+  resolveHost = async () => [publicIp];
+  assert.equal((await fetch(origin)).method, allowed);
+}
+
+let release;
+const held = new Promise(resolve => { release = resolve; });
+resolveHost = () => held;
+calls.length = 0;
+const batch = Array.from({ length: MAX_PENDING_HOSTS }, (_, i) => fetch('https://' + i + '.test/'));
+batch.push(fetch('https://0.test/again'));
+const overflow = 'https://overflow.test/';
+assert.equal((await fetch(overflow)).method, denied);
+assert.equal((await fetch('http://127.0.0.1/')).method, denied);
+assert.equal((await fetch('https://[::1]/')).method, denied);
+assert.equal((await fetch('https://8.8.8.8/')).method, allowed);
+assert.equal((await fetch('data:text/plain,value')).method, allowed);
+assert.equal((await fetch('https://[')).method, denied);
+assert.equal(calls.length, MAX_PENDING_HOSTS);
+
+resolveHost = async () => [publicIp];
+const other = await install();
+assert.equal((await other.fetch('https://0.test/')).method, allowed);
+assert.equal(calls.length, MAX_PENDING_HOSTS + 1);
+release([publicIp]);
+assert.ok((await Promise.all(batch)).every(reply => reply.method === allowed));
+assert.equal((await fetch(overflow)).method, allowed);
+
+const headers = { 'x-client': 'fixture' };
+const local = await install({ allowPrivateNetwork: true, headers });
+assert.deepEqual((await local.fetch(origin)).headers, [{ name: 'x-client', value: 'fixture' }]);
+const offOrigin = await local.fetch('http://127.0.0.1/');
+assert.equal(offOrigin.method, allowed);
+assert.equal(offOrigin.headers, undefined);
+assert.equal(calls.length, MAX_PENDING_HOSTS + 2);
+"#,
+    ])?;
+    let output = Command::new("node").arg(&runner.script).output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn navigation_reads_overlap_and_drain_before_reuse() -> Result<()> {
     let runner = MaterializedRunner::write(&[
         PLAYWRIGHT_RUNNER_HELPERS,
