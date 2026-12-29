@@ -1115,3 +1115,7 @@ Separate the whitespace-delimited scheme from trimmed credentials. Keep authoriz
 ### Phase B · Render test environment
 
 The first jsdom test failed in the host pool during Node module resolution. Split the new render suites into their own DOM project. Existing host suites keep workerd and the same timeout. Four tests passed across both projects with both typechecks. Verified the development-only dependencies and lockfile, Knip and diff.
+
+### Phase B · Render count test
+
+The mounted 201-item fixture measures one list render through initial load, pending refresh and failed refresh. Verified effect teardown, one request per action, error notice and retained input identity. All four targeted cases and both typechecks passed.
