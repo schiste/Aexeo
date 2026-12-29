@@ -21,6 +21,29 @@ use crate::document::EmdashDocument;
 use crate::evaluate::evaluate_documents;
 use crate::site::build_site_from_documents;
 
+// Preserve open-world CMS fields, but never let a duplicate key replace an
+// observation before the typed document or evidence binding sees it.
+fn unique_json(json: &str, label: &str) -> Result<serde_json::Value, JsError> {
+    aexeo_contracts::content_gate_change_validation::parse_unique_json_value(json.as_bytes())
+        .map_err(|error| JsError::new(&format!("failed to parse {label}: {error}")))
+}
+
+fn decode_json<T: serde::de::DeserializeOwned>(json: &str, label: &str) -> Result<T, JsError> {
+    serde_json::from_value(unique_json(json, label)?)
+        .map_err(|error| JsError::new(&format!("failed to parse {label}: {error}")))
+}
+
+fn parse_documents(json: &str) -> Result<Vec<EmdashDocument>, JsError> {
+    let raw = unique_json(json, "documents")?;
+    if let Some(items) = raw.as_array() {
+        for item in items {
+            body_coverage(item)?;
+        }
+    }
+    serde_json::from_value(raw)
+        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))
+}
+
 /// Enrich each Finding with its rule's layer assignment. The plugin's
 /// admin pages group by primary layer (Phase 2 pillar restructure);
 /// without this enrichment the plugin would have to maintain a parallel
@@ -52,11 +75,9 @@ pub fn evaluate_documents_js(
     config_json: Option<String>,
 ) -> Result<String, JsError> {
     install_panic_hook();
-    let documents: Vec<EmdashDocument> = serde_json::from_str(documents_json)
-        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
+    let documents = parse_documents(documents_json)?;
     let config: Config = match config_json.as_deref() {
-        Some(json) if !json.is_empty() => serde_json::from_str(json)
-            .map_err(|error| JsError::new(&format!("failed to parse config: {error}")))?,
+        Some(json) if !json.is_empty() => decode_json(json, "config")?,
         _ => Config::default(),
     };
     let findings = evaluate_documents(&documents, &config)
@@ -72,8 +93,7 @@ pub fn score_intelligence_js(
     manifest_json: Option<String>,
 ) -> Result<String, JsError> {
     install_panic_hook();
-    let documents: Vec<EmdashDocument> = serde_json::from_str(documents_json)
-        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
+    let documents = parse_documents(documents_json)?;
     let site = build_site_from_documents(&documents)
         .map_err(|error| JsError::new(&format!("failed to build site: {error}")))?;
     // Optional manifest: when present, the truth-layer assessment compares it
@@ -86,10 +106,7 @@ pub fn score_intelligence_js(
     // get past this guard and hit serde, which fails loudly — that's the
     // intended behavior (caller bug, not silent fallback).
     let manifest: Option<TruthManifest> = match manifest_json.as_deref() {
-        Some(json) if !json.is_empty() => Some(
-            serde_json::from_str(json)
-                .map_err(|error| JsError::new(&format!("failed to parse manifest: {error}")))?,
-        ),
+        Some(json) if !json.is_empty() => Some(decode_json(json, "manifest")?),
         _ => None,
     };
     let grounding = map_grounding_queries(&site);
@@ -116,8 +133,7 @@ pub fn score_intelligence_js(
 #[wasm_bindgen(js_name = "generateFactsPrompt")]
 pub fn generate_facts_prompt_js(documents_json: &str) -> Result<String, JsError> {
     install_panic_hook();
-    let documents: Vec<EmdashDocument> = serde_json::from_str(documents_json)
-        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
+    let documents = parse_documents(documents_json)?;
     let site = build_site_from_documents(&documents)
         .map_err(|error| JsError::new(&format!("failed to build site: {error}")))?;
     Ok(render_facts_prompt(&site))
@@ -133,11 +149,9 @@ pub fn validate_facts_manifest_js(
     documents_json: &str,
 ) -> Result<String, JsError> {
     install_panic_hook();
-    let manifest: TruthManifest = serde_json::from_str(manifest_json)
-        .map_err(|error| JsError::new(&format!("failed to parse manifest: {error}")))?;
+    let manifest: TruthManifest = decode_json(manifest_json, "manifest")?;
     let validation = validate_truth_manifest(&manifest);
-    let documents: Vec<EmdashDocument> = serde_json::from_str(documents_json)
-        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
+    let documents = parse_documents(documents_json)?;
     let site = build_site_from_documents(&documents)
         .map_err(|error| JsError::new(&format!("failed to build site: {error}")))?;
     let assessment = assess_truth_layer(&site, Some(&manifest));
@@ -155,8 +169,8 @@ fn resolve_content_preset_js(
 ) -> Result<aexeo_core::content_gate::ContentPreset, JsError> {
     let mut sources = aexeo_core::content_presets::builtin_content_presets();
     if let Some(json) = sources_json.filter(|value| !value.is_empty()) {
-        let custom: std::collections::BTreeMap<String, String> = serde_json::from_str(json)
-            .map_err(|error| JsError::new(&format!("failed to parse preset sources: {error}")))?;
+        let custom: std::collections::BTreeMap<String, String> =
+            decode_json(json, "preset sources")?;
         sources.extend(custom);
     }
     aexeo_core::content_presets::resolve_content_preset(preset_name, &sources)
@@ -180,8 +194,7 @@ pub fn evaluate_content_collection_js(
             complete: bool,
         },
     }
-    let raw: serde_json::Value = serde_json::from_str(documents_json)
-        .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
+    let raw = unique_json(documents_json, "documents")?;
     let request: CollectionRequest = serde::Deserialize::deserialize(&raw)
         .map_err(|error| JsError::new(&format!("failed to parse documents: {error}")))?;
     let (mut documents, complete) = match request {
@@ -197,6 +210,7 @@ pub fn evaluate_content_collection_js(
         .or_else(|| raw.get("documents").and_then(|v| v.as_array()))
         .ok_or_else(|| JsError::new("documents must be an array"))?;
     for (document, raw_document) in documents.iter_mut().zip(raw_documents) {
+        body_coverage(raw_document)?;
         apply_observed_metadata(document, raw_document, &preset)?;
     }
     let report =
@@ -239,29 +253,48 @@ fn apply_observed_metadata(
     Ok(())
 }
 
-fn parse_content_document(
-    document_json: &str,
-) -> Result<(EmdashDocument, [bool; 4], bool), JsError> {
-    let raw: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
-    let capabilities = if raw.get("body").is_none() {
-        [false; 4]
-    } else if let Some(value) = raw.get("body_capabilities") {
-        ["text", "headings", "paragraphs", "links"].map(|name| {
-            value
-                .as_array()
-                .is_some_and(|values| values.iter().any(|item| item.as_str() == Some(name)))
-        })
-    } else {
-        [true; 4]
+/// Omitted coverage preserves the legacy assumption of an observed body.
+/// Explicit fields must match the bridge contract, including when body is absent.
+fn body_coverage(raw: &serde_json::Value) -> Result<([bool; 4], bool), JsError> {
+    const FIELDS: [&str; 4] = ["text", "headings", "paragraphs", "links"];
+    let has_body = raw.get("body").is_some();
+    let mut capabilities = [has_body; 4];
+    if let Some(value) = raw.get("body_capabilities") {
+        let names = value
+            .as_array()
+            .ok_or_else(|| JsError::new("body_capabilities must be an array"))?;
+        capabilities = [false; 4];
+        for name in names {
+            let index = FIELDS
+                .iter()
+                .position(|field| Some(*field) == name.as_str())
+                .ok_or_else(|| JsError::new("invalid body_capabilities entry"))?;
+            capabilities[index] = has_body;
+        }
+    }
+    let complete = match raw.get("list_structure_complete") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| JsError::new("list_structure_complete must be a boolean"))?,
     };
-    let lists_complete = raw
-        .get("list_structure_complete")
-        .and_then(|value| value.as_bool())
-        == Some(true)
-        && raw.get("body").is_some()
-        && capabilities.iter().all(|capability| *capability);
-    let mut document: EmdashDocument = serde_json::from_value(raw.clone())
+    Ok((
+        capabilities,
+        complete && capabilities.iter().all(|capability| *capability),
+    ))
+}
+
+struct ParsedContent {
+    document: EmdashDocument,
+    raw: serde_json::Value,
+    capabilities: [bool; 4],
+    lists_complete: bool,
+}
+
+fn parse_content_document(document_json: &str) -> Result<ParsedContent, JsError> {
+    let raw = unique_json(document_json, "document")?;
+    let (capabilities, lists_complete) = body_coverage(&raw)?;
+    let mut document: EmdashDocument = serde::Deserialize::deserialize(&raw)
         .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
     if let Some(value) = raw.get("observed_metadata_fields") {
         let observed: std::collections::BTreeSet<String> = serde_json::from_value(value.clone())
@@ -278,7 +311,12 @@ fn parse_content_document(
             }
         }
     }
-    Ok((document, capabilities, lists_complete))
+    Ok(ParsedContent {
+        document,
+        raw,
+        capabilities,
+        lists_complete,
+    })
 }
 
 // Coverage is part of the extension snapshot: a missing value can mean either
@@ -321,21 +359,23 @@ pub fn project_content_input_js(
     document_json: &str,
     evidence_json: Option<String>,
 ) -> Result<String, JsError> {
-    let (document, capabilities, _) = parse_content_document(document_json)?;
+    let ParsedContent {
+        document,
+        raw,
+        capabilities,
+        ..
+    } = parse_content_document(document_json)?;
     let evidence = evidence_json
         .as_deref()
         .filter(|s| !s.is_empty())
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|error| JsError::new(&format!("failed to parse evidence sources: {error}")))?;
+        .map(|json| decode_json(json, "evidence sources"))
+        .transpose()?;
     let mut input = serde_json::to_value(crate::content::extension_input(
         &document,
         evidence,
         capabilities,
     ))
     .map_err(|error| JsError::new(&format!("failed to serialize input: {error}")))?;
-    let raw: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
     if let Some(coverage) = extension_metadata_coverage(&raw)? {
         input["metadata_coverage"] = coverage;
     }
@@ -346,9 +386,12 @@ pub fn project_content_input_js(
 /// Export observed body capabilities as an adapter-json projection.
 #[wasm_bindgen(js_name = "projectContentAdapter")]
 pub fn project_content_adapter_js(document_json: &str) -> Result<String, JsError> {
-    let (document, capabilities, lists_complete) = parse_content_document(document_json)?;
-    let raw: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
+    let ParsedContent {
+        document,
+        raw,
+        capabilities,
+        lists_complete,
+    } = parse_content_document(document_json)?;
     let observed = raw
         .get("observed_metadata_fields")
         .map(|value| {
@@ -371,12 +414,15 @@ pub fn project_content_adapter_js(document_json: &str) -> Result<String, JsError
 /// Returns JSON null when the adapter cannot supply complete link destinations.
 #[wasm_bindgen(js_name = "projectLinkDestinations")]
 pub fn project_link_destinations_js(document_json: &str) -> Result<String, JsError> {
-    let (document, capabilities, _) = parse_content_document(document_json)?;
+    let ParsedContent {
+        document,
+        raw,
+        capabilities,
+        ..
+    } = parse_content_document(document_json)?;
     if !capabilities[3] {
         return Ok("null".into());
     }
-    let raw: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
     let destinations = crate::content::content_link_destinations(&document);
     if destinations.len() > 10_000 {
         return Err(JsError::new("link destination limit exceeded"));
@@ -397,20 +443,19 @@ pub fn evaluate_content_js(
     link_observations_json: Option<String>,
 ) -> Result<String, JsError> {
     install_panic_hook();
-    let (mut document, capabilities, lists_complete) = parse_content_document(document_json)?;
+    let ParsedContent {
+        mut document,
+        raw,
+        capabilities,
+        lists_complete,
+    } = parse_content_document(document_json)?;
     let preset = resolve_content_preset_js(preset_name, sources_json.as_deref())?;
     // CMS projections are open-world; older callers retain legacy semantics.
-    let raw: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
     apply_observed_metadata(&mut document, &raw, &preset)?;
     let evidence = evidence_json
         .as_deref()
         .filter(|value| !value.is_empty())
-        .map(|json| {
-            serde_json::from_str(json).map_err(|error| {
-                JsError::new(&format!("failed to parse evidence sources: {error}"))
-            })
-        })
+        .map(|json| decode_json(json, "evidence sources"))
         .transpose()?;
     let external = extensions_json
         .as_deref()
@@ -419,10 +464,12 @@ pub fn evaluate_content_js(
             if json.len() > 32 * 1024 * 1024 {
                 return Err(JsError::new("external gate results exceed the size limit"));
             }
-            let mut values: Vec<serde_json::Value> =
-                serde_json::from_str(json).map_err(|error| {
-                    JsError::new(&format!("failed to parse extension results: {error}"))
-                })?;
+            let serde_json::Value::Array(mut values) = unique_json(json, "extension results")?
+            else {
+                return Err(JsError::new(
+                    "failed to parse extension results: expected an array",
+                ));
+            };
             let coverage = extension_metadata_coverage(&raw)?;
             let matches: Vec<bool> = values
                 .iter_mut()
@@ -459,14 +506,10 @@ pub fn evaluate_content_js(
             if json.len() > 32 * 1024 * 1024 {
                 return Err(JsError::new("link observations exceed the size limit"));
             }
-            serde_json::from_str::<crate::content::BoundLinkObservations>(json).map_err(|error| {
-                JsError::new(&format!("failed to parse link observations: {error}"))
-            })
+            decode_json::<crate::content::BoundLinkObservations>(json, "link observations")
         })
         .transpose()?;
     let observations = if let Some(batch) = bound.as_ref() {
-        let raw: serde_json::Value = serde_json::from_str(document_json)
-            .map_err(|error| JsError::new(&format!("failed to parse document: {error}")))?;
         crate::content::bound_link_observations(batch, &raw, &document, capabilities[3])
     } else {
         None

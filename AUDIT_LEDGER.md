@@ -309,3 +309,7 @@ The Worker accepted an array as configJson. A malformed collection reached the p
 ### Phase C · CMS projection and inventory
 
 Removed ten assertions and a portable block double cast. Translation and stack checks narrow live values. Inventory workers retain independent concurrency limits, assign by input position and explicitly handle missing entries. Replaced both sparse array constructors flagged by Oxlint. Reviewed reference identity, order, iterable boundaries and failed classification. Both typechecks, 153 focused tests, the double-cast gate and targeted Oxlint passed.
+
+### Phase C · WASM inputs
+
+The original WASM accepted duplicate metadata and malformed coverage. The bridge now rejects duplicate object members and validates supplied boolean and capability fields, preserving omitted coverage and open CMS properties. Reviewed typed errors, size ceilings and projection ordering. Rustfmt, 23 new checks against real bindings, all eight WASM smoke scripts, the worker build and all five entry declaration comparisons passed.
