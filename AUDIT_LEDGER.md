@@ -726,3 +726,7 @@ Three failures reproduced for superseded manifest and document snapshots. Save m
 ### Phase C · Presence refresh ownership
 
 Compare entity name, website, aliases, prior cache and refresh generation before committing a provider result. Five failures reproduced, including ten delayed requests and a concurrent external cache write. Reviewed the no-manifest and no-organization returns. 35 tests, typechecks, Knip and lint passed. Persisted same-name cache drift remains in #15.
+
+### Phase C · Refresh ownership
+
+Two late completions replaced current results when documents were identical. A namespace generation now guards refresh preparation and commit, including failures and stale-record cleanup. The initial snapshots overlap inside the queue. Calls to CMS and the evaluator stay outside. Reviewed every mutation and error path. Both typechecks, 141 tests, lint and all 25 TypeScript gate sites passed.
