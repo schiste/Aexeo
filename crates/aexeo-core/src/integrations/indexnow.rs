@@ -15,6 +15,7 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 
 use super::{ensure_reports_dir, now_epoch_seconds};
+use crate::error::{UserContext, missing_as_none};
 use crate::link_graph::redact_url;
 use crate::reporting::reports_dir;
 use url::Url;
@@ -131,17 +132,18 @@ pub fn validate_indexnow(
     let key_file_path = root.map(|value| value.join(format!("{key}.txt")));
     let (validation_mode, key_file_present, key_file_matches, remote_status_code, file_warning) =
         if let Some(path) = &key_file_path {
-            if !path.exists() {
-                (
+            // The filename itself contains the key and must stay out of diagnostics.
+            match missing_as_none(fs::read_to_string(path))
+                .user_context("cannot read the local IndexNow key file")?
+            {
+                Some(content) => ("local".to_string(), true, content.trim() == key, None, None),
+                None => (
                     "local".to_string(),
                     false,
                     false,
                     None,
                     Some("missing local key file".to_string()),
-                )
-            } else {
-                let content = fs::read_to_string(path).unwrap_or_default();
-                ("local".to_string(), true, content.trim() == key, None, None)
+                ),
             }
         } else {
             let client = Client::builder().timeout(KEY_VALIDATION_TIMEOUT).build()?;
@@ -161,7 +163,10 @@ pub fn validate_indexnow(
                             )),
                         )
                     } else {
-                        let content = response.text().unwrap_or_default();
+                        let content = response
+                            .text()
+                            .map_err(reqwest::Error::without_url)
+                            .context("cannot read the remote IndexNow key file")?;
                         (
                             "remote".to_string(),
                             true,
@@ -245,6 +250,8 @@ pub fn submit_indexnow(
             )
         })?;
     let status_code = response.status().as_u16();
+    // Only the status determines retry eligibility. The diagnostic body is
+    // optional; losing it must never replay a submission the server accepted.
     let response_body = response
         .text()
         .ok()
@@ -353,10 +360,12 @@ pub fn plan_indexnow_submission(
 
 pub fn load_indexnow_ledger(root: &Path) -> Result<IndexNowLedger> {
     let path = indexnow_ledger_path(root);
-    if !path.exists() {
+    let Some(text) = missing_as_none(fs::read_to_string(&path))
+        .user_context("cannot read the IndexNow ledger")?
+    else {
         return Ok(IndexNowLedger::default());
-    }
-    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+    };
+    serde_json::from_str(&text).user_context("invalid IndexNow ledger")
 }
 
 fn write_indexnow_ledger(root: &Path, ledger: &IndexNowLedger) -> Result<PathBuf> {
@@ -476,6 +485,33 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(!errors.join(" ").contains("private-marker"));
         assert!(errors[1].contains("https://other.invalid/article"));
+    }
+
+    #[test]
+    fn ledger_read_failure_does_not_create_an_empty_history() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load_indexnow_ledger(root.path()).unwrap(),
+            IndexNowLedger::default()
+        );
+        fs::write(reports_dir(root.path()), "not a directory").unwrap();
+        let error = load_indexnow_ledger(root.path()).unwrap_err();
+        assert!(error.is::<std::io::Error>());
+        assert!(crate::error::is_user_error(&error));
+    }
+
+    #[test]
+    fn unreadable_local_key_is_not_a_mismatch_and_keeps_the_cause_private() {
+        let root = tempfile::tempdir().unwrap();
+        let key = "private-marker";
+        let target = "https://example.com";
+        let missing = validate_indexnow(target, key, Some(root.path())).unwrap();
+        assert!(!missing.key_file_present);
+        assert!(missing.errors.is_empty());
+        fs::create_dir(root.path().join(format!("{key}.txt"))).unwrap();
+        let error = validate_indexnow(target, key, Some(root.path())).unwrap_err();
+        assert!(error.is::<std::io::Error>());
+        assert!(!format!("{error:#}").contains(key));
     }
 
     #[test]

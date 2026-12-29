@@ -643,3 +643,7 @@ Four new failures reproduced across observer, storage and worker tests. Rejected
 ### Phase C · Optional site inputs
 
 Missing inputs stay optional. Both loaders now return I/O errors, sitemap checks use the captured document, and unreadable feature inventories surface only for relevant claims. Reviewed rule IDs, missing-file behavior and decoding. The combined core batches passed 100 tests and core Clippy.
+
+### Phase C · Integration reads
+
+Missing ledger and key behavior is unchanged. Read failures and truncated key or snippet bodies retain causes without key paths or request URLs. Ignored optional submit-body diagnostics cannot trigger retries on confirmed HTTP acceptance. Four regressions reproduced. Loopback, 100 combined focused tests, Clippy and diff review passed.
