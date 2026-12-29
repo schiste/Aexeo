@@ -1,5 +1,5 @@
 import {
-  isObject, parseJson, isCount, isSourceLocation,
+  isObject, parseJson, isGateSummary, isSourceMapping, isIndexedSourceLocation,
   emitTelemetry, addProseRhythmMeasurements, addProseVarianceMeasurements,
   emptyPresetSelectionCounts, selectContentPreset,
 } from "../../aexeo-emdash/src/worker-contract.js";
@@ -73,24 +73,15 @@ interface Report {
 }
 
 function isGate(value: unknown): value is Gate {
-  return isObject(value)
-    && (value.gate_id === undefined || typeof value.gate_id === "string")
-    && (value.status === "passed" || value.status === "failed" || value.status === "not_checked")
-    && (value.blocking === undefined || typeof value.blocking === "boolean")
-    && (value.scope === undefined || value.scope === "document" || value.scope === "collection" || value.scope === "site")
-    && (value.required_capability === undefined || typeof value.required_capability === "string")
-    && (value.reason == null || typeof value.reason === "string")
-    && (value.measurements === undefined || isMapOf(value.measurements, isCount))
+  return isObject(value) && isGateSummary(value, "partial")
     && Array.isArray(value.findings) && value.findings.every(isObject);
 }
 
 function isReport(value: unknown): value is Report {
   if (!isObject(value) || !Array.isArray(value.gates) || !value.gates.every(isGate)) return false;
   const { source_mapping: mapping, source_locations: locations } = value;
-  return (mapping === undefined || (isObject(mapping) && isCount(mapping.eligible)
-      && isCount(mapping.mapped) && isCount(mapping.unmapped) && mapping.mapped + mapping.unmapped === mapping.eligible))
-    && (locations === undefined || (Array.isArray(locations) && locations.every(item =>
-      isObject(item) && typeof item.gate_id === "string" && isCount(item.finding_index) && isSourceLocation(item))));
+  return (mapping === undefined || isSourceMapping(mapping))
+    && (locations === undefined || (Array.isArray(locations) && locations.every(isIndexedSourceLocation)));
 }
 
 function checkedReport(value: unknown): Report {
