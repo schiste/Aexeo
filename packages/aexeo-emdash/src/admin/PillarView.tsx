@@ -1,16 +1,13 @@
 // Each pillar shows findings with that primary layer. Secondary layers
 // only appear as chips, so every finding contributes to one total.
 import { primaryLayer, summarizeLayers } from "../layer-summary.js";
+import { FindingTable, FindingsLoadError, SitewideFindings } from "./finding-display.js";
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { useResource } from "./use-resource.js";
-import type {
-  RouteSummary,
-} from "../data-route.js";
 import {
   layerHumanLabel,
   layerOneLineDescription,
-  type FindingSeverity,
   type Layer,
 } from "../types.js";
 
@@ -37,21 +34,7 @@ export function PillarView({
     return <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>;
   }
   if (state.status === "failed") {
-    return (
-      <div className="p-4">
-        <h1 className="text-xl font-semibold">{layerHumanLabel(layer)}</h1>
-        <p className="mt-2 rounded border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700">
-          Failed to load: {state.error}
-        </p>
-        <button
-          type="button"
-          onClick={retry}
-          className="mt-3 rounded border border-kumo-line px-3 py-1.5 text-sm hover:bg-kumo-tint"
-        >
-          Retry
-        </button>
-      </div>
-    );
+    return <FindingsLoadError title={layerHumanLabel(layer)} error={state.error} retry={retry} />;
   }
   const payload = state.data;
   const refreshing = state.status === "refreshing";
@@ -62,10 +45,6 @@ export function PillarView({
   // The existing data route omits accessibility from its four-bucket summary.
   const breakdown = payload.layerBreakdown.find(b => b.layer === layer)
     ?? summarizeLayers([layer], [...findings, ...sitewide])[0];
-  const routesByPath = new Map<string, RouteSummary>();
-  for (const route of payload.routes) {
-    routesByPath.set(route.route, route);
-  }
 
   return (
     <div className="space-y-4 p-4">
@@ -106,23 +85,7 @@ export function PillarView({
 
       {extraSlot}
 
-      {sitewide.length > 0 && (
-        <section className="rounded border border-kumo-line p-3">
-          <h2 className="text-sm font-medium">Sitewide findings</h2>
-          <ul className="mt-2 space-y-1 text-sm">
-            {sitewide.map((finding, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <SeverityBadge severity={finding.severity} />
-                <code className="font-mono text-xs">{finding.rule_id}</code>
-                <span className="flex-1">{finding.message}{finding.suggestion && <span className="block text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</span>}</span>
-                {finding.layers?.secondaries.length ? (
-                  <SecondariesChips layers={finding.layers.secondaries} />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <SitewideFindings view="pillar" findings={sitewide} />
 
       {findings.length === 0 ? (
         sitewide.length === 0 ? (
@@ -131,117 +94,8 @@ export function PillarView({
           </p>
         ) : null
       ) : (
-        <div className="overflow-x-auto rounded border border-kumo-line">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-kumo-tint">
-              <tr>
-                <th className="px-3 py-2 font-medium text-kumo-subtle">Route</th>
-                <th className="px-3 py-2 font-medium text-kumo-subtle">Rule</th>
-                <th className="px-3 py-2 font-medium text-kumo-subtle">Severity</th>
-                <th className="px-3 py-2 font-medium text-kumo-subtle">Message</th>
-                <th className="px-3 py-2 font-medium text-kumo-subtle">Also affects</th>
-              </tr>
-            </thead>
-            <tbody>
-              {findings.map((finding, i) => {
-                const routeInfo = routesByPath.get(finding.route);
-                return (
-                  <tr key={i} className="border-t border-kumo-line">
-                    <td className="px-3 py-2 align-top">
-                      <RouteLinks finding={finding} info={routeInfo} />
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <code className="rounded bg-kumo-tint px-1.5 py-0.5 font-mono text-xs">
-                        {finding.rule_id}
-                      </code>
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <SeverityBadge severity={finding.severity} />
-                    </td>
-                    <td className="px-3 py-2 align-top">{finding.message}{finding.suggestion && <div className="text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</div>}</td>
-                    <td className="px-3 py-2 align-top">
-                      {finding.layers?.secondaries.length ? (
-                        <SecondariesChips layers={finding.layers.secondaries} />
-                      ) : (
-                        <span className="text-xs text-kumo-subtle">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <FindingTable view="pillar" findings={findings} routes={payload.routes} />
       )}
     </div>
-  );
-}
-
-function RouteLinks({
-  finding,
-  info,
-}: {
-  finding: { route: string };
-  info: RouteSummary | undefined;
-}): React.JSX.Element {
-  if (info === undefined) {
-    return <span className="font-mono text-xs">{finding.route}</span>;
-  }
-  return (
-    <span className="space-x-2">
-      {info.editUrl !== "" ? (
-        <a
-          href={info.editUrl}
-          className="font-mono text-xs text-kumo-link hover:underline"
-        >
-          {finding.route}
-        </a>
-      ) : (
-        <span className="font-mono text-xs">{finding.route}</span>
-      )}
-      {info.publishedUrl !== "" && (
-        <a
-          href={info.publishedUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs text-kumo-link hover:underline"
-        >
-          live ↗
-        </a>
-      )}
-      {info.status !== "" && info.status !== "published" && (
-        <span className="text-xs text-kumo-subtle">{info.status}</span>
-      )}
-    </span>
-  );
-}
-
-function SecondariesChips({ layers }: { layers: Layer[] }): React.JSX.Element {
-  return (
-    <span className="space-x-1">
-      {layers.map((layer) => (
-        <span
-          key={layer}
-          className="inline-block rounded border border-kumo-line bg-kumo-tint px-1.5 py-0.5 text-xs text-kumo-subtle"
-          title={layerOneLineDescription(layer)}
-        >
-          {layerHumanLabel(layer).toLowerCase()}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-function SeverityBadge({ severity }: { severity: FindingSeverity }): React.JSX.Element {
-  const classes =
-    severity === "error"
-      ? "bg-red-500/10 text-red-700 border-red-500/40"
-      : "bg-yellow-500/10 text-yellow-800 border-yellow-500/40";
-  return (
-    <span
-      className={`inline-block rounded border px-1.5 py-0.5 text-xs font-medium ${classes}`}
-    >
-      {severity}
-    </span>
   );
 }
