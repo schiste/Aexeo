@@ -1051,3 +1051,7 @@ Validate documents at the host boundary, then keep route keys or five metadata f
 ### Phase C · Stored response fields
 
 Project audit writer fields, review bindings, history events and actor identity explicitly. Three tests initially returned extra private data. All 102 focused cases, typechecks and lint passed after the change. Reviewed legacy identity and actor omissions, report extensions, candidate fields, read-time status and event ordering.
+
+### Phase C · CLI output
+
+Move the already saved snapshot, release page HTML capacity for JSON and release the entire site for text and SARIF. Text profiles skip site construction. Saving, graph binding and profile JSON still receive full snapshots. Reviewed errors and filtered summaries, performance budgets and attestation. 18 unit and 31 integration cases passed, including a 1.05 MB replay fixture, zero retained HTML capacity and a 16 KiB test output budget. Formatting and quality passed.

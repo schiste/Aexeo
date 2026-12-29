@@ -120,22 +120,38 @@ fn selected_runtime_engine<'a>(
         .unwrap_or(config.runtime().browser_engine)
 }
 
-fn runtime_output_artifact(
-    command: &str,
-    audit: &RuntimeAudit,
-    findings: &[aexeo_contracts::Finding],
-    site_url: Option<&str>,
-) -> aexeo_contracts::AuditArtifact {
+fn runtime_metadata(command: &str, audit: &RuntimeAudit) -> aexeo_contracts::AuditArtifact {
     let mut artifact = build_audit_artifact(
         command,
-        findings,
+        &audit.findings,
         audit.status,
         Some(audit.crawl_stats.clone()),
         audit.truncation_reason.clone(),
     );
     artifact.performance = audit.performance.clone();
-    artifact.site = Some(audit_site_snapshot(&audit.site, site_url));
     artifact
+}
+
+fn runtime_output_artifact(
+    command: &str,
+    audit: &RuntimeAudit,
+    site_url: &str,
+) -> aexeo_contracts::AuditArtifact {
+    let mut artifact = runtime_metadata(command, audit);
+    artifact.site = Some(audit_site_snapshot(&audit.site, Some(site_url)));
+    artifact
+}
+
+/// Only after persistence and graph binding can the command release the
+/// replay bodies. Keep the existing page allocation and provenance for JSON.
+fn project_saved_crawl(artifact: &mut aexeo_contracts::AuditArtifact, format: &str) {
+    if format != "json" {
+        artifact.site = None;
+    } else if let Some(site) = &mut artifact.site {
+        for page in &mut site.pages {
+            page.raw_html = String::new();
+        }
+    }
 }
 
 fn load_performance_budget(
@@ -184,22 +200,6 @@ fn apply_performance_budget(
         performance.budget = Some(report);
     }
     passed
-}
-
-fn copy_performance_budget(
-    target: &mut aexeo_contracts::AuditArtifact,
-    source: &aexeo_contracts::AuditArtifact,
-) {
-    let Some(source_budget) = source
-        .performance
-        .as_ref()
-        .and_then(|performance| performance.budget.clone())
-    else {
-        return;
-    };
-    if let Some(target_performance) = target.performance.as_mut() {
-        target_performance.budget = Some(source_budget);
-    }
 }
 
 fn sanitize_baseline_name(name: &str) -> String {
@@ -470,8 +470,7 @@ pub fn command_crawl(submatches: &ArgMatches) -> Result<i32> {
         Ok(audit) => audit,
         Err(error) => return emit_runtime_failure("crawl", format, &error, warnings),
     };
-    let mut full_audit_artifact =
-        runtime_output_artifact("crawl", &audit, &audit.findings, Some(target_url));
+    let mut full_audit_artifact = runtime_output_artifact("crawl", &audit, target_url);
     full_audit_artifact.crawl_attestation = attest_runtime_crawl(
         seed.as_ref(),
         release_marker.as_ref(),
@@ -531,21 +530,31 @@ pub fn command_crawl(submatches: &ArgMatches) -> Result<i32> {
         "crawl",
         config.output().audit_log_limit,
     )?;
+    drop(audit.site);
+    project_saved_crawl(&mut full_audit_artifact, format);
     let findings_to_render = if let Some(baseline_path) = baseline_path {
         let baseline_findings = load_findings_from_audit(Path::new(baseline_path))?;
         let diff = diff_finding_sets(&baseline_findings, &audit.findings);
         if regressions_only {
             diff.new_findings
         } else {
-            audit.findings.clone()
+            audit.findings
         }
     } else {
-        audit.findings.clone()
+        audit.findings
     };
-    let mut render_artifact =
-        runtime_output_artifact("crawl", &audit, &findings_to_render, Some(target_url));
-    copy_performance_budget(&mut render_artifact, &full_audit_artifact);
-    render_artifact.crawl_attestation = full_audit_artifact.crawl_attestation.clone();
+    // Recompute the render summary from the selected findings while moving
+    // the already persisted observations and budget verdict into the result.
+    let mut render_artifact = build_audit_artifact(
+        "crawl",
+        &findings_to_render,
+        audit.status,
+        full_audit_artifact.crawl,
+        full_audit_artifact.truncation_reason,
+    );
+    render_artifact.performance = full_audit_artifact.performance;
+    render_artifact.crawl_attestation = full_audit_artifact.crawl_attestation;
+    render_artifact.site = full_audit_artifact.site;
     let findings_success = if regressions_only {
         findings_to_render.is_empty() && audit.status != AuditStatus::Failed
     } else {
@@ -716,12 +725,12 @@ pub fn command_profile_runtime(submatches: &ArgMatches) -> Result<i32> {
         &mut options,
     )
     .user_context("runtime audit failed")?;
-    let mut artifact =
-        runtime_output_artifact("profile", &audit, &audit.findings, Some(target_url));
+    let mut artifact = runtime_metadata("profile", &audit);
     let performance_budget_passed =
         apply_performance_budget(&mut artifact, performance_budget.as_ref());
     match format {
         "json" => {
+            artifact.site = Some(audit_site_snapshot(&audit.site, Some(target_url)));
             println!("{}", serde_json::to_string_pretty(&artifact)?);
         }
         _ => {
@@ -916,8 +925,7 @@ pub fn command_perf_baseline(submatches: &ArgMatches) -> Result<i32> {
         &mut options,
     )
     .user_context("runtime audit failed")?;
-    let mut artifact =
-        runtime_output_artifact("perf-baseline", &audit, &audit.findings, Some(target_url));
+    let mut artifact = runtime_output_artifact("perf-baseline", &audit, target_url);
     let performance_budget_passed =
         apply_performance_budget(&mut artifact, performance_budget.as_ref());
     let audit_path = write_audit_artifact(
@@ -1256,7 +1264,7 @@ mod tests {
         assert!(load_performance_budget_path(missing).is_err());
     }
 
-    // --- apply / copy budget --------------------------------------------
+    // --- apply budget and project saved crawl --------------------------------------------
 
     fn artifact_with_performance(crawl_elapsed_ms: u64, errors: usize) -> AuditArtifact {
         let mut artifact = artifact(1);
@@ -1328,44 +1336,82 @@ mod tests {
         );
     }
 
-    /// Copying a budget report between artifacts is how a checkpoint gets the
-    /// verdict computed at the end of the crawl, so the source's report must
-    /// land on the target.
     #[test]
-    fn copy_performance_budget_transfers_the_report() {
-        let mut source = artifact_with_performance(1_000, 0);
+    fn saved_crawl_releases_body_capacity_and_preserves_every_other_json_field() -> Result<()> {
+        use aexeo_contracts::{AuditPageSnapshot, AuditSiteSnapshot, CrawlAttestation};
+        let mut saved = artifact_with_performance(1_000, 1);
         let budget = PerformanceBudget {
             max_elapsed_ms: Some(500),
             ..Default::default()
         };
-        apply_performance_budget(&mut source, Some(&(PathBuf::from("b.json"), budget)));
-
-        let mut target = artifact_with_performance(1_000, 0);
-        copy_performance_budget(&mut target, &source);
-
-        let copied = target
-            .performance
-            .as_ref()
-            .and_then(|p| p.budget.clone())
-            .expect("budget copied onto the target");
-        assert!(!copied.passed);
-        assert_eq!(copied.budget_path.as_deref(), Some("b.json"));
+        apply_performance_budget(&mut saved, Some(&(PathBuf::from("b.json"), budget)));
+        saved.crawl_attestation = Some(CrawlAttestation {
+            engine: "http".into(),
+            ..Default::default()
+        });
+        saved.site = Some(AuditSiteSnapshot {
+            pages: vec![
+                AuditPageSnapshot {
+                    route: "/page".into(),
+                    raw_html: "private".repeat(150_000),
+                    response_headers: [("content-type".into(), "text/html".into())].into(),
+                    ..Default::default()
+                },
+                AuditPageSnapshot {
+                    route: "/empty".into(),
+                    raw_html: String::with_capacity(4096),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let refusal = render_audit_command_json_with_graph(
+            "crawl",
+            &saved,
+            false,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(refusal.to_string(), "command output must omit replay HTML");
+        let mut expected = serde_json::to_value(&saved)?;
+        expected["site"]["pages"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("raw_html");
+        let pages = saved.site.as_ref().unwrap().pages.as_ptr();
+        project_saved_crawl(&mut saved, "json");
+        let projected = &saved.site.as_ref().unwrap().pages;
+        assert_eq!(projected.as_ptr(), pages);
+        assert!(projected.iter().all(|page| page.raw_html.capacity() == 0));
+        let graph = serde_json::json!({"page_count": 2});
+        let json = render_audit_command_json_with_graph(
+            "crawl",
+            &saved,
+            false,
+            Some("crawl.json".into()),
+            Vec::new(),
+            Some(&graph),
+            None,
+        )?;
+        assert!(json.len() < 16 * 1024);
+        let output: serde_json::Value = serde_json::from_str(&json)?;
+        assert_eq!(output["artifact"], expected);
+        assert_eq!(output["link_graph_summary"], graph);
+        Ok(())
     }
 
-    /// Copying from a source with no budget is a no-op, not an error — the
-    /// checkpoint path runs with and without budgets configured.
     #[test]
-    fn copy_performance_budget_is_a_noop_without_a_source_report() {
-        let mut target = artifact_with_performance(1_000, 0);
-        let source = artifact_with_performance(1_000, 0);
-        copy_performance_budget(&mut target, &source);
-        assert!(
-            target
-                .performance
-                .as_ref()
-                .and_then(|p| p.budget.as_ref())
-                .is_none()
-        );
+    fn text_and_sarif_release_the_whole_site() {
+        for format in ["text", "sarif"] {
+            let mut saved = artifact_with_performance(1_000, 0);
+            saved.site = Some(Default::default());
+            project_saved_crawl(&mut saved, format);
+            assert!(saved.site.is_none());
+            assert!(saved.performance.as_ref().unwrap().budget.is_none());
+        }
     }
 
     // --- performance_diff_thresholds_from_cli ---------------------------
