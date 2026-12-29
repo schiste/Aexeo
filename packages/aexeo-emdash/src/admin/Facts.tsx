@@ -19,6 +19,7 @@ import { useCallback, useEffect, useReducer, useState } from "react";
 import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from "./manifest-api.js";
 import { canSave, initialEditor, manifestEditor } from "./manifest-editor.js";
 import { readLatest, runExclusive, useRequestSlot } from "./requests.js";
+import { renderPages } from "./finding-display.js";
 import type { ManifestData, ValidationResult } from "./payloads.js";
 
 export function ManifestStatus({ data, error, retry }: {
@@ -56,7 +57,7 @@ export function Facts(): React.JSX.Element {
   const { draft } = editor;
   const activity = editor.status === "changed" ? editor.pending : editor.status;
   const busy = copying || activity === "validating" || activity === "saving";
-  const validationOk = canSave(editor);
+  const validationOk = React.useMemo(() => canSave(editor), [editor]);
 
   const loadCurrent = useCallback((afterSave: boolean) => {
     return readLatest(reads, async signal => {
@@ -226,17 +227,15 @@ export function Facts(): React.JSX.Element {
   );
 }
 
-function ValidationReport({
-  result,
-}: {
-  result: ValidationResult;
-}): React.JSX.Element {
-  const errMismatches = result.assessment.mismatches.filter(
-    (m) => m.severity === "error",
-  );
-  const warnMismatches = result.assessment.mismatches.filter(
-    (m) => m.severity === "warning",
-  );
+type Mismatch = ValidationResult["assessment"]["mismatches"][number];
+
+const ValidationReport = React.memo(function ValidationReport({ result }: { result: ValidationResult }) {
+  const errMismatches: Mismatch[] = [];
+  const warnMismatches: Mismatch[] = [];
+  for (const mismatch of result.assessment.mismatches) {
+    if (mismatch.severity === "error") errMismatches.push(mismatch);
+    else warnMismatches.push(mismatch);
+  }
   return (
     <section className="space-y-3 rounded border border-kumo-line p-3">
       <h2 className="text-sm font-medium">Validation result</h2>
@@ -263,33 +262,25 @@ function ValidationReport({
       {result.validation.errors.length > 0 && (
         <div className="rounded border border-red-500/40 bg-red-500/10 p-2 text-sm">
           <strong>Schema errors:</strong>
-          <ul className="mt-1 list-disc pl-5">
-            {result.validation.errors.map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
+          {renderPages(result.validation.errors, "schema errors", schemaMessages)}
         </div>
       )}
       {result.validation.warnings.length > 0 && (
         <div className="rounded border border-yellow-500/40 bg-yellow-500/10 p-2 text-sm">
           <strong>Schema warnings:</strong>
-          <ul className="mt-1 list-disc pl-5">
-            {result.validation.warnings.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
+          {renderPages(result.validation.warnings, "schema warnings", schemaMessages)}
         </div>
       )}
       {errMismatches.length > 0 && (
         <div className="rounded border border-red-500/40 bg-red-500/10 p-2 text-sm">
           <strong>Mismatches with site (errors):</strong>
-          <MismatchList items={errMismatches} />
+          {renderPages(errMismatches, "site mismatch errors", mismatchList)}
         </div>
       )}
       {warnMismatches.length > 0 && (
         <div className="rounded border border-yellow-500/40 bg-yellow-500/10 p-2 text-sm">
           <strong>Mismatches with site (warnings):</strong>
-          <MismatchList items={warnMismatches} />
+          {renderPages(warnMismatches, "site mismatch warnings", mismatchList)}
         </div>
       )}
       {result.validation.errors.length === 0 &&
@@ -301,17 +292,19 @@ function ValidationReport({
         )}
     </section>
   );
+});
+
+function schemaMessages(messages: readonly string[], start: number): React.JSX.Element {
+  return <ul className="mt-1 list-disc pl-5">
+    {messages.map((message, i) => <li key={start + i}>{message}</li>)}
+  </ul>;
 }
 
-function MismatchList({
-  items,
-}: {
-  items: ValidationResult["assessment"]["mismatches"];
-}): React.JSX.Element {
+function mismatchList(items: readonly Mismatch[], start: number): React.JSX.Element {
   return (
     <ul className="mt-1 list-disc pl-5">
       {items.map((m, i) => (
-        <li key={i}>
+        <li key={start + i}>
           <code className="text-xs">{m.route}</code> · {m.field}: expected{" "}
           <code className="text-xs">{m.expected}</code>, observed{" "}
           <code className="text-xs">{m.observed}</code>{" "}

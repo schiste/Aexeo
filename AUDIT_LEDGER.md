@@ -1139,3 +1139,7 @@ Combined aggregate counts and skipped telemetry work with no info logger. Alread
 ### Phase C · Truth inference
 
 Collect scores and evidence per JSON-LD block and release the parsed data after each block. Preserve homepage weights, tie-breaking, malformed block handling, error-page exclusions and repeated product provenance. Split the regression guard between inference and the independent checker. Reviewed existing and new behavior with 81 core tests and strict Clippy.
+
+### Phase C · Validation and review editors
+
+Bound findings, history and mismatch lists to 100 rows per page plus the selector placeholder and an off-page selection. The mounted editor tests saw no choice or history rereads during edits. They verified the original gate index for the off-page selection and one classification per mismatch across 402 entries, with none repeated after a prompt error. Reviewed draft invalidation and paging controls. Both typechecks, scoped lint and 23 focused tests passed.
