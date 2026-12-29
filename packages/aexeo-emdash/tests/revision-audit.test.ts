@@ -13,6 +13,28 @@ function host() {
 const report = { preset: "article", input_id: "/revision/one", gates: [], applied_fixes: [] };
 
 describe("revision audits", () => {
+  it("does not fetch or expose a different or malformed stored audit", async () => {
+    const { ctx } = host();
+    const stored = { status: "evaluated", collection: "posts", id: "one", revision: "rev1", audit_id: "a", report };
+    for (const patch of [{ audit_id: "private" }, { audit_id: null }, { status: "other" },
+      { id: 1 }, { revision: "" }, { report: { gates: [null] } }, { locale_at_audit: [] }]) {
+      await ctx.kv.set("revision-audit:a", { ...stored, ...patch });
+      expect(await getRevisionAudit(ctx as never, "a")).toEqual({ status: "not_checked", reason: "audit_unavailable" });
+    }
+    expect(ctx.content.get).not.toHaveBeenCalled();
+  });
+
+  it("binds the candidate field before waiting for its digest", async () => {
+    const { ctx } = host();
+    const request = { collection: "posts", id: "one", revision: "rev1", field: "content", candidate: "proposed" };
+    const pending = auditCandidate(ctx as never, request, {
+      preset: { name: "article", fragmentFieldsByCollection: { posts: { content: "article" } } },
+      evaluate: async () => report,
+    });
+    request.field = "changed";
+    expect(await pending).toMatchObject({ status: "evaluated", field: "content", candidate: { field: "content" } });
+  });
+
   it("distinguishes missing audits from storage read failures without leaking details", async () => {
     const { ctx } = host();
     expect(await getRevisionAudit(ctx as never, "missing")).toEqual({ status: "not_checked", reason: "audit_unavailable" });

@@ -1,4 +1,5 @@
-import type { ContentReport } from "./content.js";
+import { isObject } from "./json.js";
+import { hasAuditIdentity } from "./revision-audit.js";
 import type { KvNamespace } from "./plugin.js";
 
 export type ReviewDecision = "retain_with_explanation" | "needs_revision" | "not_applicable";
@@ -9,45 +10,84 @@ export interface ReviewRequest {
   decision: ReviewDecision;
   explanation: string;
 }
-interface StoredAudit {
-  status: "evaluated";
-  audit_id: string;
-  collection: string;
-  id: string;
-  revision: string;
-  report: ContentReport;
-}
-const key = (request: Pick<ReviewRequest, "audit_id" | "gate_id" | "finding_index">) =>
-  `revision-review:${request.audit_id}:${encodeURIComponent(request.gate_id)}:${request.finding_index}`;
-
 type ReviewKey = Pick<ReviewRequest, "audit_id" | "gate_id" | "finding_index">;
-const historyPrefix = (request: ReviewKey) =>
+type AuditId = string & { readonly auditId: unique symbol };
+type GateId = string & { readonly gateId: unique symbol };
+type CheckedKey = ReviewKey & { audit_id: AuditId; gate_id: GateId };
+type AuditBinding = { collection: string; id: string; revision: string };
+type ReviewActor = { kind: "authenticated_account"; id: string } | { kind: "unattributed" };
+type StoredReview = ReviewRequest & AuditBinding & { actor?: ReviewActor; recorded_at: string };
+type ReviewEvent = StoredReview & { actor: ReviewActor; event_id: string };
+
+const key = (request: CheckedKey) =>
+  `revision-review:${request.audit_id}:${encodeURIComponent(request.gate_id)}:${request.finding_index}`;
+const historyPrefix = (request: CheckedKey) =>
   `revision-review-history:${request.audit_id}:${encodeURIComponent(request.gate_id)}:${request.finding_index}:`;
 
-type ReviewActor = { kind: "authenticated_account"; id: string } | { kind: "unattributed" };
+function isKey(value: ReviewKey): value is CheckedKey {
+  return typeof value.audit_id === "string" && value.audit_id.length > 0 && !value.audit_id.includes(":")
+    && typeof value.gate_id === "string" && value.gate_id.length > 0 && value.gate_id.length <= 128
+    && !/[\ud800-\udfff]/u.test(value.gate_id)
+    && Number.isSafeInteger(value.finding_index) && value.finding_index >= 0;
+}
+
+function isDecision(value: unknown): value is ReviewDecision {
+  return value === "retain_with_explanation" || value === "needs_revision" || value === "not_applicable";
+}
+
+async function findingBinding(kv: KvNamespace, request: CheckedKey): Promise<AuditBinding | undefined> {
+  const audit = await kv.get(`revision-audit:${request.audit_id}`);
+  if (!isObject(audit) || !hasAuditIdentity(audit) || audit.status !== "evaluated" || audit.audit_id !== request.audit_id
+      || !isObject(audit.report) || !Array.isArray(audit.report.gates)) return;
+  const gates = audit.report.gates.filter((gate: unknown) => isObject(gate) && gate.gate_id === request.gate_id);
+  const gate: unknown = gates[0];
+  if (gates.length !== 1 || !isObject(gate) || !Array.isArray(gate.findings)) return;
+  const finding: unknown = gate.findings[request.finding_index];
+  if (!isObject(finding) || typeof finding.message !== "string") return;
+  return { collection: audit.collection, id: audit.id, revision: audit.revision };
+}
+
+function isActor(value: unknown): value is ReviewActor {
+  return isObject(value) && (value.kind === "unattributed" ||
+    (value.kind === "authenticated_account" && typeof value.id === "string" && value.id.trim() !== ""));
+}
+
+function isReview(value: unknown, request: CheckedKey, audit: AuditBinding): value is StoredReview {
+  return isObject(value) && value.audit_id === request.audit_id && value.gate_id === request.gate_id
+    && value.finding_index === request.finding_index && value.revision === audit.revision
+    && value.collection === audit.collection && value.id === audit.id && isDecision(value.decision)
+    && typeof value.explanation === "string" && value.explanation.trim() !== "" && value.explanation.length <= 2000
+    && typeof value.recorded_at === "string" && Number.isFinite(Date.parse(value.recorded_at))
+    // Current reviews predate actor attribution. History always includes it.
+    && (value.actor === undefined || isActor(value.actor));
+}
+
+function isEvent(value: unknown, request: CheckedKey, audit: AuditBinding): value is ReviewEvent {
+  return isReview(value, request, audit) && value.actor !== undefined
+    && "event_id" in value && typeof value.event_id === "string" && value.event_id.length > 0;
+}
 
 /** Review records annotate an audit finding; they never suppress findings. */
-export async function setReviewDisposition(kv: KvNamespace, request: ReviewRequest, user?: { id?: unknown }) {
-  const explanation = request.explanation.trim();
-  if (!explanation || explanation.length > 2000 || !Number.isSafeInteger(request.finding_index) || request.finding_index < 0 ||
-      !["retain_with_explanation", "needs_revision", "not_applicable"].includes(request.decision)) {
+export async function setReviewDisposition(kv: KvNamespace, input: ReviewRequest, user?: { id?: unknown }) {
+  // Snapshot the validated identity and decision before the first KV read.
+  const request = { ...input };
+  const explanation = typeof request.explanation === "string" ? request.explanation.trim() : "";
+  if (!explanation || explanation.length > 2000 || !isKey(request) || !isDecision(request.decision)) {
     return { status: "not_recorded", reason: "invalid_review" } as const;
   }
-  let audit: StoredAudit | null | undefined;
+  let audit: AuditBinding | undefined;
   try {
-    audit = await kv.get<StoredAudit>(`revision-audit:${request.audit_id}`);
+    audit = await findingBinding(kv, request);
   } catch {
     return { status: "not_recorded", reason: "audit_read_failed" } as const;
   }
-  const gates = audit?.report?.gates?.filter(gate => gate.gate_id === request.gate_id) ?? [];
-  if (!audit || audit.status !== "evaluated" || audit.audit_id !== request.audit_id || gates.length !== 1 ||
-      !gates[0]?.findings[request.finding_index]) {
-    return { status: "not_recorded", reason: "finding_unavailable" } as const;
-  }
+  if (!audit) return { status: "not_recorded", reason: "finding_unavailable" } as const;
   // Only the host context can provide this identity; request data is never trusted.
   const actor: ReviewActor = typeof user?.id === "string" && user.id.trim()
     ? { kind: "authenticated_account", id: user.id } : { kind: "unattributed" };
-  const record = { ...request, explanation, actor, collection: audit.collection, id: audit.id, revision: audit.revision,
+  const record: StoredReview & { actor: ReviewActor } = {
+    audit_id: request.audit_id, gate_id: request.gate_id, finding_index: request.finding_index,
+    decision: request.decision, explanation, actor, ...audit,
     recorded_at: new Date().toISOString() };
   // These writes are not transactional. History captures a stored submission,
   // including one whose subsequent current-record update might have failed.
@@ -72,41 +112,45 @@ export async function setReviewDisposition(kv: KvNamespace, request: ReviewReque
   return { status: "recorded", review: record } as const;
 }
 
-export async function getReviewDisposition(kv: KvNamespace, request: Pick<ReviewRequest, "audit_id" | "gate_id" | "finding_index">) {
-  let review: unknown;
+export async function getReviewDisposition(kv: KvNamespace, input: ReviewKey) {
+  const request = { ...input };
+  const unavailable = { status: "not_available", reason: "review_read_failed" } as const;
+  if (!isKey(request)) return unavailable;
   try {
-    review = await kv.get(key(request));
+    const review = await kv.get(key(request));
+    if (review == null) return { status: "not_recorded" } as const;
+    const audit = await findingBinding(kv, request);
+    if (!audit || !isReview(review, request, audit)) return unavailable;
+    return { status: "recorded", review } as const;
   } catch {
-    return { status: "not_available", reason: "review_read_failed" } as const;
+    return unavailable;
   }
-  return review ? { status: "recorded", review } as const : { status: "not_recorded" } as const;
 }
 
 /** History is advisory: the host KV is mutable and earlier overwrites are unavailable. */
-export async function getReviewHistory(kv: KvNamespace, request: ReviewKey) {
-  if (!Number.isSafeInteger(request.finding_index) || request.finding_index < 0) {
-    return { status: "not_available", reason: "invalid_finding" } as const;
-  }
-  let audit: StoredAudit | null | undefined;
+export async function getReviewHistory(kv: KvNamespace, input: ReviewKey) {
+  const request = { ...input };
+  if (!isKey(request)) return { status: "not_available", reason: "invalid_finding" } as const;
+  let audit: AuditBinding | undefined;
   try {
-    audit = await kv.get<StoredAudit>(`revision-audit:${request.audit_id}`);
+    audit = await findingBinding(kv, request);
   } catch {
     return { status: "not_available", reason: "audit_read_failed" } as const;
   }
-  const gates = audit?.report?.gates?.filter(gate => gate.gate_id === request.gate_id) ?? [];
-  if (!audit || audit.status !== "evaluated" || audit.audit_id !== request.audit_id || gates.length !== 1 ||
-      !gates[0]?.findings[request.finding_index]) {
-    return { status: "not_available", reason: "finding_unavailable" } as const;
-  }
-  let entries: Awaited<ReturnType<typeof kv.list<Record<string, unknown>>>>;
+  if (!audit) return { status: "not_available", reason: "finding_unavailable" } as const;
+  const unavailable = { status: "not_available", reason: "history_read_failed" } as const;
+  const events: ReviewEvent[] = [];
   try {
-    entries = await kv.list<Record<string, unknown>>(historyPrefix(request));
+    const prefix = historyPrefix(request);
+    const entries = await kv.list(prefix);
+    if (!Array.isArray(entries)) return unavailable;
+    for (const entry of entries) {
+      if (!isObject(entry) || !isEvent(entry.value, request, audit) || entry.key !== prefix + entry.value.event_id) return unavailable;
+      events.push(entry.value);
+    }
   } catch {
-    return { status: "not_available", reason: "history_read_failed" } as const;
+    return unavailable;
   }
-  const events = entries
-    .map(entry => entry.value)
-    .sort((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)) ||
-      String(a.event_id).localeCompare(String(b.event_id)));
+  events.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at) || a.event_id.localeCompare(b.event_id));
   return { status: "available", completeness: "not_guaranteed", events } as const;
 }

@@ -11,6 +11,41 @@ function store() {
 }
 const request = { audit_id: "a", gate_id: "style", finding_index: 0, decision: "retain_with_explanation" as const, explanation: "  The causal clause is intentional.  " };
 describe("revision-bound editorial review", () => {
+  it("keeps the validated finding identity while awaiting the audit", async () => {
+    const kv = store();
+    const input = { ...request };
+    const pending = setReviewDisposition(kv as never, input);
+    input.audit_id = "b";
+    expect(await pending).toMatchObject({ status: "recorded", review: { audit_id: "a" } });
+    expect(await getReviewDisposition(kv as never, request)).toMatchObject({ status: "recorded" });
+    expect(await getReviewDisposition(kv as never, input)).toEqual({ status: "not_recorded" });
+  });
+  it("rejects malformed or misbound current records and history without exposing their values", async () => {
+    const kv = store();
+    const saved = await setReviewDisposition(kv as never, request);
+    if (saved.status !== "recorded") throw new Error("review was not saved");
+    const [entry] = await kv.list("revision-review-history:");
+    if (!entry || !entry.value || typeof entry.value !== "object") throw new Error("missing history");
+    for (const patch of [
+      { audit_id: "b" }, { gate_id: "other" }, { finding_index: 1 }, { revision: "r2" },
+      { id: "another" }, { collection: "private" }, { decision: "approve" }, { explanation: 42 },
+      { recorded_at: "invalid" }, { actor: { kind: "authenticated_account" } },
+    ]) {
+      await kv.set("revision-review:a:style:0", { ...saved.review, ...patch });
+      await kv.set(entry.key, { ...entry.value, ...patch });
+      expect(await getReviewDisposition(kv as never, request)).toEqual({ status: "not_available", reason: "review_read_failed" });
+      expect(await getReviewHistory(kv as never, request)).toEqual({ status: "not_available", reason: "history_read_failed" });
+    }
+    await kv.set(entry.key, { ...entry.value, event_id: "different" });
+    expect(await getReviewHistory(kv as never, request)).toEqual({ status: "not_available", reason: "history_read_failed" });
+  });
+  it("refuses a malformed stored audit without writing review data", async () => {
+    const kv = store();
+    await kv.set("revision-audit:a", { status: "evaluated", audit_id: "a", report: { gates: [null] } });
+    expect(await setReviewDisposition(kv as never, request)).toEqual({ status: "not_recorded", reason: "finding_unavailable" });
+    expect(await getReviewHistory(kv as never, request)).toEqual({ status: "not_available", reason: "finding_unavailable" });
+    expect(await kv.list("revision-review")).toEqual([]);
+  });
   it("retains the reason for the exact finding without suppressing it or carrying it to another audit", async () => {
     const kv = store();
     expect(await setReviewDisposition(kv as never, request)).toMatchObject({ status: "recorded", review: { revision: "r1", explanation: "The causal clause is intentional." } });

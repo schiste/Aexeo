@@ -325,3 +325,7 @@ Five content entry points now validate projections and reports, including gate v
 ### Phase C · Sidecar responses
 
 The old reader accepted null findings and array-valued statuses. Both wire versions now validate findings and exact assessment variants. A size check caught 25.52 kB in the descriptor after adding the shared validators. Marking side-effect-free schema constructors pure lets esbuild omit unused validators, restoring 19.23 kB. Reviewed coverage capability negotiation and failure results. Both typechecks, 112 combined sidecar and revision tests, Knip, all WASM scripts, size limits and declarations passed.
+
+### Phase C · Revision and review identity
+
+Five negative tests exposed mutable candidate fields and malformed or misbound KV records. Snapshot candidate identity before hashing, pair optional providers with their required fields and use internally branded audit and gate IDs. The current review reader spends one extra audit lookup when a review exists to verify source binding. Legacy metadata-only reads and unattributed notes remain supported. Reviewed key formats, partial writes and history ordering. Both typechecks, 112 combined tests, lint, Knip, WASM scripts and declarations passed.
