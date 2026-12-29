@@ -128,23 +128,23 @@ export function withContentPreset(
     const selectionCounts = onPresetSelectionTelemetry ? emptyPresetSelectionCounts() : undefined;
     let selectionStatus: PresetSelectionTelemetry["status"] = "error";
     try {
-      for (const [index, originalDocument] of documents.entries()) {
+      const evaluateDocument = async (originalDocument: EmdashDocument, index: number): Promise<string | undefined> => {
         const collection = context?.collections[index];
         const attested = collection !== undefined && collectionListStructureAttested(preset.listStructureCompleteByCollection, collection);
         const document = attested ? { ...originalDocument, list_structure_complete: true } : originalDocument;
         if (preset.collections !== undefined) {
           if (collection === undefined) {
-            return { ok: false, reason: "content_preset_error", detail: "collection is required for a scoped content preset" };
+            return "collection is required for a scoped content preset";
           }
           if (!preset.collections.includes(collection)) {
             assessments[document.route] = { status: "not_configured", reason: "collection_excluded" };
-            continue;
+            return undefined;
           }
         }
         const selected = selectContentPreset(preset, collection, document.lang);
         if (selectionCounts) selectionCounts[selected.source]++;
         const name = selected.name;
-        if (!name) return { ok: false, reason: "content_preset_error", detail: "empty preset name for collection" };
+        if (!name) return "empty preset name for collection";
         // Inspect the resolved gates before sending private content to a host.
         // A configured provider replaces static snapshots. Never fall back to
         // another document's evidence when the provider is unavailable.
@@ -270,6 +270,12 @@ export function withContentPreset(
           fragments[document.route] = await evaluateFragments(document, collection, sourceSnapshots?.[index], preset, evaluateFragment, fragmentBlockMappings);
         }
         for (const finding of projectPresetFindings(report)) findings.push(finding);
+        return undefined;
+      };
+      for (const [index, document] of documents.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- A fatal preset error must stop later private documents reaching host callbacks.
+        const detail = await evaluateDocument(document, index);
+        if (detail !== undefined) return { ok: false, reason: "content_preset_error", detail };
       }
       selectionStatus = "success";
       return { ok: true, findings, assessments, ...(preset.autoAuditFragments === true ? { fragments } : {}) };
