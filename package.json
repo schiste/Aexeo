@@ -15,6 +15,7 @@
     "check:deps": "knip --dependencies --include devDependencies",
     "check:typed": "oxlint --type-aware -c .oxlintrc.typed.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src",
     "check:layers": "oxlint -c .oxlintrc.boundaries.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src",
-    "check:lifecycle": "node scripts/check-lifecycle.js"
+    "check:lifecycle": "node scripts/check-lifecycle.js",
+    "check:errors": "node scripts/check-errors.js && python3 scripts/check-errors.py"
   }
 }
