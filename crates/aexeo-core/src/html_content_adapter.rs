@@ -1179,8 +1179,8 @@ pub fn html_structured_lists(
     source: &str,
     projected: &str,
     scope: HtmlContentScope,
-) -> Option<Vec<crate::markdown_adapter::StructuredList>> {
-    use crate::markdown_adapter::StructuredList;
+) -> Option<Vec<crate::content_gate::StructuredList>> {
+    use crate::content_gate::StructuredList;
     let map = html_source_map_inner(source, projected, scope, true)?;
     let shapes = map.list_shapes.as_ref()?;
     let dom = parse_document(RcDom::default(), Default::default()).one(source);

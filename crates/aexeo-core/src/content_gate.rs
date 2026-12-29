@@ -37,6 +37,20 @@ pub struct ContentParagraph {
     pub column: usize,
 }
 
+pub(crate) mod list {
+    /// An observed structural list. `item_count` counts direct items only;
+    /// nested lists are separate observations. Positions are one-based source
+    /// coordinates, not offsets into the projected plain text.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct StructuredList {
+        pub item_count: usize,
+        pub depth: usize,
+        pub line: usize,
+        pub column: usize,
+    }
+}
+pub(crate) use list::StructuredList;
+
 /// Optional adapter capabilities beyond the stable content input contract.
 #[derive(Debug, Clone, Default)]
 pub struct ContentContext {
@@ -2787,7 +2801,7 @@ impl ContentPreset {
         heading_levels: Option<&[u8]>,
         collection_complete: bool,
         observer: Option<&mut dyn FnMut(GateObservation)>,
-        lists: Option<&[crate::markdown_adapter::StructuredList]>,
+        lists: Option<&[StructuredList]>,
     ) -> Result<ContentReport> {
         self.evaluate_with_observer_inner(
             input,
@@ -2813,7 +2827,7 @@ impl ContentPreset {
         heading_levels: Option<&[u8]>,
         collection_complete: bool,
         observer: Option<&mut dyn FnMut(GateObservation)>,
-        lists: Option<&[crate::markdown_adapter::StructuredList]>,
+        lists: Option<&[StructuredList]>,
         paragraph_list_items: Option<&[bool]>,
     ) -> Result<ContentReport> {
         self.evaluate_with_observer_inner(
@@ -2840,7 +2854,7 @@ impl ContentPreset {
         heading_levels: Option<&[u8]>,
         collection_complete: bool,
         observer: Option<&mut dyn FnMut(GateObservation)>,
-        lists: Option<&[crate::markdown_adapter::StructuredList]>,
+        lists: Option<&[StructuredList]>,
         paragraph_list_items: Option<&[bool]>,
         literal_projection: Option<&str>,
     ) -> Result<ContentReport> {
@@ -2866,7 +2880,7 @@ impl ContentPreset {
         collection_complete: bool,
         mut observer: Option<&mut dyn FnMut(GateObservation)>,
         heading_levels: Option<&[u8]>,
-        lists: Option<&[crate::markdown_adapter::StructuredList]>,
+        lists: Option<&[StructuredList]>,
         paragraph_list_items: Option<&[bool]>,
         literal_projection: Option<&str>,
     ) -> Result<ContentReport> {
@@ -5540,7 +5554,6 @@ impl ContentPreset {
 mod tests {
     #[test]
     fn list_measurements_cover_all_observations_without_fabricating_unavailable_counts() {
-        use crate::markdown_adapter::StructuredList;
         let preset = ContentPreset::from_toml("version=1\nname='lists'\n[[gates]]\nid='list'\nkind='list_item_count'\nflagged_counts=[3,5]\n").unwrap();
         let input = ContentInput {
             id: "article".into(),
@@ -5638,7 +5651,7 @@ mod tests {
             .evaluate_with_capabilities(&input, &capabilities)
             .unwrap();
         assert_eq!(unavailable.gates[0].status, GateStatus::NotChecked);
-        let lists = [crate::markdown_adapter::StructuredList {
+        let lists = [StructuredList {
             item_count: 3,
             depth: 1,
             line: 1,
@@ -5669,7 +5682,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(empty.gates[0].status, GateStatus::Passed);
-        let invalid = [crate::markdown_adapter::StructuredList {
+        let invalid = [StructuredList {
             item_count: 0,
             depth: 1,
             line: 1,
