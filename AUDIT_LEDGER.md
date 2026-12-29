@@ -1191,3 +1191,7 @@ The browser host owns login, site selection and plugin mounting. No raw localSto
 ### Phase B · Cache checks
 
 AST checks for module-level maps, empty named caches, indefinite freshness and unversioned local storage detected the embedded DNS map at line 166 in 0.42 seconds. Five synthetic assertions include positive and negative cases. Knip, lint and whitespace checks passed. The new gate runs separately until remediation. KV freshness and session isolation need behavioral tests.
+
+### Phase C · Configured WASM
+
+A ten-call burst through two built SDK entry points produced ten explicit instance attempts. The same test now records one shared failure, one successful retry for twenty concurrent calls, isolated document projections and no further attempts on warm access. Initialization retains no request input. All WASM suites, five public declaration comparisons, typechecking, bundle budgets, Knip, lint and workerd tests passed. Reviewed retry, aggregate failure and runtime fallback paths.

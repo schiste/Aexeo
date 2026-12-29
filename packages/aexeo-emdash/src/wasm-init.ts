@@ -34,21 +34,16 @@
 //
 // Lazy-initialized on first call rather than at module load, so
 // emdash's integration setup isn't slowed down by WASM compile.
-// Subsequent calls hit the cached Module.
+// Concurrent calls share initialization. No request data is cached.
 
 import * as glue from "../wasm/aexeo_emdash_bridge_bg.js";
 import { fetchAndCompileWasm } from "./wasm-stream.js";
 
 const WASM_SPECIFIER = "../wasm/aexeo_emdash_bridge_bg.wasm";
 
-let initialized = false;
-let cachedModule: WebAssembly.Module | null = null;
+let initialization: Promise<void> | undefined;
 
 async function loadBridgeModule(): Promise<WebAssembly.Module> {
-  if (cachedModule !== null) {
-    return cachedModule;
-  }
-
   // Path A: bundler-resolved dynamic import. In Cloudflare Workers,
   // Wrangler resolves both static and dynamic `.wasm` imports to a
   // precompiled `WebAssembly.Module` exposed as `default`. In Node
@@ -59,12 +54,10 @@ async function loadBridgeModule(): Promise<WebAssembly.Module> {
     // Node falls back to the filesystem when its WASM import is unavailable.
     const mod = (await import("../wasm/aexeo_emdash_bridge_bg.wasm")) as { default?: unknown };
     if (!(mod.default instanceof WebAssembly.Module)) throw new TypeError("Expected a precompiled WASM module");
-    cachedModule = mod.default;
-    return cachedModule;
+    return mod.default;
   } catch (importFailure) {
     try {
-      cachedModule = await compileBridgeModule();
-      return cachedModule;
+      return await compileBridgeModule();
     } catch (cause) {
       // Retain both attempts when the runtime fallback also fails.
       throw new AggregateError([importFailure, cause], "Could not load the EmDash WASM bridge.", { cause });
@@ -95,10 +88,16 @@ async function compileBridgeModule(): Promise<WebAssembly.Module> {
   return fetchAndCompileWasm(wasmUrl);
 }
 
-async function ensureInitialized(): Promise<void> {
-  if (initialized) {
-    return;
-  }
+function ensureInitialized(): Promise<void> {
+  // Share the entire operation, including instance binding and startup.
+  // Never retain a rejected promise across requests.
+  return initialization ??= initialize().catch(error => {
+    initialization = undefined;
+    throw error;
+  });
+}
+
+async function initialize(): Promise<void> {
   const bridgeModule = await loadBridgeModule();
   const instance = new WebAssembly.Instance(bridgeModule, {
     "./aexeo_emdash_bridge_bg.js":
@@ -106,7 +105,6 @@ async function ensureInitialized(): Promise<void> {
   });
   glue.__wbg_set_wasm(instance.exports as unknown as WebAssembly.Exports);
   (instance.exports as { __wbindgen_start: () => void }).__wbindgen_start();
-  initialized = true;
 }
 
 export async function evaluateDocuments(
