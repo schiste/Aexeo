@@ -1,22 +1,6 @@
-// Shared rendering for the four pillar admin pages.
-//
-// Phase 2 of the four-layer GEO restructure. Each pillar page (the
-// thin wrappers in Retrievability.tsx, Citability.tsx, etc.) mounts
-// this component with a fixed `layer` prop. The component fetches the
-// findings payload, filters to just the rules whose primary layer
-// matches, and renders:
-//
-//   - a one-line description of what the layer means
-//   - the layer-specific finding count + error/warning split
-//   - filtered finding rows, with the row's secondary-layer chips
-//     surfaced inline ("this rule also affects X")
-//
-// The four pillar wrappers exist mostly so the plugin descriptor's
-// admin sidebar reads as four distinct entries (with their own URLs)
-// rather than a single page with a layer filter — that's the editor-
-// facing reframing the four-pillar restructure is about. The actual
-// rendering work lives here.
-
+// Each pillar shows findings with that primary layer. Secondary layers
+// only appear as chips, so every finding contributes to one total.
+import { primaryLayer, summarizeLayers } from "../layer-summary.js";
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { useResource } from "./use-resource.js";
@@ -73,16 +57,11 @@ export function PillarView({
   const refreshing = state.status === "refreshing";
   const toast = state.status === "ready" ? state.notice : null;
 
-  const breakdown = payload.layerBreakdown.find((b) => b.layer === layer);
-  // Filter findings to those whose PRIMARY layer matches. Secondary
-  // layers don't pull a finding into this pillar; they only surface as
-  // a chip on the row when the row's primary is here.
-  const findings = payload.findings.filter(
-    (f) => (f.layers?.primary ?? "citability") === layer,
-  );
-  const sitewide = payload.sitewideFindings.filter(
-    (f) => (f.layers?.primary ?? "citability") === layer,
-  );
+  const findings = payload.findings.filter(f => primaryLayer(f) === layer);
+  const sitewide = payload.sitewideFindings.filter(f => primaryLayer(f) === layer);
+  // The existing data route omits accessibility from its four-bucket summary.
+  const breakdown = payload.layerBreakdown.find(b => b.layer === layer)
+    ?? summarizeLayers([layer], [...findings, ...sitewide])[0];
   const routesByPath = new Map<string, RouteSummary>();
   for (const route of payload.routes) {
     routesByPath.set(route.route, route);
