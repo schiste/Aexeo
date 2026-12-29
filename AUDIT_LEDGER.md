@@ -414,3 +414,7 @@ Consolidated support for partial loggers and checked untrusted pages and items b
 ### Phase C · Finding rows
 
 Carry validated severity and layers into the route, badges and pillar view. Keep the optional layer check, original layer list, ordering and public response properties. Reviewed rendering of legacy rows. Both compiler checks, typed lint and 62 focused tests passed.
+
+### Phase C · Projected content and telemetry
+
+Validate custom field kinds at the host boundary, including the heading range and nested row constraints. Track mapped spans as they are found. Keep optional legacy marks. Use checked measurement values directly and preserve absent coverage for incomplete triples. Reviewed row order, recursion bounds, source path identity and omission behavior. Typed gate, regular lint, both compiler checks and 239 tests across both display and content batches passed.

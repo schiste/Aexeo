@@ -395,7 +395,8 @@ const PORTABLE_DECORATIONS = new Set(["strong", "em", "code", "underline", "stri
 // The bridge understands link marks and these decorations. A used custom or
 // unresolved mark may represent a link in the host renderer; duplicate keys
 // or decoration collisions also make its destination ambiguous.
-function hasUnambiguousLinkMarks(block: PortableTextBlock): boolean {
+// Legacy host spans can omit marks, as accepted by isWireSafeSpan.
+function hasUnambiguousLinkMarks(block: { markDefs?: MarkDef[]; children: { marks?: string[] }[] }): boolean {
   const definitions = new Map<string, string | null>();
   for (const def of block.markDefs ?? []) {
     definitions.set(def._key, definitions.has(def._key) ? null : def._type);
@@ -440,6 +441,7 @@ function portableTextSourceSpanPaths(
   const stack: Array<{ value: unknown; path: Array<string | number>; portableChild: boolean }> = [
     { value: data, path: ["data"], portableChild: false },
   ];
+  let mapped = false;
   let count = 0;
   let inspected = 0;
   for (;;) {
@@ -450,6 +452,7 @@ function portableTextSourceSpanPaths(
     seen.add(current.value);
     if (current.portableChild && targets.has(current.value) && isPortableTextSpan(current.value)) {
       paths.set(current.value, [...current.path, "text"]);
+      mapped = true;
     }
     if (Array.isArray(current.value)) {
       for (let i = 0; i < current.value.length; i++) {
@@ -466,16 +469,11 @@ function portableTextSourceSpanPaths(
       }
     }
   }
-  let mapped = false;
-  const result = blocks.map((block, index) => {
+  if (!mapped) return undefined;
+  return blocks.map((block, index) => {
     if (blockPaths?.[index]) return null;
-    return block.children.map((child) => {
-      const path = paths.get(child) ?? null;
-      if (path !== null) mapped = true;
-      return path;
-    });
+    return block.children.map(child => paths.get(child) ?? null);
   });
-  return mapped ? result : undefined;
 }
 
 function extractSelectedContent(data: Record<string, unknown>, fields: readonly string[], mappings: CustomBlockMappings | undefined, coverage: UnmappedComponents): ExtractedBody | null {
@@ -775,6 +773,21 @@ function isEmdashBlocksArray(
   );
 }
 
+// Validate one host mapping at a time. Nested fields are checked when the
+// corresponding rows are visited, subject to the same recursion limit.
+type MappingField = Exclude<CustomBlockField, { kind: "repeat" }>
+  | { kind: "repeat"; field: string; fields: readonly unknown[]; optional?: boolean };
+
+function isMappingField(entry: unknown): entry is MappingField {
+  if (!isRecord(entry) || typeof entry.field !== "string" || !entry.field ||
+    (entry.optional !== undefined && typeof entry.optional !== "boolean")) return false;
+  if (entry.kind === "heading") return entry.level === undefined ||
+    (typeof entry.level === "number" && Number.isInteger(entry.level) && entry.level >= 1 && entry.level <= 6);
+  if (entry.kind === "link") return typeof entry.hrefField === "string" && entry.hrefField.length > 0;
+  if (entry.kind === "repeat") return Array.isArray(entry.fields) && entry.fields.length > 0;
+  return entry.kind === "paragraph" || entry.kind === "richText";
+}
+
 /** A mapping is a host assertion that its ordered fields cover the rendered body.
  * Unknown block types or malformed values fall back to unverified content. */
 function mapCustomBlocks(
@@ -787,16 +800,11 @@ function mapCustomBlocks(
   const unavailable = () => ({ blocks: blocksToPortableText(blocks), capabilities: [] as [] });
   const result: PortableTextBlock[] = [];
   let capabilities = [...BODY_CAPABILITIES];
-  const mapFields = (record: Record<string, unknown>, fields: readonly CustomBlockField[], depth: number): boolean => {
+  const mapFields = (record: Record<string, unknown>, fields: readonly unknown[], depth: number): boolean => {
     if (depth > 8) { coverage.truncated = true; return false; }
     if (fields.length === 0) return false;
     for (const entry of fields) {
-      if (!entry || typeof entry.field !== "string" || !entry.field ||
-        !["heading", "paragraph", "richText", "link", "repeat"].includes(entry.kind) ||
-        (entry.optional !== undefined && typeof entry.optional !== "boolean")) return false;
-      if (entry.kind === "heading" && entry.level !== undefined && ![1, 2, 3, 4, 5, 6].includes(entry.level)) return false;
-      if (entry.kind === "link" && (typeof entry.hrefField !== "string" || !entry.hrefField)) return false;
-      if (entry.kind === "repeat" && (!Array.isArray(entry.fields) || entry.fields.length === 0)) return false;
+      if (!isMappingField(entry)) return false;
       const value = record[entry.field];
       if ((value === undefined || value === null || value === "") && entry.optional === true) {
         // Optional links must not silently discard a destination without its label.
@@ -814,9 +822,11 @@ function mapCustomBlocks(
         } else {
           return false;
         }
-      } else if (entry.kind === "heading" || entry.kind === "paragraph") {
-        if (typeof value !== "string") return false;
-        result.push({ ...portableTextBlock(value, ""), style: entry.kind === "heading" ? `h${entry.level ?? 2}` : "normal" });
+      } else if (entry.kind === "repeat") {
+        if (!Array.isArray(value)) return false;
+        for (const item of value) {
+          if (!isRecord(item) || !mapFields(item, entry.fields, depth + 1)) return false;
+        }
       } else if (entry.kind === "link") {
         const href = record[entry.hrefField];
         if (typeof value !== "string" || typeof href !== "string" || !href) return false;
@@ -825,13 +835,9 @@ function mapCustomBlocks(
           children: [{ _type: "span", text: value, marks: ["link"] }],
           markDefs: [{ _key: "link", _type: "link", href }],
         });
-      } else if (entry.kind === "repeat") {
-        if (!Array.isArray(value) || !Array.isArray(entry.fields)) return false;
-        for (const item of value) {
-          if (!isRecord(item) || !mapFields(item, entry.fields, depth + 1)) return false;
-        }
       } else {
-        return false;
+        if (typeof value !== "string") return false;
+        result.push({ ...portableTextBlock(value, ""), style: entry.kind === "heading" ? `h${entry.level ?? 2}` : "normal" });
       }
     }
     return true;
@@ -839,14 +845,14 @@ function mapCustomBlocks(
   for (const block of blocks) {
     const type = String(block["_type"]);
     const mapping: unknown = mappings && Object.hasOwn(mappings, type) ? mappings[type] : undefined;
-    let fields: readonly CustomBlockField[];
+    let fields: readonly unknown[];
     if (Array.isArray(mapping)) {
-      fields = mapping as CustomBlockField[];
+      fields = mapping;
     } else if (isRecord(mapping) && Array.isArray(mapping["fields"]) && Array.isArray(mapping["capabilities"])) {
       const declared: unknown[] = mapping["capabilities"];
       if (declared.some((capability) => typeof capability !== "string" || !BODY_CAPABILITIES.includes(capability as BodyCapability)) ||
           new Set(declared).size !== declared.length) return unavailable();
-      fields = mapping["fields"] as CustomBlockField[];
+      fields = mapping["fields"];
       capabilities = intersectCapabilities(capabilities, declared as BodyCapability[]);
     } else {
       if (mapping === undefined) recordUnmapped(coverage, type, "block");

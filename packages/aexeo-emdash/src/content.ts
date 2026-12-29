@@ -170,7 +170,7 @@ export async function projectAdaptedContentAdapter(
     const mapPath = (original: Array<string | number>): Array<string | number> | null => {
       const [body, block, children, child, text] = original;
       if (original.length !== 5 || body !== "body" || children !== "children" || text !== "text" ||
-          typeof block !== "number" || typeof child !== "number" || !Number.isSafeInteger(block) || !Number.isSafeInteger(child) || block < 0 || child < 0) return null;
+          typeof block !== "number" || typeof child !== "number") return null;
       const blockPath = adapted.meta.bodySourcePaths?.[block];
       const path = blockPath ? [...blockPath, "children", child, "text"] : adapted.meta.bodySourceSpanPaths?.[block]?.[child];
       const validPath = path && path.length > 0 && path.length <= 32 && path.every(part =>
@@ -253,27 +253,24 @@ export async function evaluateContent(
     let notApplicableTotal = 0;
     let notApplicableComplete = true;
     for (const gate of report.gates) {
+      const measurements = gate.measurements;
+      const checked = measurements?.checked_destinations;
       if (gate.required_capability === "link_reachability") {
-        const measurements = gate.measurements;
-        const count = measurements?.not_applicable_destinations;
-        if (count === undefined || measurements?.checked_destinations === undefined ||
-            measurements.not_found_destinations === undefined || measurements.unchecked_destinations === undefined) {
+        const notFound = measurements?.not_found_destinations;
+        const unchecked = measurements?.unchecked_destinations;
+        if (checked === undefined || notFound === undefined || unchecked === undefined) {
           notApplicableComplete = false;
         } else {
-          notApplicableTotal += count;
-        }
-      }
-      if (gate.required_capability === "link_reachability" && gate.measurements) {
-        const { checked_destinations, not_found_destinations, unchecked_destinations } = gate.measurements;
-        if (checked_destinations !== undefined && not_found_destinations !== undefined && unchecked_destinations !== undefined) {
           event.link_reachability ??= { checked: 0, not_found: 0, unchecked: 0 };
-          event.link_reachability.checked += checked_destinations;
-          event.link_reachability.not_found += not_found_destinations;
-          event.link_reachability.unchecked += unchecked_destinations;
+          event.link_reachability.checked += checked;
+          event.link_reachability.not_found += notFound;
+          event.link_reachability.unchecked += unchecked;
+          const count = measurements?.not_applicable_destinations;
+          if (count === undefined) notApplicableComplete = false;
+          else notApplicableTotal += count;
         }
       }
-      const checked = gate.measurements?.checked_destinations;
-      const invalid = gate.measurements?.invalid_destinations;
+      const invalid = measurements?.invalid_destinations;
       if (checked !== undefined && invalid !== undefined) {
         event.link_destinations ??= { checked: 0, invalid: 0 };
         event.link_destinations.checked += checked;
