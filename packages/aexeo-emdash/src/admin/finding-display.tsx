@@ -1,5 +1,5 @@
 import type * as React from "react";
-import type { FindingRow, RouteSummary } from "../data-route.js";
+import type { RouteSummary } from "../data-route.js";
 import { layerHumanLabel, layerOneLineDescription, type Finding, type FindingSeverity, type Layer } from "../types.js";
 
 export function FindingsLoadError({
@@ -22,11 +22,14 @@ export function FindingsLoadError({
   );
 }
 
+type DisplayFinding = Pick<Finding, "rule_id" | "severity" | "message" | "suggestion" | "layers"
+  | "aexeo_source_location" | "aexeo_cms_location" | "aexeo_origin">;
+type RouteLink = Pick<RouteSummary, "route" | "status" | "editUrl" | "publishedUrl">;
 type View = "overview" | "pillar";
 
 export function SitewideFindings({ view, findings }: {
   view: View;
-  findings: readonly Finding[];
+  findings: readonly DisplayFinding[];
 }): React.JSX.Element | null {
   if (findings.length === 0) return null;
   return (
@@ -51,7 +54,7 @@ export function SitewideFindings({ view, findings }: {
   );
 }
 
-function locationNotice(finding: Finding): React.ReactNode {
+function locationNotice(finding: DisplayFinding): React.ReactNode {
   const { aexeo_cms_location: cms, aexeo_source_location: source } = finding;
   if (cms) {
     return <div className="text-xs text-kumo-subtle">CMS path {JSON.stringify(cms.path)}, UTF-16 offset {cms.utf16_offset}</div>;
@@ -66,10 +69,10 @@ function locationNotice(finding: Finding): React.ReactNode {
 
 export function FindingTable({ view, findings, routes }: {
   view: View;
-  findings: readonly FindingRow[];
-  routes: readonly RouteSummary[];
+  findings: readonly (DisplayFinding & { route: string })[];
+  routes: readonly RouteLink[];
 }): React.JSX.Element {
-  const routesByPath = new Map<string, RouteSummary>();
+  const routesByPath = new Map<string, RouteLink>();
   for (const route of routes) routesByPath.set(route.route, route);
   return (
     <div className="overflow-x-auto rounded border border-kumo-line">
@@ -122,7 +125,7 @@ export function FindingTable({ view, findings, routes }: {
   );
 }
 
-function routeLinks(route: string, info: RouteSummary | undefined): React.JSX.Element {
+function routeLinks(route: string, info: RouteLink | undefined): React.JSX.Element {
   // Three links in priority order:
   //   1. The route itself, linking to the emdash edit page when we
   //      know the (collection, id) tuple. Falls back to plain text

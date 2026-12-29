@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadFindings, post, readData, refreshFindings } from "../src/admin/api.js";
 import { isFindingsData, isRefreshData } from "../src/admin/findings-data.js";
 import { ManifestStatus } from "../src/admin/Facts.js";
-import { refreshPillar } from "../src/admin/PillarView.js";
+import { pillarRequests, selectPillar } from "../src/admin/PillarView.js";
 
 const payload = {
   routes: [], findings: [], layerBreakdown: [], sitewideFindings: [],
@@ -46,11 +46,12 @@ describe("admin client", () => {
       .mockResolvedValueOnce(Response.json({ data: { payload, summary } }))
       .mockResolvedValueOnce(Response.json({ data: { payload, summary: { ...summary, errors: [] } } })));
     const { signal } = new AbortController();
+    const { update: refreshPillar } = pillarRequests("citability");
     const partial = await refreshPillar(signal);
-    expect(partial.data).toEqual(payload);
+    expect(partial.data).toEqual(selectPillar(payload, "citability"));
     expect(partial.notice).toContain("1 error");
     expect(partial.notice).not.toContain("private detail");
-    await expect(refreshPillar(signal)).resolves.toEqual({ data: payload, notice: "Refreshed 0 routes" });
+    await expect(refreshPillar(signal)).resolves.toEqual({ data: partial.data, notice: "Refreshed 0 routes" });
   });
 
   it("offers a retry instead of a loading message after a manifest read failure", () => {
