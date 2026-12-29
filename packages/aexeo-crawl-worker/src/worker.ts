@@ -183,8 +183,7 @@ async function evaluateRoute(request: Request, env: Env): Promise<Response> {
   return new Response(raw, {
     status: 200,
     headers: {
-      ...corsHeaders(env),
-      "content-type": "application/json",
+      ...jsonHeaders(env),
       [VERSION_HEADER]: WORKER_VERSION,
     },
   });
@@ -217,9 +216,14 @@ function corsHeaders(env: Env): Record<string, string> {
   }
 }
 
+// Do not retain evaluation results or error details in intermediary caches.
+function jsonHeaders(env: Env) {
+  return { ...corsHeaders(env), "content-type": "application/json", "cache-control": "private, no-store" };
+}
+
 function jsonResponse(env: Env, payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { ...corsHeaders(env), "content-type": "application/json" },
+    headers: jsonHeaders(env),
   });
 }
