@@ -58,6 +58,14 @@ describe("sandbox content presets", () => {
     await expect(contentPresetFindings([{}], [], env, evaluate, () => "[]")).rejects.toThrow("invalid content projection");
     expect(fetch).toHaveBeenCalledOnce();
   });
+  it.each([{ measurements: { count: -1 } }, { measurements: { count: 0.1 } }, { required_capability: "other" }])("uses the same gate contract on both sides of the wire for %j", async invalid => {
+    const gate = { gate_id: "words", status: "passed", blocking: false, scope: "document", required_capability: "text", reason: null, ...invalid };
+    const assessment = { status: "evaluated", preset: "article", gates: [gate] };
+    const fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ findings: [], assessments: { "/page": assessment } }) });
+    expect(await evaluateViaSidecar({ fetch }, { url: "https://example.test", authToken: "secret" }, [])).toMatchObject({ ok: false, reason: "invalid_response" });
+    await expect(contentPresetFindings([{ route: "/page" }], [], { CONTENT_PRESET: "article" },
+      () => JSON.stringify({ gates: [{ ...gate, findings: [] }] }), undefined, {})).rejects.toThrow("invalid content report");
+  });
   it("rejects malformed bridge data before publishing assessments", async () => {
     const gate = { gate_id: "words", status: "passed", blocking: false, scope: "document", required_capability: "text", findings: [] };
     for (const report of [

@@ -799,3 +799,7 @@ Generation, discovery and the facts prompt use the existing recursive schema typ
 ### Phase C · Gate metadata
 
 Content reports now validate count measurements as nonnegative safe integers. Shared primitives cover status, scope, capability, source indexing and mapping totals. Reviewed Rust count semantics and complete-record requirements. 35 focused tests and three typechecks passed.
+
+### Phase C · Worker parity
+
+Applied shared gate and source guards to present worker metadata, preserving legacy partial records. Three previously failing cases pass. Reviewed v1 and v2 behavior, worker-only imports and source mapping arithmetic. All 38 tests, typechecks and lint passed.
