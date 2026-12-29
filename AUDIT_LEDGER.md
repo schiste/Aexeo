@@ -1143,3 +1143,7 @@ Collect scores and evidence per JSON-LD block and release the parsed data after 
 ### Phase C · Validation and review editors
 
 Bound findings, history and mismatch lists to 100 rows per page plus the selector placeholder and an off-page selection. The mounted editor tests saw no choice or history rereads during edits. They verified the original gate index for the off-page selection and one classification per mismatch across 402 entries, with none repeated after a prompt error. Reviewed draft invalidation and paging controls. Both typechecks, scoped lint and 23 focused tests passed.
+
+### Phase C · Fragment source paths
+
+Index the private captured snapshot for multi-field evaluations. Only reuse a full walk within both original budgets on plain, unaliased data. Fall back on getters including indexed getters, cycles, aliases, overflow and exotic objects. Detach earlier projections before evaluation. Five fields inspected the unrelated marker once. Tiny inputs may incur extra indexing work. Reviewed source locations, callback mutation, alias and failure handling. Both typechecks and 203 tests passed.

@@ -1,3 +1,4 @@
+import { fragmentPaths, type FragmentPaths } from "./fragment-paths.js";
 import { isObject } from "./json.js";
 import { projectPresetFindings } from "./gate-projection.js";
 import { adaptContentItem, type CustomBlockMappings, type EmdashContentItem } from "./adapter.js";
@@ -25,7 +26,11 @@ export async function evaluateFragments(
   if (!isObject(fields)) return [{ field: "*", preset: "", status: "not_checked", reason: "fragment_configuration_invalid" }];
   const source = item?.type === collection && isObject(item.data) ? item : undefined;
   const assessments: FragmentAssessment[] = [];
-  for (const field of Object.keys(fields)) {
+  const names = Object.keys(fields);
+  // withContentPreset owns a private structured clone for this evaluation.
+  // Never reuse the index across captures, even for the same item and route.
+  const paths: FragmentPaths | undefined = names.length > 1 ? {} : undefined;
+  for (const [position, field] of names.entries()) {
     const name = selectFragmentPreset(preset, collection, field);
     if (!name) {
       assessments.push({ field, preset: "", status: "not_checked", reason: "fragment_preset_invalid" });
@@ -40,7 +45,19 @@ export async function evaluateFragments(
       continue;
     }
     try {
-      const adapted = adaptContentItem(source, { route: document.route, contentFields: [field], ...(blockMappings ? { blockMappings } : {}) });
+      const options = { route: document.route, contentFields: [field], blockMappings, [fragmentPaths]: paths };
+      const adapted = adaptContentItem(source, options);
+      // Original blocks and spans can be returned by reference. Keep an
+      // evaluator's writes out of the snapshot used by subsequent fields.
+      if (paths?.index && position + 1 < names.length && adapted.document.body) {
+        try {
+          adapted.document.body = structuredClone(adapted.document.body);
+        } catch {
+          // A non-cloneable host extension invalidates reuse. The ordinary
+          // fragment evaluator can still process the original projection.
+          paths.index = null;
+        }
+      }
       if (fragmentListStructureAttested(preset.fragmentListStructureCompleteByCollection, collection, field)) {
         adapted.document.list_structure_complete = true;
       }
