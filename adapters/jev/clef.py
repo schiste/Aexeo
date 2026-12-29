@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from http.client import HTTPException
 import urllib.error
 import urllib.request
 
@@ -100,7 +101,7 @@ def main():
         print("review failed: HTTP " + str(error.code), file=sys.stderr)
         error.close()
         return 2
-    except (OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
+    except (HTTPException, OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
         print("review failed: " + type(error).__name__, file=sys.stderr)
         return 2
     return 0
