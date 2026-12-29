@@ -27,6 +27,7 @@ export async function providerResults(provider: ContentGateProvider, input: unkn
   const reader = response.body.getReader();
   try {
     for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- Stop the response stream as soon as the cumulative byte budget is exceeded.
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
