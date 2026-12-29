@@ -925,3 +925,7 @@ Made set-state-in-effect a hard failure after reproducing the Facts finding. Mou
 ### Phase C · Revision evaluator
 
 First confirmed the new check at content_revision_loop.rs:114. The process guard now lives inside the thread scope so errors kill and reap before the implicit join. A full-pipe regression writes 4 MiB to a child that emits an oversized result without reading input. Reviewed exit semantics, primary errors, normal and failed child lifetimes. The new Unix test and 21 revision integration cases passed, as did Clippy and the resource gate.
+
+### Phase C · Resource regression checks
+
+The repository quality scan flagged unwrap in the Unix evaluator test after the previous batch. Changed the fixture to propagate spawn failures and reran the full-pipe regression successfully. Extended the gate to package scripts, matching AbortController identity and Node removeListener. The synthetic wrong-controller case fails as expected. The clean-install scan passed in 0.66 s along with quality, lint, dependency and diff checks.

@@ -51,13 +51,12 @@ mod tests {
     };
 
     #[test]
-    fn oversized_output_unblocks_writer_before_join() {
+    fn oversized_output_unblocks_writer_before_join() -> Result<()> {
         let child = Command::new("sh")
             .args(["-c", "printf over; exec sleep 15"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .spawn()?;
         let start = Instant::now();
         let error = collect(child, &"x".repeat(4 * 1024 * 1024), 2).unwrap_err();
         assert!(aexeo_core::error::is_user_error(&error));
@@ -67,5 +66,6 @@ mod tests {
                 .contains("content report exceeds byte limit")
         );
         assert!(start.elapsed() < Duration::from_secs(8));
+        Ok(())
     }
 }

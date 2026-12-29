@@ -36,9 +36,14 @@ function check(source, lang = Lang.TypeScript) {
     const scope = owner(node) ?? root;
     const handle = node.parent()?.field("name")?.text() ?? node.parent()?.field("left")?.text();
     const [event, handler, options] = args(node);
-    if (listener && /\bsignal\b/.test(options ?? "") && /\b[a-zA-Z_$][\w$]*\.abort\s*\(/.test(scope.text())) continue;
+    const signalOwner = options?.match(/\bsignal\s*:\s*([\w$]+)\.signal\b/)?.[1];
+    if (listener && signalOwner && byName.get("abort")?.some(other =>
+      receiver(other) === signalOwner && index(other) >= index(scope) && index(other) < scope.range().end.index
+    )) continue;
     const release = listener ? method === "on" ? "off" : "removeEventListener" : releases[method];
-    const matches = byName.get(release) ?? [];
+    const matches = method === "on"
+      ? [...(byName.get("off") ?? []), ...(byName.get("removeListener") ?? [])]
+      : byName.get(release) ?? [];
     const ok = matches.some(other => {
       if (index(other) < index(scope) || index(other) >= scope.range().end.index) return false;
       const actual = args(other);
@@ -61,9 +66,12 @@ assert.equal(check("function a(){x.on('a', f)} function b(){x.off('a', f)}").len
 assert.equal(check("const r = x.getReader(); r.releaseLock()").length, 1);
 assert.deepEqual(check("useEffect(() => {const t = setInterval(f,1); x.on('a', f); return () => {clearInterval(t); x.off('a', f)}}, [])"), []);
 assert.deepEqual(check("const r = x.getReader(); try { r.read() } finally { r.releaseLock() }"), []);
-for (const src of ["packages/aexeo-emdash/src", "packages/aexeo-crawl-worker/src", "scripts"]) {
+assert.equal(check("x.addEventListener('a', f, {signal: ac.signal}); other.abort()").length, 1);
+assert.deepEqual(check("x.addEventListener('a', f, {signal: ac.signal}); ac.abort()"), []);
+assert.deepEqual(check("x.on('a', f); x.removeListener('a', f)"), []);
+for (const src of ["packages/aexeo-emdash/src", "packages/aexeo-emdash/scripts", "packages/aexeo-crawl-worker/src", "scripts"]) {
   for (const file of readdirSync(src, { recursive: true }).sort()) {
-    if (!/\.[jt]sx?$/.test(file) || file.endsWith(".d.ts") || file.startsWith("wasm/")) continue;
+    if (!/\.(?:[jt]sx?|[cm]js)$/.test(file) || file.endsWith(".d.ts") || file.startsWith("wasm/")) continue;
     const path = join(src, file);
     const source = readFileSync(path, "utf8");
     for (const issue of check(source, file.endsWith(".tsx") ? Lang.Tsx : Lang.TypeScript)) {
