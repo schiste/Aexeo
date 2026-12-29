@@ -1043,3 +1043,7 @@ Load and refresh now project the selected layer before updating state. Four rout
 ### Phase C · Provider and child output
 
 Adopted a 1 MiB single-response budget consistent with the semantic adapter, including whitespace. Larger Jev or CLEF replies now fail explicitly. Fixed-length short responses still fail even if the partial bytes are valid JSON. Only child stdout is buffered. Reviewed closure, redaction and exit-code handling. All 60 Jev tests passed including loopback and real CLI, plus Ruff.
+
+### Phase C · Findings list metadata
+
+Validate documents at the host boundary, then keep route keys or five metadata fields. Discard validated fragments on list paths and count without duplicate arrays. A fixture with 960 KB of private text retained less than 1 KiB in serialized projections. The full host read remains. Reviewed malformed records, legacy documents, finding extensions and detail parity. 90 tests, both typechecks, lint and I/O checks passed.

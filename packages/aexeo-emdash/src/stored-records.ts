@@ -72,6 +72,31 @@ export function toStoredDocument(value: unknown): StoredDocument | null {
   };
 }
 
+// Host KV only offers full prefix reads. Validate each legacy or current row
+// before projecting, so a malformed body still excludes the entire document.
+async function visitDocumentIndex(kv: KvNamespace, visit: (route: string, meta: EmdashContentMeta) => void) {
+  for (const entry of await kv.list<unknown>("document:")) {
+    const stored = toStoredDocument(entry.value);
+    if (stored) visit(stored.document.route, stored.meta);
+  }
+}
+
+type RouteMetadata = Pick<EmdashContentMeta, "title" | "status" | "collection" | "id" | "publicUrl">;
+
+export async function readRouteMetadata(kv: KvNamespace) {
+  const routes = new Map<string, RouteMetadata>();
+  await visitDocumentIndex(kv, (route, { title, status, collection, id, publicUrl }) => {
+    routes.set(route, { title, status, collection, id, publicUrl });
+  });
+  return routes;
+}
+
+export async function readDocumentRoutes(kv: KvNamespace) {
+  const routes = new Set<string>();
+  await visitDocumentIndex(kv, route => routes.add(route));
+  return routes;
+}
+
 function isFragment(value: unknown): value is FragmentAssessment {
   if (!isObject(value) || typeof value.field !== "string" || typeof value.preset !== "string") return false;
   if (value.status === "not_checked") {
@@ -124,7 +149,23 @@ export async function readStoredFindings(kv: KvNamespace, key: string): Promise<
   return decodeFindings(await kv.get<unknown>(key));
 }
 
-export async function listStoredFindings(kv: KvNamespace): Promise<KvEntry<StoredFindings | null>[]> {
+type ListedFindings = Omit<StoredFindings, "fragments">;
+
+// Fragments belong to the selected document panel only. Decode them for
+// integrity, then release them before waiting for the other list reads.
+export async function listStoredFindings(kv: KvNamespace): Promise<KvEntry<ListedFindings | null>[]> {
   const entries = await kv.list<unknown>("findings:");
-  return entries.map(({ key, value }) => ({ key, value: decodeFindings(value) }));
+  return entries.map(({ key, value }) => {
+    const record = decodeFindings(value);
+    if (!record) return { key, value: null };
+    const { findings, assessment, body_coverage, body_projected_blocks, metadata_coverage, body_unmapped_components } = record;
+    return { key, value: {
+      findings,
+      ...(assessment === undefined ? {} : { assessment }),
+      ...(body_coverage === undefined ? {} : { body_coverage }),
+      ...(body_projected_blocks === undefined ? {} : { body_projected_blocks }),
+      ...(metadata_coverage === undefined ? {} : { metadata_coverage }),
+      ...(body_unmapped_components === undefined ? {} : { body_unmapped_components }),
+    } };
+  });
 }
