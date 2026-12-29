@@ -1195,3 +1195,7 @@ AST checks for module-level maps, empty named caches, indefinite freshness and u
 ### Phase C · Configured WASM
 
 A ten-call burst through two built SDK entry points produced ten explicit instance attempts. The same test now records one shared failure, one successful retry for twenty concurrent calls, isolated document projections and no further attempts on warm access. Initialization retains no request input. All WASM suites, five public declaration comparisons, typechecking, bundle budgets, Knip, lint and workerd tests passed. Reviewed retry, aggregate failure and runtime fallback paths.
+
+### Phase C · Worker response privacy
+
+Mark JSON private and no-store for successes and errors. CORS preflight handling is unchanged. Verified v1, v2, authentication failures, bad input, not found and configured-plugin calls in workerd. All 52 cases, typechecking and lint passed. Reviewed response headers, status codes, failure and cancellation paths.

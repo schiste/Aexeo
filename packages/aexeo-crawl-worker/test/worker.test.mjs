@@ -32,6 +32,7 @@ const post = (worker, body, headers = {}) =>
 const assertJsonError = async (response, status, pattern) => {
   const text = await response.text();
   assert.equal(response.status, status, text);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
   assert.match(response.headers.get("content-type"), /application\/json/);
   assert.equal(response.headers.get("access-control-allow-origin"), SITE_URL);
   assert.match(JSON.parse(text).error, pattern);
@@ -43,6 +44,14 @@ describe("worker", () => {
     worker = await startWorker(TOKEN);
   });
   after(() => worker?.dispose());
+
+  it("prohibits storage of successful results in both wire formats", async () => {
+    for (const responseFormat of [undefined, 2]) {
+      const response = await post(worker, JSON.stringify({ documents: [], responseFormat }));
+      assert.equal(response.status, 200, await response.text());
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+    }
+  });
 
   describe("auth", () => {
     const valid = JSON.stringify({ documents: [] });
