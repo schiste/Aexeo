@@ -1,4 +1,5 @@
 use aexeo_contracts::{Finding, FindingScope};
+use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -6,15 +7,16 @@ use std::path::Path;
 use crate::config::Config;
 use crate::site::{Site, normalize_internal_href};
 
-fn load_feature_data_counts(root: &Path) -> Option<(usize, usize)> {
-    let feature_data = root.join("feature-data.json");
-    let text = fs::read_to_string(feature_data).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let categories = if let Some(array) = value.as_array() {
-        array
-    } else {
-        value.get("categories")?.as_array()?
+fn load_feature_data_counts(root: &Path) -> Result<Option<(usize, usize)>> {
+    let Some(bytes) = crate::error::missing_as_none(fs::read(root.join("feature-data.json")))?
+    else {
+        return Ok(None);
     };
+    let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let categories = value
+        .as_array()
+        .or_else(|| value.get("categories")?.as_array())
+        .context("expected a list of categories")?;
 
     let mut feature_slugs = BTreeSet::new();
     for category in categories {
@@ -27,7 +29,7 @@ fn load_feature_data_counts(root: &Path) -> Option<(usize, usize)> {
             }
         }
     }
-    Some((feature_slugs.len(), categories.len()))
+    Ok(Some((feature_slugs.len(), categories.len())))
 }
 
 fn markdown_links(text: &str) -> Vec<String> {
@@ -187,51 +189,84 @@ pub fn run_llm_rules(site: &Site, config: &Config) -> Vec<Finding> {
         }
     }
 
-    if let Some((feature_count, category_count)) = load_feature_data_counts(&site.root) {
-        if let Some((claimed_features, claimed_categories)) = feature_claim_counts(text)
-            && (claimed_features != feature_count || claimed_categories != category_count)
-        {
-            findings.push(Finding {
-                rule_id: "LLM006".to_string(),
-                message: format!(
-                    "llms.txt feature/category claim drift: expected {} features across {} categories",
-                    feature_count, category_count
-                ),
-                path: llms.to_string_lossy().into_owned(),
-                line: 1,
-                column: 1,
-                severity: "error".to_string(),
-                suggestion: Some(
-                    "regenerate llms.txt from site inventory so key facts match the current feature data"
-                        .to_string(),
-                ),
-                scope: FindingScope::Sitewide,
-                subject: None,
-            });
-        }
-        if let Some(claimed_feature_pages) = feature_page_count(text)
-            && claimed_feature_pages != feature_count
-        {
-            findings.push(Finding {
-                rule_id: "LLM007".to_string(),
-                message: format!(
-                    "llms.txt feature page count drift: expected {}",
-                    feature_count
-                ),
-                path: llms.to_string_lossy().into_owned(),
-                line: 1,
-                column: 1,
-                severity: "error".to_string(),
-                suggestion: Some(
-                    "regenerate llms.txt from site inventory so the feature-page count matches the current routes"
-                        .to_string(),
-                ),
-                scope: FindingScope::Sitewide,
-                subject: None,
-            });
-        }
+    let counts = feature_claim_counts(text);
+    let pages = feature_page_count(text);
+    if counts.is_none() && pages.is_none() {
+        return findings;
     }
-
+    let (feature_count, category_count) = match load_feature_data_counts(&site.root) {
+        Ok(Some(data)) => data,
+        Ok(None) => return findings,
+        Err(error) => {
+            for (rule, relevant) in [("LLM006", counts.is_some()), ("LLM007", pages.is_some())] {
+                if relevant {
+                    findings.push(Finding {
+                        rule_id: rule.to_string(),
+                        message: format!(
+                            "cannot verify llms.txt counts against feature-data.json: {error}"
+                        ),
+                        path: site
+                            .root
+                            .join("feature-data.json")
+                            .to_string_lossy()
+                            .into_owned(),
+                        line: 1,
+                        column: 1,
+                        severity: "error".to_string(),
+                        suggestion: Some(
+                            "provide a readable feature-data.json with a list of categories"
+                                .to_string(),
+                        ),
+                        scope: FindingScope::Sitewide,
+                        subject: None,
+                    });
+                }
+            }
+            return findings;
+        }
+    };
+    if let Some((claimed_features, claimed_categories)) = counts
+        && (claimed_features != feature_count || claimed_categories != category_count)
+    {
+        findings.push(Finding {
+            rule_id: "LLM006".to_string(),
+            message: format!(
+                "llms.txt feature/category claim drift: expected {} features across {} categories",
+                feature_count, category_count
+            ),
+            path: llms.to_string_lossy().into_owned(),
+            line: 1,
+            column: 1,
+            severity: "error".to_string(),
+            suggestion: Some(
+                "regenerate llms.txt from site inventory so key facts match the current feature data"
+                    .to_string(),
+            ),
+            scope: FindingScope::Sitewide,
+            subject: None,
+        });
+    }
+    if let Some(claimed_feature_pages) = pages
+        && claimed_feature_pages != feature_count
+    {
+        findings.push(Finding {
+            rule_id: "LLM007".to_string(),
+            message: format!(
+                "llms.txt feature page count drift: expected {}",
+                feature_count
+            ),
+            path: llms.to_string_lossy().into_owned(),
+            line: 1,
+            column: 1,
+            severity: "error".to_string(),
+            suggestion: Some(
+                "regenerate llms.txt from site inventory so the feature-page count matches the current routes"
+                    .to_string(),
+            ),
+            scope: FindingScope::Sitewide,
+            subject: None,
+        });
+    }
     findings
 }
 
@@ -248,6 +283,29 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn optional_feature_data_errors_only_affect_the_relevant_claims() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("index.html"), "<h1>Home</h1>");
+        write(
+            &root.join("llms.txt"),
+            "# Site\n\n3 features across 2 categories\n",
+        );
+        let mut site = load_site(root).unwrap();
+        let rules = |site: &crate::site::Site| run_llm_rules(site, &Config::default());
+        assert!(rules(&site).is_empty());
+        write(&root.join("feature-data.json"), "invalid");
+        let findings = rules(&site);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, "LLM006");
+        assert!(findings[0].message.contains("feature-data.json"));
+        site.llms_text = Some("# Site\n\n## Feature Pages (3)".into());
+        assert_eq!(rules(&site)[0].rule_id, "LLM007");
+        site.llms_text = Some("# Site".into());
+        assert!(rules(&site).is_empty());
     }
 
     #[test]

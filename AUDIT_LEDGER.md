@@ -639,3 +639,7 @@ Separated failed refresh from failed display and kept raw provider errors out of
 ### Phase C · Logger boundaries
 
 Four new failures reproduced across observer, storage and worker tests. Rejected and throwing loggers are now contained immediately. Diagnostic output contains only a failure count. A secondary sink failure carries forward a count. Reviewed synchronous return, method binding and error privacy. Typechecks, lint and logger tests passed.
+
+### Phase C · Optional site inputs
+
+Missing inputs stay optional. Both loaders now return I/O errors, sitemap checks use the captured document, and unreadable feature inventories surface only for relevant claims. Reviewed rule IDs, missing-file behavior and decoding. The combined core batches passed 100 tests and core Clippy.

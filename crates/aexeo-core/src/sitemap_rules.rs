@@ -1,35 +1,12 @@
 use aexeo_contracts::{Finding, FindingScope};
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
 use crate::config::Config;
 use crate::site::{Site, route_from_urlish};
 
-fn sitemap_error_finding(site: &Site, sitemap: &std::path::Path) -> Finding {
-    let raw = fs::read_to_string(sitemap).unwrap_or_default();
-    let normalized = raw.trim().to_ascii_lowercase();
-    let (rule_id, message): (&str, String) = if normalized.is_empty() {
-        ("MAP005", "sitemap.xml exists but is empty".to_string())
-    } else if normalized.contains("<html") || normalized.contains("<!doctype html") {
-        (
-            "MAP006",
-            "sitemap.xml returned HTML instead of sitemap XML".to_string(),
-        )
-    } else if !normalized.contains("<urlset") && !normalized.contains("<sitemapindex") {
-        (
-            "MAP007",
-            "sitemap.xml exists but is not recognizable sitemap XML".to_string(),
-        )
-    } else {
-        (
-            "MAP002",
-            site.sitemap_error
-                .as_deref()
-                .map(|error| format!("invalid sitemap.xml: {}", error))
-                .unwrap_or_else(|| "invalid sitemap.xml".to_string()),
-        )
-    };
-
+fn sitemap_input_finding(sitemap: &Path, rule_id: &str, message: String) -> Finding {
     Finding {
         rule_id: rule_id.to_string(),
         message,
@@ -43,10 +20,28 @@ fn sitemap_error_finding(site: &Site, sitemap: &std::path::Path) -> Finding {
     }
 }
 
-fn read_sitemap_text(site: &Site, sitemap: &Path) -> String {
-    site.sitemap_text
-        .clone()
-        .unwrap_or_else(|| fs::read_to_string(sitemap).unwrap_or_default())
+fn sitemap_error_finding(sitemap: &Path, raw: Option<&str>, error: &str) -> Finding {
+    let normalized = raw.map(|text| text.trim().to_ascii_lowercase());
+    let (rule, message) = match normalized.as_deref() {
+        Some("") => ("MAP005", "sitemap.xml exists but is empty".to_string()),
+        Some(text) if text.contains("<html") || text.contains("<!doctype html") => (
+            "MAP006",
+            "sitemap.xml returned HTML instead of sitemap XML".to_string(),
+        ),
+        Some(text) if !text.contains("<urlset") && !text.contains("<sitemapindex") => (
+            "MAP007",
+            "sitemap.xml exists but is not recognizable sitemap XML".to_string(),
+        ),
+        _ => ("MAP002", format!("invalid sitemap.xml: {error}")),
+    };
+    sitemap_input_finding(sitemap, rule, message)
+}
+
+fn read_sitemap_text<'a>(site: &'a Site, sitemap: &Path) -> std::io::Result<Option<Cow<'a, str>>> {
+    if let Some(text) = site.sitemap_text.as_deref() {
+        return Ok(Some(Cow::Borrowed(text)));
+    }
+    Ok(crate::error::missing_as_none(fs::read_to_string(sitemap))?.map(Cow::Owned))
 }
 
 fn is_sitemap_index(text: &str) -> bool {
@@ -96,35 +91,34 @@ fn looks_like_iso_lastmod(value: &str) -> bool {
 
 pub fn run_sitemap_rules(site: &Site, _config: &Config) -> Vec<Finding> {
     let sitemap = site.root.join("sitemap.xml");
-    let sitemap_text = read_sitemap_text(site, &sitemap);
-    let sitemap_is_index = is_sitemap_index(&sitemap_text);
-    if site.sitemap_error.is_some() {
+    let text = match read_sitemap_text(site, &sitemap) {
+        Ok(text) => text,
+        Err(error) => {
+            return vec![sitemap_input_finding(
+                &sitemap,
+                "MAP002",
+                format!("cannot read sitemap.xml: {error}"),
+            )];
+        }
+    };
+    let sitemap_text = text.as_deref();
+    let sitemap_is_index = sitemap_text.is_some_and(is_sitemap_index);
+    if let Some(error) = site.sitemap_error.as_deref() {
         if sitemap_is_index && !site.sitemap_routes.is_empty() {
             return Vec::new();
         }
-        return vec![sitemap_error_finding(site, &sitemap)];
+        return vec![sitemap_error_finding(&sitemap, sitemap_text, error)];
     }
     if site.sitemap_routes.is_empty() {
         if sitemap_is_index {
             return Vec::new();
         }
-        let rule_id = if sitemap.exists() { "MAP003" } else { "MAP001" };
-        let message = if sitemap.exists() {
-            "sitemap set contains no URLs"
+        let (rule, message) = if sitemap_text.is_some() {
+            ("MAP003", "sitemap set contains no URLs")
         } else {
-            "missing sitemap.xml"
+            ("MAP001", "missing sitemap.xml")
         };
-        return vec![Finding {
-            rule_id: rule_id.to_string(),
-            message: message.to_string(),
-            path: sitemap.to_string_lossy().into_owned(),
-            line: 1,
-            column: 1,
-            severity: "error".to_string(),
-            suggestion: None,
-            scope: FindingScope::Sitewide,
-            subject: None,
-        }];
+        return vec![sitemap_input_finding(&sitemap, rule, message.to_string())];
     }
 
     let mut findings = Vec::new();
@@ -149,8 +143,8 @@ pub fn run_sitemap_rules(site: &Site, _config: &Config) -> Vec<Finding> {
             });
         }
     }
-    if !sitemap_text.is_empty() {
-        let lastmods = read_tag_values(&sitemap_text, "lastmod");
+    if let Some(text) = sitemap_text.filter(|text| !text.is_empty()) {
+        let lastmods = read_tag_values(text, "lastmod");
         if lastmods.is_empty() {
             findings.push(Finding {
                 rule_id: "MAP008".to_string(),
@@ -208,6 +202,31 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn sitemap_errors_use_the_same_snapshot_as_the_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("index.html"), "<h1>Home</h1>");
+        let path = root.join("sitemap.xml");
+        write(&path, "<html>Not found</html>");
+        let site = load_site(root).unwrap();
+        fs::remove_file(path).unwrap();
+        let findings = run_sitemap_rules(&site, &Config::default());
+        assert_eq!(findings[0].rule_id, "MAP006");
+    }
+
+    #[test]
+    fn sitemap_fallback_distinguishes_absence_from_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("index.html"), "<h1>Home</h1>");
+        let site = load_site(root).unwrap();
+        let rules = || run_sitemap_rules(&site, &Config::default());
+        assert_eq!(rules()[0].rule_id, "MAP001");
+        fs::create_dir(root.join("sitemap.xml")).unwrap();
+        assert_eq!(rules()[0].rule_id, "MAP002");
     }
 
     #[test]
