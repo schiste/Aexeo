@@ -329,3 +329,7 @@ The old reader accepted null findings and array-valued statuses. Both wire versi
 ### Phase C · Revision and review identity
 
 Five negative tests exposed mutable candidate fields and malformed or misbound KV records. Snapshot candidate identity before hashing, pair optional providers with their required fields and use internally branded audit and gate IDs. The current review reader spends one extra audit lookup when a review exists to verify source binding. Legacy metadata-only reads and unattributed notes remain supported. Reviewed key formats, partial writes and history ordering. Both typechecks, 112 combined tests, lint, Knip, WASM scripts and declarations passed.
+
+### Phase C · CMS settings and KV
+
+Validated document, metadata, assessment and settings inputs before use. Three malformed-record regressions reproduced earlier failures. Bare legacy documents and missing span marks are normalized without dropping extensions. Malformed stored assessments become explicit errors. Reviewed collision ordering, in-place compaction and stale-write checks. Both typechecks, 156 tests including the upcoming KV regression fixtures, Knip, lint, WASM and declaration checks passed.

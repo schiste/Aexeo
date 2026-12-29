@@ -109,7 +109,7 @@ const isBlock = /* @__PURE__ */ schema<PortableTextBlock>(() => ({
   })),
 }));
 
-const isEmdashDocument = /* @__PURE__ */ schema<EmdashDocument>(() => ({
+export const isEmdashDocument = /* @__PURE__ */ schema<EmdashDocument>(() => ({
   route: string, title: string, description: optional(string),
   description_source_observed: optional(boolean), canonical: optional(string), lang: optional(string),
   alternates: optional(array(v => isObject(v) && string(v.lang) && string(v.href))),
