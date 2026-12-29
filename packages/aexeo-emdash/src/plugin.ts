@@ -14,6 +14,7 @@ import {
   type EmdashContentItem,
   type EmdashContentMeta,
   adaptContentItemWithContext,
+  mapContentPage,
 } from "./adapter.js";
 import type { SidecarHttp } from "./sidecar.js";
 import { evaluateViaSidecar } from "./sidecar.js";
@@ -491,10 +492,8 @@ export async function handleAfterDelete(
         stored.meta.id === id &&
         stored.meta.collection === collection
       ) {
-        await ctx.kv.delete(entry.key);
-        if (!(await routeHasCollision(ctx.kv, stored.document.route))) {
-          await ctx.kv.delete(findingsKey(stored.document.route));
-        }
+        // oxlint-disable-next-line no-await-in-loop -- Finish each guarded deletion before mutating another record for this identity.
+        await deleteOwnedDocumentLocked(ctx.kv, entry.key, stored.document.route);
       }
     }
   });
@@ -953,6 +952,7 @@ export async function evaluateAndPersistAll(
     const seenCursors = new Set<string>();
     do {
       try {
+        // oxlint-disable-next-line no-await-in-loop -- Only the previous page can supply the next valid cursor.
         const page: ContentList = await ctx.content.list(collection, {
           limit: 100,
           ...(cursor === undefined ? {} : { cursor }),
@@ -962,22 +962,31 @@ export async function evaluateAndPersistAll(
           summary.errors.push(`${collection}: invalid content listing response`);
           break;
         }
-        for (const item of page.items) {
+        // Capture every configured source before a host read can yield, even
+        // for rows waiting on a worker. Fold successes and failures in CMS order.
+        const rows = Array.from(page.items, item => {
           if (!isObject(item) || typeof item.id !== "string" || item.id.trim() === "") {
             listingCoverage.invalid_items += 1;
-            summary.errors.push(`${collection}: invalid content listing item`);
-            continue;
+            return { error: "invalid content listing item" };
           }
           const prior = storedByCollection.get(collection)?.get(item.id);
           if (prior?.some(previous => isOlderRevision(item.updatedAt, previous.meta.updatedAt))) {
-            summary.errors.push(`${collection}: listing contains an older revision`);
-            continue;
+            return { error: "listing contains an older revision" };
           }
           try {
             const sourceSnapshot = options.evaluator.captureSourceItem?.(item);
+            return { item: sourceSnapshot ?? item, sourceSnapshot };
+          } catch {
+            return { error: "content adaptation failed", item };
+          }
+        });
+        // oxlint-disable-next-line no-await-in-loop -- Drain page workers before advancing the cursor and expiring the URL cache.
+        const outcomes = await mapContentPage(rows, ctx.content, async (row, pageApi) => {
+          if (row.error !== undefined) return row;
+          try {
             const adapted = await adaptContentItemWithContext(
-              sourceSnapshot ?? item,
-              ctx.content,
+              row.item,
+              pageApi,
               ctx.site?.locale,
               options.blockMappings,
               options.contentFieldsByCollection?.[collection],
@@ -985,22 +994,26 @@ export async function evaluateAndPersistAll(
               options.metadataFieldsByCollection?.[collection],
               options.titleFieldsByCollection?.[collection],
             );
-            if (options.contentFieldsUnavailable && adapted.document.body !== undefined) adapted.document.body_capabilities = [];
-            documents.push(adapted.document);
-            documentCollections.push(adapted.meta.collection);
-            sourceItems.push(sourceSnapshot);
-            if (documentRoutes.has(adapted.document.route)) duplicateRoutes.add(adapted.document.route);
-            documentRoutes.add(adapted.document.route);
-            adaptedByRoute.set(adapted.document.route, {
-              document: adapted.document,
-              meta: adapted.meta,
-            });
+            return { adapted, sourceSnapshot: row.sourceSnapshot };
           } catch {
-            // Continue the listing, but never treat this inventory as complete.
             // Exception messages may contain content or credentials.
-            adaptationFailures.push({ item, collection });
-            summary.errors.push(`${collection}: content adaptation failed`);
+            return { error: "content adaptation failed", item: row.item };
           }
+        });
+        for (const outcome of outcomes) {
+          if (outcome.error !== undefined) {
+            if (outcome.item) adaptationFailures.push({ item: outcome.item, collection });
+            summary.errors.push(`${collection}: ${outcome.error}`);
+            continue;
+          }
+          const { adapted, sourceSnapshot } = outcome;
+          if (options.contentFieldsUnavailable && adapted.document.body !== undefined) adapted.document.body_capabilities = [];
+          documents.push(adapted.document);
+          documentCollections.push(adapted.meta.collection);
+          sourceItems.push(sourceSnapshot);
+          if (documentRoutes.has(adapted.document.route)) duplicateRoutes.add(adapted.document.route);
+          documentRoutes.add(adapted.document.route);
+          adaptedByRoute.set(adapted.document.route, adapted);
         }
         if (page.hasMore) {
           if (typeof page.cursor !== "string" || page.cursor.trim() === "" || seenCursors.has(page.cursor)) {
@@ -1046,15 +1059,18 @@ export async function evaluateAndPersistAll(
         break;
       }
     }
-    const routesToCheck = [...documentRoutes];
-    for (let offset = 0; offset < routesToCheck.length; offset += 16) {
-      const batch = routesToCheck.slice(offset, offset + 16);
-      const collisions = await Promise.all(batch.map(async route => ({ route, collision: await readRouteCollision(kv, route) })));
-      for (const { route, collision } of collisions) {
-        if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
-            (collision !== null && (summary.errors.length > 0 || !coversOwners(collision, scannedCollections)))) {
-          withheldRoutes.add(route);
-        }
+    // Take a fresh observation after CMS reads, inside the write queue. Both
+    // hosts return the full prefix with values. Avoid loading it for one small
+    // batch, and never reuse these results for a later mutation guard.
+    const preflight = documentRoutes.size > 16
+      ? await kv.list<unknown>("findings:").then(collisionIndex)
+      : new Map(await Promise.all(Array.from(documentRoutes, async route =>
+        [route, await readRouteCollision(kv, route)] as const)));
+    for (const route of documentRoutes) {
+      const collision = preflight.get(route);
+      if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
+          (collision && (summary.errors.length > 0 || !coversOwners(collision, scannedCollections)))) {
+        withheldRoutes.add(route);
       }
     }
     if (withheldRoutes.size > 0 && summary.errors.length === 0) {
@@ -1096,6 +1112,7 @@ export async function evaluateAndPersistAll(
         const prior = initialByRoute.get(route) ?? null;
         const owners = documentsForCollision.get(route) ?? [];
         if (prior) owners.push(prior.meta.collection);
+        // oxlint-disable-next-line no-await-in-loop -- Check and mark each owner before starting the next KV mutation.
         await markRouteCollisionLocked(ctx, route, prior, owners);
       }
     }
@@ -1104,6 +1121,7 @@ export async function evaluateAndPersistAll(
       for (const { item, collection } of adaptationFailures) {
         for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
           if (documentRoutes.has(stored.document.route)) continue;
+          // oxlint-disable-next-line no-await-in-loop -- Invalidating one revision can remove other routes for the same identity.
           await markAdaptationUnavailableLocked(ctx, item, stored);
         }
       }
@@ -1116,6 +1134,7 @@ export async function evaluateAndPersistAll(
     for (const stored of adaptedByRoute.values()) {
       const route = stored.document.route;
       const initial = initialByRoute.get(route) ?? null;
+      // oxlint-disable-next-line no-await-in-loop -- Read the current owner immediately before its write, after earlier mutations.
       const current = await readStoredDocument(kv, route);
       // A save or delete may land while listing or adapting, including at the
       // same timestamp. Keep that newer state and do not evaluate the stale
@@ -1125,6 +1144,7 @@ export async function evaluateAndPersistAll(
         changedRoutes.add(route);
         continue;
       }
+      // oxlint-disable-next-line no-await-in-loop -- Complete the checked write before validating the next owner's snapshot.
       await kv.set(documentKey(route), stored);
     }
     if (changedRoutes.size) {
@@ -1157,7 +1177,9 @@ export async function evaluateAndPersistAll(
         assessment: { status: "error", reason: result.reason, detail: result.detail },
       });
       for (const [route, stored] of adaptedByRoute) {
+        // oxlint-disable-next-line no-await-in-loop -- Recheck ownership after the prior write before publishing this failure.
         if (!collisionsAtStart.has(route) && !(await isSuperseded(kv, stored))) {
+          // oxlint-disable-next-line no-await-in-loop -- Finish the guarded failure write before checking another revision.
           await kv.set(findingsKey(route), {
             route, findings: [],
             assessment: { status: "error", reason: result.reason, detail: result.detail },
@@ -1223,6 +1245,7 @@ export async function evaluateAndPersistAll(
       // A save or delete that landed during the sweep owns this route now.
       const expected = collisionsAtStart.get(route);
       if (expected && (!inventoryComplete || changed)) continue;
+      // oxlint-disable-next-line no-await-in-loop -- A save during the previous write can supersede this route's findings.
       if (stored && await isSuperseded(kv, stored, expected)) continue;
       const context = {
         route,
@@ -1239,6 +1262,7 @@ export async function evaluateAndPersistAll(
           : suppressionFilter.apply(context, findings);
       countCmsLocations(cmsLocationCounts, filtered);
       if (stored) countCmsProjection(projectionCounts, stored.document);
+      // oxlint-disable-next-line no-await-in-loop -- Commit the checked findings before counting them or checking another owner.
       await kv.set(findingsKey(route), {
         route, findings: filtered,
         ...(stored === undefined ? {} : { body_coverage: cmsBodyCoverage(stored.document), metadata_coverage: cmsMetadataCoverage(stored.document) }),
@@ -1260,8 +1284,11 @@ export async function evaluateAndPersistAll(
       // the start and every known owner collection was fully scanned.
       for (const [route, previous] of collisionsAtStart) {
         if (route === "*" || documentRoutes.has(route) || !coversOwners(previous, scannedCollections)) continue;
+        // oxlint-disable-next-line no-await-in-loop -- Recheck that this route is still orphaned after all earlier deletions.
         if (await readStoredDocument(kv, route) !== null) continue;
+        // oxlint-disable-next-line no-await-in-loop -- Only an orphan can be cleared, and a new conflict must survive.
         const current = await readRouteCollision(kv, route);
+        // oxlint-disable-next-line no-await-in-loop -- Delete only the marker just checked before advancing to another orphan.
         if (current?.snapshot === previous.snapshot) await kv.delete(findingsKey(route));
       }
     }
@@ -1351,10 +1378,8 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
   }
   for (const { key, previous } of sameEntry) {
     if (previous.document.route === route) continue;
-    await ctx.kv.delete(key);
-    if (!(await routeHasCollision(ctx.kv, previous.document.route))) {
-      await ctx.kv.delete(findingsKey(previous.document.route));
-    }
+    // oxlint-disable-next-line no-await-in-loop -- Finish each guarded removal of the old identity before claiming its new route.
+    await deleteOwnedDocumentLocked(ctx.kv, key, previous.document.route);
   }
   await ctx.kv.set(documentKey(route), stored);
   return { status: "saved" };
@@ -1364,8 +1389,10 @@ async function readRouteCollision(kv: KvNamespace, route: string): Promise<Route
   return parseRouteCollision(await kv.get<unknown>(findingsKey(route)));
 }
 
-async function routeHasCollision(kv: KvNamespace, route: string): Promise<boolean> {
-  return (await readRouteCollision(kv, route)) !== null;
+async function deleteOwnedDocumentLocked(kv: KvNamespace, key: string, route: string): Promise<void> {
+  await kv.delete(key);
+  // Other owners may still rely on a collision marker after this deletion.
+  if (!(await readRouteCollision(kv, route))) await kv.delete(findingsKey(route));
 }
 
 function recordRouteCollisions(ctx: SandboxCtx, routes: number, operation: "save" | "refresh"): void {
@@ -1410,10 +1437,13 @@ async function removeStaleDocumentsLocked(
     ) {
       continue;
     }
+    // oxlint-disable-next-line no-await-in-loop -- Check the latest collision immediately before deleting a stale route.
     const collision = await readRouteCollision(ctx.kv, stored.document.route);
     if (collision?.snapshot !== initialCollisions.get(stored.document.route)?.snapshot ||
         (collision && !coversOwners(collision, scannedCollections))) continue;
+    // oxlint-disable-next-line no-await-in-loop -- A failed document deletion must leave its findings intact.
     await ctx.kv.delete(entry.key);
+    // oxlint-disable-next-line no-await-in-loop -- Finish cleanup of this owner before checking the next stale route.
     await ctx.kv.delete(findingsKey(stored.document.route));
   }
 }

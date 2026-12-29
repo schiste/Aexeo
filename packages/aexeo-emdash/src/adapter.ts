@@ -128,6 +128,48 @@ export interface AdaptedContent {
   meta: EmdashContentMeta;
 }
 
+// Four rows each issue at most two host reads at a time, including alternates.
+// Drain both reads on failure before reusing a row's slots on the next item.
+const PAGE_WORKERS = 4;
+const ALTERNATE_WORKERS = 2;
+
+async function mapConcurrent<T, U>(
+  items: readonly T[], limit: number, read: (item: T) => Promise<U>,
+): Promise<U[]> {
+  const pending = items.entries();
+  const results: U[] = [];
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (const [index, item] of pending) {
+      // oxlint-disable-next-line no-await-in-loop -- A worker must release its read slot before taking another item.
+      results[index] = await read(item);
+    }
+  });
+  for (const result of await Promise.allSettled(workers)) {
+    if (result.status === "rejected") throw result.reason;
+  }
+  return results;
+}
+
+/** Share URL resolutions across the current page only, including in-flight reads. */
+export function mapContentPage<T, U>(
+  items: readonly T[], api: ContentUrlApi, adapt: (item: T, page: ContentUrlApi) => Promise<U>,
+): Promise<U[]> {
+  const urls = new Map<string, Promise<string | null>>();
+  const page: ContentUrlApi = {
+    getTranslations: (collection, id) => api.getTranslations(collection, id),
+    getPublicUrl(collection, id) {
+      const key = JSON.stringify([collection, id]);
+      let url = urls.get(key);
+      if (!url) {
+        url = api.getPublicUrl(collection, id);
+        urls.set(key, url);
+      }
+      return url;
+    },
+  };
+  return mapConcurrent(items, PAGE_WORKERS, item => adapt(item, page));
+}
+
 /**
  * Adapt a stored content row using EmDash's route resolver. The host API
  * accounts for collection URL patterns, locale prefixes, and slash policy;
@@ -143,10 +185,14 @@ export async function adaptContentItemWithContext(
   metadataFields?: MetadataFields,
   titleFields?: readonly DescriptionField[],
 ): Promise<AdaptedContent> {
-  const publicUrl =
+  const [url, translations] = await Promise.allSettled([
     content.status === "published"
-      ? await contentApi.getPublicUrl(content.type, content.id)
-      : null;
+      ? Promise.resolve().then(() => contentApi.getPublicUrl(content.type, content.id))
+      : null,
+    Promise.resolve().then(() => contentApi.getTranslations(content.type, content.id)),
+  ]);
+  if (url.status === "rejected") throw url.reason;
+  const publicUrl = url.value;
   const route =
     publicUrl === null ? deriveRoute(content) : routeFromPublicUrl(publicUrl);
   const adapted = adaptContentItem(content, {
@@ -160,12 +206,9 @@ export async function adaptContentItemWithContext(
     ...(titleFields === undefined ? {} : { titleFields }),
   });
 
-  const translationSet = await contentApi.getTranslations(
-    content.type,
-    content.id,
-  );
-  const alternates = await Promise.all(
-    translationSet.translations.map(async (translation) => {
+  if (translations.status === "rejected") throw translations.reason;
+  const alternates = await mapConcurrent(
+    translations.value.translations, ALTERNATE_WORKERS, async (translation) => {
       const lang = translation.locale;
       if (translation.status !== "published" || typeof lang !== "string" || !lang) return null;
       const href =
@@ -174,7 +217,7 @@ export async function adaptContentItemWithContext(
           : await contentApi.getPublicUrl(content.type, translation.id);
       if (href === null) return null;
       return { lang, href };
-    }),
+    },
   );
   const uniqueAlternates = new Map<string, { lang: string; href: string }>();
   for (const alternate of alternates) {
