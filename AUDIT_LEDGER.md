@@ -462,3 +462,7 @@ Replaced six deep imports with a single private workspace contract and isolated 
 ### Phase C · Findings client
 
 Four fetch calls in two views now use a typed client. Reviewed POST paths, exact empty JSON body, CSRF header, abort and error identity and distinct refresh response. Component timing and toast wording are unchanged. Both compiler checks, declarations, budgets, Knip, lint and 49 focused tests passed.
+
+### Phase C · Presence schema
+
+Shared pure URL and result guards now serve the admin payload, cache reader and live providers. Reviewed status variants, URL credentials and the unchanged timestamp check. Both compiler checks, lint, Knip and 170 focused tests across the two schema batches passed.

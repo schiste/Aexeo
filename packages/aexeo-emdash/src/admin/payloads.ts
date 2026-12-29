@@ -4,7 +4,8 @@ import type { ReviewDecision } from "../review-dispositions.js";
 import { isFactValidationResult } from "../facts-schema.js";
 import { isCount } from "../finding-schema.js";
 import { isObject } from "../json.js";
-import { isSourceResult, type SourceResult } from "../presence-check.js";
+import { isSourceResult } from "../presence-schema.js";
+import type { SourceResult } from "../presence-check.js";
 
 export interface ManifestData {
   manifest: unknown | null;

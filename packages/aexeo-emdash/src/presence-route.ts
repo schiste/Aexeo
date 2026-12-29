@@ -25,8 +25,8 @@ import {
   type SourceResult,
   checkAllSources,
   entityFromManifest,
-  isSourceResult,
 } from "./presence-check.js";
+import { isSourceResult } from "./presence-schema.js";
 import { isObject } from "./json.js";
 
 // 24h, in ms. The "freshness" the editor sees in the UI is computed
