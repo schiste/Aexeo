@@ -23,6 +23,15 @@ def http_issues(source):
                     yield call.lineno, "close HTTPError bodies before propagation"
 
 
+def check_writer(path):
+    source = path.read_text()
+    for match in re.finditer(r"writer\s*\.join\(\)", source):
+        prefix = source[:match.start()].rsplit("fn ", 1)[-1]
+        if ".wait()" not in prefix:
+            line = source.count("\n", 0, match.start()) + 1
+            yield f"{path}:{line}: finish or terminate the evaluator before joining stdin"
+
+
 def check():
     for path in Path("adapters").rglob("*.py"):
         if path.name.startswith("test_") or "tests" in path.parts:
@@ -39,6 +48,9 @@ def check():
         if "try {" not in prefix or f"page.off({label})" not in cleanup:
             line = src.count("\n", 0, src.index(session) + match.start()) + 1
             yield f"{path}:{line}: guard page.on({label}) with try/finally"
+    for path in Path("crates/aexeo-cli/src/commands").glob("content_revision_loop*/**/*.rs"):
+        yield from check_writer(path)
+    yield from check_writer(Path("crates/aexeo-cli/src/commands/content_revision_loop.rs"))
     path = Path("packages/aexeo-emdash/src/presence-check.ts")
     if re.search(r"return await fetcher\(", path.read_text()):
         yield f"{path}: keep the timeout until the body has been consumed"

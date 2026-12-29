@@ -921,3 +921,7 @@ Nine workerd stream cases failed before the patch. Release locks in finally, dis
 ### Phase C · Manifest load effect
 
 Made set-state-in-effect a hard failure after reproducing the Facts finding. Mount now starts the abortable load without synchronously resetting already-empty error state. Manual retry and post-save paths still clear the error. Reviewed in-flight command guards and load callbacks. Both typechecks, 599 plugin cases, Knip, lint and all resource rules passed.
+
+### Phase C · Revision evaluator
+
+First confirmed the new check at content_revision_loop.rs:114. The process guard now lives inside the thread scope so errors kill and reap before the implicit join. A full-pipe regression writes 4 MiB to a child that emits an oversized result without reading input. Reviewed exit semantics, primary errors, normal and failed child lifetimes. The new Unix test and 21 revision integration cases passed, as did Clippy and the resource gate.

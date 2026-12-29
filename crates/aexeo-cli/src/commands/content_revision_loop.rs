@@ -1,4 +1,6 @@
 //! Explicit JSON Lines protocol for agent-driven revisions. No source is modified.
+mod evaluator;
+
 use super::exit_code::{EXIT_FINDINGS, EXIT_SUCCESS, EXIT_UNSUPPORTED};
 use aexeo_core::{
     content_gate::{ContentReport, GateStatus},
@@ -96,40 +98,13 @@ fn evaluate(
     if let Some(path) = extension_results {
         command.arg("--extension-results").arg(path);
     }
-    let mut child = command
+    let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
         .user_context("starting content evaluator")?;
-    let mut input = child.stdin.take().context("missing evaluator stdin")?;
-    let output = child.stdout.take().context("missing evaluator stdout")?;
-    let (read_result, write_result) = std::thread::scope(|scope| {
-        let writer = scope.spawn(move || input.write_all(candidate.as_bytes()));
-        let mut bytes = Vec::new();
-        let result = output
-            .take(MAX_REPORT_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
-        (result, writer.join())
-    });
-    let data = match read_result {
-        Ok(data) if data.len() as u64 <= MAX_REPORT_BYTES => data,
-        Ok(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            user_bail!("content report exceeds byte limit");
-        }
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error.into());
-        }
-    };
-    let status = child.wait().user_context("waiting for content evaluator")?;
-    write_result
-        .map_err(|_| anyhow::anyhow!("content evaluator input writer panicked"))?
-        .user_context("writing evaluator input")?;
+    let (data, status) = evaluator::collect(child, candidate, MAX_REPORT_BYTES)?;
     if !matches!(
         status.code(),
         Some(EXIT_SUCCESS | EXIT_FINDINGS | EXIT_UNSUPPORTED)
