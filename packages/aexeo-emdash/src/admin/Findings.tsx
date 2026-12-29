@@ -25,6 +25,8 @@
 // plugin and admin and is intentionally additive — fields can be
 // appended in future versions, never renamed or removed.
 
+import { readData } from "./api.js";
+import { isFindingsData, isRefreshData } from "./findings-data.js";
 import * as React from "react";
 import { RevisionReviews } from "./RevisionReviews.js";
 import { useCallback, useEffect, useState } from "react";
@@ -86,8 +88,7 @@ export function Findings(): React.JSX.Element {
         headers: csrfHeaders(),
         body: "{}",
       });
-      const body = (await res.json()) as ApiEnvelope<FindingsPayload>;
-      const payload = unwrap(body, res);
+      const payload = await readData(res, isFindingsData);
       setState({ loading: false, error: null, payload });
     } catch (err) {
       setState({
@@ -107,11 +108,7 @@ export function Findings(): React.JSX.Element {
         headers: csrfHeaders(),
         body: "{}",
       });
-      const body = (await res.json()) as ApiEnvelope<{
-        payload: FindingsPayload;
-        summary: { documentsScanned: number; routesUpdated: number; totalFindings: number; errors: string[] } | null;
-      }>;
-      const data = unwrap(body, res);
+      const data = await readData(res, isRefreshData);
       setState({ loading: false, error: null, payload: data.payload });
       if (data.summary) {
         const { documentsScanned, routesUpdated, totalFindings, errors } = data.summary;
@@ -354,19 +351,4 @@ function csrfHeaders(): Record<string, string> {
     // server's CSRF check the same way emdash's own admin does.
     "X-EmDash-Request": "1",
   };
-}
-
-interface ApiEnvelope<T> {
-  data?: T;
-  error?: { code: string; message: string };
-}
-
-function unwrap<T>(body: ApiEnvelope<T>, res: Response): T {
-  if (body.error !== undefined) {
-    throw new Error(`${body.error.code}: ${body.error.message}`);
-  }
-  if (body.data === undefined) {
-    throw new Error(`Empty response (HTTP ${res.status})`);
-  }
-  return body.data;
 }

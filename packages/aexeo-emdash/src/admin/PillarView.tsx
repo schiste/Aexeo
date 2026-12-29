@@ -17,6 +17,8 @@
 // facing reframing the four-pillar restructure is about. The actual
 // rendering work lives here.
 
+import { readData } from "./api.js";
+import { isFindingsData, isRefreshData } from "./findings-data.js";
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -63,8 +65,7 @@ export function PillarView({
         headers: csrfHeaders(),
         body: "{}",
       });
-      const body = (await res.json()) as ApiEnvelope<FindingsPayload>;
-      const payload = unwrap(body, res);
+      const payload = await readData(res, isFindingsData);
       setState({ loading: false, error: null, payload });
     } catch (err) {
       setState({
@@ -84,10 +85,7 @@ export function PillarView({
         headers: csrfHeaders(),
         body: "{}",
       });
-      const body = (await res.json()) as ApiEnvelope<{
-        payload: FindingsPayload;
-      }>;
-      const data = unwrap(body, res);
+      const data = await readData(res, isRefreshData);
       setState({ loading: false, error: null, payload: data.payload });
       setToast(`Refreshed ${data.payload.totals.routes} routes`);
     } catch (err) {
@@ -329,19 +327,4 @@ function csrfHeaders(): Record<string, string> {
     "Content-Type": "application/json",
     "X-EmDash-Request": "1",
   };
-}
-
-interface ApiEnvelope<T> {
-  data?: T;
-  error?: { code: string; message: string };
-}
-
-function unwrap<T>(body: ApiEnvelope<T>, res: Response): T {
-  if (body.error !== undefined) {
-    throw new Error(`${body.error.code}: ${body.error.message}`);
-  }
-  if (body.data === undefined) {
-    throw new Error(`Empty response (HTTP ${res.status})`);
-  }
-  return body.data;
 }

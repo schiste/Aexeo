@@ -349,3 +349,7 @@ Added a checked host envelope and typed findings and refresh decoders. Negative 
 ### Phase C · Admin facts
 
 Malformed validation, save and presence payloads were accepted by the prior helpers. Added strict display guards on top of shared fact validation. Checked successful save confirmation, draft loading and the Rust mismatch fields. Both typechecks, 61 admin and facts tests, targeted lint, Knip, WASM and declaration checks passed.
+
+### Phase C · Admin views
+
+Findings, pillars and presence now use the same checked host reader. Reviewed endpoints, POST bodies, CSRF headers, legacy optional fields and failure feedback. All 61 combined cases passed, both typechecks and WASM smoke tests passed, and the admin bundle measured 53.45 kB against the 70 kB budget.

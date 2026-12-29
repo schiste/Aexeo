@@ -24,36 +24,12 @@
 
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
+import type { SourceResult, SourceStatus } from "../presence-check.js";
+import { readData } from "./api.js";
+import { isPresenceData, type PresenceData } from "./payloads.js";
 
 const PLUGIN_ID = "aexeo-emdash";
 const API_BASE = "/_emdash/api";
-
-type SourceStatus = "found" | "not_found" | "unreachable" | "skipped";
-
-interface SourceResult {
-  source: string;
-  status: SourceStatus;
-  label?: string;
-  url?: string;
-  extra?: string;
-  error?: string;
-  checkedAt: string;
-}
-
-type PresenceState =
-  | "no_manifest"
-  | "no_organization"
-  | "empty"
-  | "fresh"
-  | "stale";
-
-interface PresenceData {
-  state: PresenceState;
-  results: SourceResult[];
-  generatedAt: string | null;
-  entityName: string | null;
-  ageMinutes: number | null;
-}
 
 const SOURCE_LABELS: Record<string, string> = {
   wikipedia: "Wikipedia",
@@ -334,12 +310,5 @@ async function callPresenceRoute(
     },
     body: JSON.stringify({ kind }),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body = (await res.json()) as
-    | { data: PresenceData }
-    | { error: { message?: string } };
-  if ("error" in body) {
-    throw new Error(body.error.message ?? "presence route returned error");
-  }
-  return body.data;
+  return readData(res, isPresenceData);
 }
