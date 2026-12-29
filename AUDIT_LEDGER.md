@@ -321,3 +321,7 @@ A candidate content decoder build measured 61,145 bytes against the existing 60,
 ### Phase C · Content reports
 
 Five content entry points now validate projections and reports, including gate variants, locations, counters and optional extension fields. Two negative cases reproduced bad data crossing the original boundary. Reviewed null link snapshots and preserved the public documentation comment caught by the declaration hash check. 97 content and lifecycle tests, both typechecks, Knip, lint, all WASM scripts and five declarations passed. The checked content bundle measured 50.23 kB against the unchanged 60 kB budget.
+
+### Phase C · Sidecar responses
+
+The old reader accepted null findings and array-valued statuses. Both wire versions now validate findings and exact assessment variants. A size check caught 25.52 kB in the descriptor after adding the shared validators. Marking side-effect-free schema constructors pure lets esbuild omit unused validators, restoring 19.23 kB. Reviewed coverage capability negotiation and failure results. Both typechecks, 112 combined sidecar and revision tests, Knip, all WASM scripts, size limits and declarations passed.

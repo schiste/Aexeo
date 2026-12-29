@@ -77,3 +77,39 @@ describe("sidecar diagnostics", () => {
     expect(JSON.stringify(result)).not.toContain(config.authToken);
   });
 });
+
+describe("sidecar payloads", () => {
+  const request = (body: unknown) => evaluateViaSidecar({
+    fetch: async () => ({ status: 200, ok: true, text: async () => JSON.stringify(body) }),
+  }, { url: "https://evaluator.test", authToken: "test" }, []);
+  const finding = {
+    rule_id: "SEO002", path: "/", line: 1, column: 1, message: "Description missing",
+    scope: "page", severity: "warning", suggestion: null, extra: true,
+  };
+
+  it("accepts legacy findings with extensions and rejects invalid array members in either format", async () => {
+    expect(await request([finding])).toEqual({ ok: true, findings: [finding] });
+    for (const invalid of [null, { ...finding, message: 4 }, { ...finding, layers: { primary: "unknown", secondaries: [] } }]) {
+      for (const payload of [[invalid], { findings: [invalid], assessments: {} }]) {
+        expect(await request(payload)).toMatchObject({ ok: false, reason: "invalid_response" });
+      }
+    }
+  });
+
+  it("requires complete evaluated assessments from the worker", async () => {
+    const evaluated = { status: "evaluated", preset: "article", gates: [] };
+    for (const invalid of [{ status: "error", reason: "error", detail: "failed" }, { ...evaluated, selection_source: "other" }]) {
+      expect(await request({ findings: [], assessments: { "/": invalid } }))
+        .toMatchObject({ ok: false, reason: "invalid_response" });
+    }
+  });
+
+  it("does not coerce arrays into gate statuses or scopes", async () => {
+    const gate = { gate_id: "word_count", blocking: false, status: "passed", scope: "document", required_capability: "text", reason: null };
+    for (const change of [{ status: ["passed"] }, { scope: ["document"] }]) {
+      const assessment = { status: "evaluated", preset: "article", gates: [{ ...gate, ...change }] };
+      expect(await request({ findings: [], assessments: { "/": assessment } }))
+        .toMatchObject({ ok: false, reason: "invalid_response" });
+    }
+  });
+});
