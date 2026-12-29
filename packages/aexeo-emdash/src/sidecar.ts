@@ -1,5 +1,6 @@
 import { hostLog } from "./host-log.js";
 import { isObject, parseJson } from "./json.js";
+import { cancelUnusedBody } from "./response-body.js";
 import { isFinding } from "./finding-schema.js";
 import { isDocumentAssessment } from "./content-schema.js";
 import type { EmdashDocument, Finding } from "./types.js";
@@ -88,6 +89,7 @@ export async function evaluateViaSidecar(
     return { ok: false, reason: "network_error", detail: "Could not reach the sidecar. Check its URL and allowed host." };
   }
   if (response.status === 401 || response.status === 403) {
+    void cancelUnusedBody(response);
     return {
       ok: false,
       reason: "auth_error",
@@ -95,6 +97,7 @@ export async function evaluateViaSidecar(
     };
   }
   if (!response.ok) {
+    void cancelUnusedBody(response);
     // Error details reach KV and the editor. Do not copy upstream bodies
     // or exception messages, which may contain the request or credentials.
     const hint = response.status === 413 ? " Reduce the evaluation payload."
@@ -114,6 +117,7 @@ export async function evaluateViaSidecar(
   try {
     raw = await response.text();
   } catch {
+    void cancelUnusedBody(response);
     return { ok: false, reason: "invalid_response", detail: "Could not read the sidecar response." };
   }
   // Older workers return an array. New workers return an envelope with the

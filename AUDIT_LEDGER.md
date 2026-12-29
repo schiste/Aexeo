@@ -905,3 +905,7 @@ Scoped the HTTP response separately from its connection. Oversize, read-error an
 ### Phase C · Presence responses
 
 A single deadline covers headers and body for each source request. Discard unused bodies without waiting on a failed or locked remote stream. Reviewed 403, 404, 429 and 503 handling, CDX dependency and sanitized errors. Forty-one tests including delayed headers, stalled bodies, cancellation failure and zero residual timers passed with both typechecks and targeted lint. Header-only deadline finding cleared.
+
+### Phase C · Admin and sidecar responses
+
+Canceled unused proxy and sidecar streams, including optional host streams on body read failure. Reviewed redaction, status mapping, text-only compatibility and rejecting or non-settling cancellation. 51 targeted tests, both typechecks, typed lint and resource checks for the package passed.
