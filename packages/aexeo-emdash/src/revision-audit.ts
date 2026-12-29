@@ -399,7 +399,7 @@ export function hasAuditIdentity(value: unknown): value is AuditIdentity {
     && (value.locale_at_audit == null || typeof value.locale_at_audit === "string");
 }
 
-function matchesStoredAudit(value: unknown, auditId: string): value is AuditIdentity {
+function matchesStoredAudit(value: unknown, auditId: string): value is AuditIdentity & Record<string, unknown> {
   if (!isObject(value) || !hasAuditIdentity(value)) return false;
   // Early snapshots stored identity only. Do not treat a partial modern
   // record as a legacy snapshot or let a different audit select the host row.
@@ -407,6 +407,21 @@ function matchesStoredAudit(value: unknown, auditId: string): value is AuditIden
     return Object.keys(value).every(key => ["collection", "id", "revision", "locale_at_audit"].includes(key));
   }
   return value.audit_id === auditId && value.status === "evaluated" && isContentReport(value.report);
+}
+
+// A stored row can have host-only fields. Select the audit writer's fields
+// before querying current status, keeping absent legacy fields absent and
+// the validated report intact, including its extension data.
+function auditSnapshot(source: AuditIdentity & Record<string, unknown>): AuditIdentity {
+  const { collection, id, revision } = source;
+  const snapshot: AuditIdentity & Record<string, unknown> = { collection, id, revision };
+  for (const key of [
+    "status", "audit_id", "candidate", "preset", "selection_source", "locale_at_audit",
+    "scope", "field", "limitation", "assurance", "input_coverage", "source_paths", "report",
+  ]) {
+    if (Object.hasOwn(source, key)) snapshot[key] = source[key];
+  }
+  return snapshot;
 }
 
 /** Re-check status at read time; a stored report does not prove currentness. */
@@ -419,6 +434,7 @@ export async function getRevisionAudit(ctx: RevisionContext, auditId: string) {
     return { status: "not_checked", reason: "revision_audit_read_failed" } as const;
   }
   if (!matchesStoredAudit(stored, auditId)) return { status: "not_checked", reason: "audit_unavailable" } as const;
-  const current = await currentOrUnknown(ctx, stored.collection, stored.id);
-  return { ...stored, revision_status: revisionStatus(current, stored.revision), locale_status: localeStatus(stored.locale_at_audit, current) };
+  const snapshot = auditSnapshot(stored);
+  const current = await currentOrUnknown(ctx, snapshot.collection, snapshot.id);
+  return { ...snapshot, revision_status: revisionStatus(current, snapshot.revision), locale_status: localeStatus(snapshot.locale_at_audit, current) };
 }

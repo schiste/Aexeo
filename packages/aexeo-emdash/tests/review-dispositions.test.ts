@@ -25,6 +25,24 @@ describe("revision-bound editorial review", () => {
     },
   );
 
+  it.each(["editor", undefined])("projects stored review and history fields for %s", async id => {
+    const kv = { ...store(), delete: async () => false } as KvNamespace;
+    const saved = await setReviewDisposition(kv, request, { id });
+    if (saved.status !== "recorded") throw new Error("missing review");
+    const history = await getReviewHistory(kv, request);
+    if (history.status !== "available" || !history.events[0]) throw new Error("missing history");
+    const event = history.events[0];
+    const extra = { internal_note: "private", actor: { id: "hidden", ...saved.review.actor, email: "private" } };
+    const key = "revision-review:a:style:0";
+    await kv.set(key, { ...saved.review, ...extra });
+    await kv.set("revision-review-history:a:style:0:" + event.event_id, { ...event, ...extra });
+    expect(await getReviewDisposition(kv, request)).toStrictEqual(saved);
+    expect(await getReviewHistory(kv, request)).toStrictEqual(history);
+    const { actor: _actor, ...legacy } = saved.review;
+    await kv.set(key, legacy);
+    expect(await getReviewDisposition(kv, request)).toStrictEqual({ status: "recorded", review: legacy });
+  });
+
   it("keeps the host actor for each of ten concurrent submissions", async () => {
     const kv = { ...store(), delete: async () => false } as KvNamespace;
     const user = { id: "" };

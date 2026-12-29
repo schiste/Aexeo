@@ -64,6 +64,17 @@ function isEvent(value: unknown, request: CheckedKey, audit: AuditBinding): valu
     && "event_id" in value && typeof value.event_id === "string" && value.event_id.length > 0;
 }
 
+// Only return submission fields. Stored actor objects can carry account
+// metadata that the editor does not need, even for unattributed reviews.
+function reviewFields(review: StoredReview): Omit<StoredReview, "actor"> {
+  const { audit_id, gate_id, finding_index, decision, explanation, collection, id, revision, recorded_at } = review;
+  return { audit_id, gate_id, finding_index, decision, explanation, collection, id, revision, recorded_at };
+}
+
+function reviewActor(actor: ReviewActor): ReviewActor {
+  return actor.kind === "authenticated_account" ? { kind: actor.kind, id: actor.id } : { kind: actor.kind };
+}
+
 /** Review records annotate an audit finding; they never suppress findings. */
 export async function setReviewDisposition(kv: KvNamespace, input: ReviewRequest, user?: { id?: unknown }) {
   // Snapshot the validated identity and decision before the first KV read.
@@ -119,7 +130,11 @@ export async function getReviewDisposition(kv: KvNamespace, input: ReviewKey) {
     if (review == null) return { status: "not_recorded" } as const;
     const audit = await findingBinding(kv, request);
     if (!audit || !isReview(review, request, audit)) return unavailable;
-    return { status: "recorded", review } as const;
+    const projected: StoredReview = {
+      ...reviewFields(review),
+      ...(review.actor === undefined ? {} : { actor: reviewActor(review.actor) }),
+    };
+    return { status: "recorded", review: projected } as const;
   } catch {
     return unavailable;
   }
@@ -144,7 +159,8 @@ export async function getReviewHistory(kv: KvNamespace, input: ReviewKey) {
     if (!Array.isArray(entries)) return unavailable;
     for (const entry of entries) {
       if (!isObject(entry) || !isEvent(entry.value, request, audit) || entry.key !== prefix + entry.value.event_id) return unavailable;
-      events.push(entry.value);
+      const { actor, event_id } = entry.value;
+      events.push({ ...reviewFields(entry.value), actor: reviewActor(actor), event_id });
     }
   } catch {
     return unavailable;
