@@ -4,6 +4,7 @@
   "type": "module",
   "devDependencies": {
     "@ast-grep/napi": "0.51.4",
+    "jscpd": "5.5.0",
     "knip": "6.59.0",
     "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.1.2000",
@@ -17,6 +18,7 @@
     "check:layers": "oxlint -c .oxlintrc.boundaries.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src",
     "check:lifecycle": "node scripts/check-lifecycle.js",
     "check:errors": "node scripts/check-errors.js && python3 scripts/check-errors.py",
-    "check:concurrency": "node scripts/check-concurrency.js && python3 scripts/check-concurrency.py"
+    "check:concurrency": "node scripts/check-concurrency.js && python3 scripts/check-concurrency.py",
+    "check:duplication": "node scripts/check-duplication.js"
   }
 }
