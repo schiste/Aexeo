@@ -242,3 +242,11 @@ Encrypted setting read failures no longer concatenate host messages. Admin and e
 ### Phase C · Stored evaluator details
 
 Four initial sentinel failures now pass. Network and content failures retain the status or reason with stable guidance, without copying response bodies, collection names or parser messages into editor details. Version log fields accept numeric releases. Both typechecks and 146 focused tests passed. Reviewed response shapes and telemetry cleanup on early returns.
+
+### Phase A addendum · Setup URL at 5198684
+
+E/src/sidecar-url.ts:52–98 accepts user information, query and fragment fields in a publicly displayed base URL. E/src/sandbox-entry.ts:242,289,312,353–355 echoes rejected or legacy URLs in Setup. Reject embedded credentials and non-base URL components, omit sensitive input from feedback, and retain valid ports, path prefixes and the existing token rotation flow.
+
+### Phase C · Sandbox configuration
+
+The absent-process and malformed-host cases both failed before remediation. The descriptor and isolate share an optional startup reader with explicit option precedence and wildcard support. Both typechecks, 70 sandbox and host tests and the source scan passed. All 14 original source findings are cleared in 0.19 s. Reviewed capability selection and missing host behavior.
