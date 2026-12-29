@@ -17,20 +17,18 @@ use aexeo_contracts::{
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::hash::BuildHasher;
-use std::io::Write;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::crawl_attestation::CrawlRun;
+use crate::file_lock::FileLock;
 use crate::link_graph::redact_url;
 use crate::release_marker::ReleaseMarkerSpec;
-use crate::reporting::build_audit_artifact;
+use crate::reporting::{build_audit_artifact, write_private_file};
 use crate::site::{Site, route_from_urlish};
 use crate::static_check::run_checks_for_site_profiled;
 use crate::verification::{DiffResult, diff_finding_sets};
@@ -1738,66 +1736,8 @@ fn checkpoint_state(
         release_marker: scope.release_marker.cloned(),
         inventory_sha256_v1: scope.inventory_sha256_v1.map(str::to_owned),
     };
-    write_atomically(checkpoint_path, &serde_json::to_vec_pretty(&checkpoint)?)
-}
-
-/// Replace `path` in one step, so a crash mid-write leaves the previous checkpoint.
-///
-/// The temporary file sits in the same directory, is created exclusively under an
-/// unpredictable name, and is private until it takes over the destination's mode:
-/// a checkpoint holds crawled page bodies, which may come from an authenticated site.
-fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
-    let (temporary, mut file) = create_temporary_sibling(path)?;
-    let written = (|| -> Result<()> {
-        file.write_all(contents)?;
-        if let Ok(existing) = fs::metadata(path) {
-            file.set_permissions(existing.permissions())?;
-        }
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)?;
-        Ok(())
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written?;
-    // Best effort: not every platform can open or sync a directory.
-    if let Some(Ok(directory)) = path
-        .parent()
-        .map(|parent| match parent.as_os_str().is_empty() {
-            true => fs::File::open("."),
-            false => fs::File::open(parent),
-        })
-    {
-        let _ = directory.sync_all();
-    }
+    write_private_file(checkpoint_path, &serde_json::to_vec_pretty(&checkpoint)?)?;
     Ok(())
-}
-
-fn create_temporary_sibling(path: &Path) -> Result<(std::path::PathBuf, fs::File)> {
-    const ATTEMPTS: usize = 16;
-    for attempt in 0..ATTEMPTS {
-        // `create_new` is the safeguard against a planted file; the name only has
-        // to be hard to guess, and `RandomState` is seeded randomly per process.
-        let suffix = RandomState::new().hash_one((std::process::id(), attempt));
-        let mut temporary = path.as_os_str().to_owned();
-        temporary.push(format!(".tmp.{suffix:016x}"));
-        let temporary = std::path::PathBuf::from(temporary);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    anyhow::bail!(
-        "could not create a temporary file next to {}",
-        path.display()
-    )
 }
 
 fn remove_completed_checkpoint(path: &Path) -> Result<()> {
@@ -1877,6 +1817,18 @@ fn materialize_runtime_site(
     egress: &CrawlEgress,
     options: &mut RuntimeAuditOptions<'_>,
 ) -> Result<RuntimeMaterialization> {
+    // A resumed crawl may read a separate source. Only the output checkpoint
+    // needs ownership, from before resume through its final removal.
+    let _checkpoint_lease = if let Some(path) = options.checkpoint_path {
+        Some(FileLock::try_acquire(path).with_context(|| {
+            format!(
+                "cannot acquire exclusive access to crawl checkpoint {}",
+                path.display()
+            )
+        })?)
+    } else {
+        None
+    };
     // Injected here so every request of the crawl, whatever its engine, identifies itself.
     let crawl_headers = headers_with_user_agent(config.runtime().crawl_headers);
     let runtime = crate::config::RuntimeConfig {
@@ -3705,55 +3657,44 @@ mod tests {
 
     #[test]
     fn checkpoint_writes_replace_the_file_and_leave_nothing_behind() {
-        use super::write_atomically;
+        use super::write_private_file;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("checkpoint.json");
-        write_atomically(&path, b"first").unwrap();
-        write_atomically(&path, b"second").unwrap();
+        write_private_file(&path, b"first").unwrap();
+        write_private_file(&path, b"second").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"second");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn a_failed_checkpoint_write_removes_its_temporary_file() {
-        use super::write_atomically;
+        use super::write_private_file;
         let dir = tempfile::tempdir().unwrap();
         // Renaming a file over a non-empty directory fails after the temp is written.
         let destination = dir.path().join("checkpoint.json");
         std::fs::create_dir(&destination).unwrap();
         std::fs::write(destination.join("keep"), b"kept").unwrap();
-        assert!(write_atomically(&destination, b"next").is_err());
+        assert!(write_private_file(&destination, b"next").is_err());
         assert_eq!(std::fs::read(destination.join("keep")).unwrap(), b"kept");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn temporary_checkpoint_names_are_unique_siblings() {
-        use super::create_temporary_sibling;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("checkpoint.json");
-        let (first, _first_file) = create_temporary_sibling(&path).unwrap();
-        let (second, _second_file) = create_temporary_sibling(&path).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(first.parent(), path.parent());
     }
 
     #[cfg(unix)]
     #[test]
     fn checkpoints_are_private_unless_the_destination_says_otherwise() {
-        use super::write_atomically;
+        use super::write_private_file;
         use std::os::unix::fs::PermissionsExt;
         let mode =
             |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let dir = tempfile::tempdir().unwrap();
         let fresh = dir.path().join("fresh.json");
-        write_atomically(&fresh, b"x").unwrap();
+        write_private_file(&fresh, b"x").unwrap();
         assert_eq!(mode(&fresh), 0o600);
 
         let shared = dir.path().join("shared.json");
         std::fs::write(&shared, b"old").unwrap();
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o640)).unwrap();
-        write_atomically(&shared, b"new").unwrap();
+        write_private_file(&shared, b"new").unwrap();
         assert_eq!(mode(&shared), 0o640);
         assert_eq!(std::fs::read(&shared).unwrap(), b"new");
     }

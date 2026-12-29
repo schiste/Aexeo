@@ -1,14 +1,18 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::hash::BuildHasher;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::adapter::resolve_static_site_root;
 use crate::config::load_config;
 use crate::error::missing_as_none;
+use crate::file_lock::FileLock;
 use crate::link_notes::{LinkFindingCounts, LinkFindingNotes};
 use crate::registry::rule_metadata_for_id;
 use aexeo_contracts::{
@@ -1134,7 +1138,22 @@ pub fn render_sarif(findings: &[Finding], tool_name: &str) -> Result<String> {
     }))?)
 }
 
+fn lock_audit_history(artifact_dir: &Path, command_name: &str) -> Result<FileLock> {
+    FileLock::acquire(&artifact_dir.join(format!("{command_name}-latest.json")))
+        .with_context(|| format!("cannot lock {command_name} audit history"))
+}
+
 pub fn prune_old_audit_logs(artifact_dir: &Path, command_name: &str, keep: usize) -> Result<()> {
+    let lock = lock_audit_history(artifact_dir, command_name)?;
+    prune_locked(&lock, artifact_dir, command_name, keep)
+}
+
+fn prune_locked(
+    _lock: &FileLock,
+    artifact_dir: &Path,
+    command_name: &str,
+    keep: usize,
+) -> Result<()> {
     let prefix = format!("{command_name}-");
     let mut history_logs = Vec::new();
     for entry in fs::read_dir(artifact_dir)? {
@@ -1168,6 +1187,16 @@ pub fn update_trend_history(
     command_name: &str,
     artifact: &AuditArtifact,
 ) -> Result<()> {
+    let lock = lock_audit_history(artifact_dir, command_name)?;
+    update_trend_locked(&lock, artifact_dir, command_name, artifact)
+}
+
+fn update_trend_locked(
+    _lock: &FileLock,
+    artifact_dir: &Path,
+    command_name: &str,
+    artifact: &AuditArtifact,
+) -> Result<()> {
     let trend_path = artifact_dir.join(format!("{}-trends.json", command_name));
     let mut payload: Vec<serde_json::Value> = match missing_as_none(fs::read_to_string(&trend_path))
         .with_context(|| format!("cannot read trend history {}", trend_path.display()))?
@@ -1193,23 +1222,74 @@ pub fn update_trend_history(
             .map(|crawl| crawl.average_partial_audit_us / 1_000),
     }));
     let slice_start = payload.len().saturating_sub(50);
-    fs::write(
+    write_private_file(
         &trend_path,
-        serde_json::to_string_pretty(&payload[slice_start..])?,
+        &serde_json::to_vec_pretty(&payload[slice_start..])?,
     )
     .with_context(|| format!("cannot write trend history {}", trend_path.display()))?;
     Ok(())
 }
 
-/// Write a file that is created readable only by its owner: crawl artifacts and
-/// checkpoints hold raw page bodies from possibly authenticated origins. An
-/// existing destination keeps its mode, since its owner may have chosen it.
+/// Replace `path` in one step, so a crash mid-write leaves the previous file.
+///
+/// The temporary file sits in the same directory, is created exclusively under an
+/// unpredictable name, and is private until it takes over the destination's mode:
+/// a checkpoint holds crawled page bodies, which may come from an authenticated site.
 pub fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(path)?, contents)
+    let (temporary, mut file) = create_temporary_sibling(path)?;
+    let written = (|| -> std::io::Result<()> {
+        file.write_all(contents)?;
+        if let Some(existing) = missing_as_none(fs::metadata(path))? {
+            file.set_permissions(existing.permissions())?;
+        }
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
+    // Best effort: not every platform can open or sync a directory.
+    if let Some(Ok(directory)) = path
+        .parent()
+        .map(|parent| match parent.as_os_str().is_empty() {
+            true => fs::File::open("."),
+            false => fs::File::open(parent),
+        })
+    {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
+fn create_temporary_sibling(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    const ATTEMPTS: usize = 16;
+    for attempt in 0..ATTEMPTS {
+        // `create_new` is the safeguard against a planted file; the name only has
+        // to be hard to guess, and `RandomState` is seeded randomly per process.
+        let suffix = RandomState::new().hash_one((std::process::id(), attempt));
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(format!(".tmp.{suffix:016x}"));
+        let temporary = std::path::PathBuf::from(temporary);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "could not create a temporary file next to {}",
+            path.display()
+        ),
+    ))
 }
 
 const REPORTS_DIR_NAME: &str = ".aexeo-reports";
@@ -1262,10 +1342,11 @@ pub fn write_audit_artifact(
     let history_path = artifact_dir.join(format!("{}-{}.json", command_name, timestamp));
     let latest_path = artifact_dir.join(format!("{}-latest.json", command_name));
     let payload = render_audit_artifact_json(artifact)?;
+    let lock = lock_audit_history(&artifact_dir, command_name)?;
     write_private_file(&history_path, payload.as_bytes())?;
     write_private_file(&latest_path, payload.as_bytes())?;
-    prune_old_audit_logs(&artifact_dir, command_name, keep)?;
-    update_trend_history(&artifact_dir, command_name, artifact)?;
+    prune_locked(&lock, &artifact_dir, command_name, keep)?;
+    update_trend_locked(&lock, &artifact_dir, command_name, artifact)?;
     Ok(latest_path)
 }
 
@@ -1277,6 +1358,7 @@ pub fn write_partial_audit_artifact(
     let artifact_dir = reports_dir(base_dir);
     fs::create_dir_all(&artifact_dir)?;
     let latest_path = artifact_dir.join(format!("{}-latest.json", command_name));
+    let _lock = lock_audit_history(&artifact_dir, command_name)?;
     write_private_file(
         &latest_path,
         render_audit_artifact_json(artifact)?.as_bytes(),
@@ -1292,6 +1374,7 @@ pub fn write_progress_audit_artifact(
     let artifact_dir = reports_dir(base_dir);
     fs::create_dir_all(&artifact_dir)?;
     let latest_path = artifact_dir.join(format!("{}-progress-latest.json", command_name));
+    let _lock = lock_audit_history(&artifact_dir, command_name)?;
     write_private_file(
         &latest_path,
         render_audit_artifact_json(artifact)?.as_bytes(),
@@ -1339,6 +1422,52 @@ mod tests {
         let payload = render_sarif(&[sample_finding()], "aexeo").unwrap();
         assert!(payload.contains("sarif"));
         assert!(payload.contains("SEO001"));
+    }
+
+    #[test]
+    fn temporary_checkpoint_names_are_unique_siblings() {
+        use super::create_temporary_sibling;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("checkpoint.json");
+        let (first, _first_file) = create_temporary_sibling(&path).unwrap();
+        let (second, _second_file) = create_temporary_sibling(&path).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), path.parent());
+    }
+
+    #[test]
+    fn ten_concurrent_publications_retain_each_trend_and_complete_json() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let start = std::sync::Barrier::new(10);
+        std::thread::scope(|scope| {
+            for id in 1..=10 {
+                let start = &start;
+                scope.spawn(move || {
+                    let mut artifact =
+                        build_audit_artifact("check", &[], AuditStatus::Complete, None, None);
+                    artifact.generated_at = id;
+                    start.wait();
+                    let latest = write_audit_artifact(&artifact, root, "check", 11).unwrap();
+                    let bytes = std::fs::read(latest).unwrap();
+                    serde_json::from_slice::<AuditArtifact>(&bytes).unwrap();
+                });
+            }
+        });
+        let reports = super::reports_dir(root);
+        let trends = std::fs::read(reports.join("check-trends.json")).unwrap();
+        let entries: Vec<serde_json::Value> = serde_json::from_slice(&trends).unwrap();
+        let mut stamps = entries
+            .iter()
+            .map(|row| row["timestamp"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        stamps.sort_unstable();
+        assert_eq!(stamps, (1..=10).collect::<Vec<_>>());
+        for stamp in stamps {
+            let bytes = std::fs::read(reports.join(format!("check-{stamp}.json"))).unwrap();
+            let artifact: AuditArtifact = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(artifact.generated_at, stamp);
+        }
     }
 
     #[test]

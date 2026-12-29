@@ -730,3 +730,7 @@ Compare entity name, website, aliases, prior cache and refresh generation before
 ### Phase C · Refresh ownership
 
 Two late completions replaced current results when documents were identical. A namespace generation now guards refresh preparation and commit, including failures and stale-record cleanup. The initial snapshots overlap inside the queue. Calls to CMS and the evaluator stay outside. Reviewed every mutation and error path. Both typechecks, 141 tests, lint and all 25 TypeScript gate sites passed.
+
+### Phase C · File and checkpoint ownership
+
+Stable sibling locks cover command artifacts, retention and trends. Checkpoint paths are leased before resume through cleanup. Reused the private atomic writer with existing modes and synced replacement. Reviewed lock order, missing inputs and cleanup on error. Ten-way writes, lease release and 32 focused tests passed. Linux and macOS use flock, Windows exclusive open, other platforms exclusive creation with stale markers possible after crashes. Only Linux was executed. Same-second snapshots keep the existing shared filename. Each trend append survives.
