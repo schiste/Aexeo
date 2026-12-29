@@ -73,6 +73,17 @@ describe("sandbox content presets", () => {
       expect(assessments).toEqual({});
     }
   });
+  it("preserves successful results if provider telemetry throws", async () => {
+    const logger = vi.spyOn(console, "info").mockImplementation(() => { throw new Error("broken logger"); });
+    try {
+      const fetch = async () => new Response("[]");
+      const env = { CONTENT_PRESET: "article", CONTENT_GATE_PROVIDER: { fetch }, CONTENT_GATE_TELEMETRY: "true" };
+      await expect(contentPresetFindings([{}], undefined, env, (_d, _n, _s, _e, extensions) =>
+        extensions ? '{"gates":[]}' : '{"gates":[{"required_capability":"extension"}]}', () => "{}")).resolves.toEqual([]);
+    } finally {
+      logger.mockRestore();
+    }
+  });
   it("passes projected input through an explicitly bound provider", async () => {
     const input = { id: "/page", text: "draft" };
     const results = [{ extension: "example", input, parameters: {}, diagnostics: [] }];
