@@ -655,3 +655,7 @@ Fragment and provider failures retain explicit unchecked outcomes. Dual WASM fai
 ### Phase C · Save diagnostics
 
 Distinguish failed encryption from failed plaintext cleanup after successful encryption. Never splice host error text into a setup message. Route save and coverage logs through the shared observer boundary. Reviewed legacy KV precedence, log binding, failure persistence and both new tests including the mock encrypted envelope.
+
+### Phase C · Configured and sandbox logs
+
+All six configured callbacks, list coverage and sidecar version notices now use the same synchronous observer boundary. Reviewed log fields and version handling. Typechecks, tests, Knip and typed lint passed.
