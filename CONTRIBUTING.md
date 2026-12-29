@@ -59,7 +59,15 @@ npm run check:duplication -- --list
 npm run check:resources
 npm run check:io
 npm run check:payloads
+npm run check:cpu
+npm run check:hotpaths
 ```
+
+The CPU checks flag synchronous request I/O, expensive regex patterns and
+repeated work in the analyzer and plugin. Keep the mounted admin render-count
+tests in the DOM project. Run them with the host suites using
+`npm test --prefix packages/aexeo-emdash`. When changing a page size, verify
+that keyboard users can reach every row and continue editing across pages.
 
 The payload check guards list projections and bounded reads. Keep replay
 data and write-path invariants intact. Test projected byte counts on a
