@@ -1,7 +1,7 @@
 import { isObject } from "../json.js";
 import { isCount, isFinding } from "../finding-schema.js";
 import { isDocumentAssessment } from "../content-schema.js";
-import { isMetadataCoverage, isUnmappedComponents } from "../stored-records.js";
+import { isMetadataCoverage, isUnmappedComponents } from "../coverage-schema.js";
 import { LAYERS_ORDERED } from "../types.js";
 import type { FindingsPayload } from "../data-route.js";
 import type { RefreshSummary } from "../plugin.js";
