@@ -494,3 +494,7 @@ Before Rust edits, the source gate printed 31 overlapping cycle paths in 0.19 s.
 ### Phase C · Configuration defaults
 
 Reporting now re-exports the existing log limit from an internal config module. Reviewed its value of five and both public import paths. No report schema, configuration field, IO or fallback changed. The source graph dropped the reporting dependency from config. Core tests and formatting passed.
+
+### Phase C · Quality registry
+
+Moved the rule table into a private registry module. Reviewed the exact IDs, descriptions and sequence. Both quality exports are unchanged and docs no longer depends on the quality runner. Verified core tests and the generated reference check.

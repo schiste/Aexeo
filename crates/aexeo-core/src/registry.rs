@@ -28,6 +28,8 @@ pub struct AdapterDefinition {
     pub priority: i32,
 }
 
+pub(crate) mod quality;
+
 impl RuleDescriptor {
     pub fn metadata(&self) -> RuleMetadata {
         rule_metadata_for_id(self.rule_id)
