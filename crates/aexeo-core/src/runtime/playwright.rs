@@ -1,3 +1,8 @@
+#[cfg(test)]
+mod lifecycle;
+mod process;
+
+use self::process::{PipeWorker, SessionChild, SessionStderr};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -5,9 +10,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -197,6 +202,24 @@ function fetchFailure(guard, error) {
   // Playwright quotes the URL it failed on, secrets included.
   return String(error).replace(/https?:\/\/[^\s"'<>]+/g, redactUrl);
 }
+
+async function withPage(spec, run) {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    try {
+      const cookies = normalizeCookies(spec.cookies, spec.crawlOrigin);
+      if (cookies.length > 0) await context.addCookies(cookies);
+      const page = await context.newPage();
+      const guard = await installEgressGuard(context, page, spec);
+      await run(context, page, guard);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
 "#;
 
 const PLAYWRIGHT_INLINE_RUNNER: &str = r#"
@@ -204,142 +227,35 @@ let encodedSpec = '';
 for await (const chunk of process.stdin) encodedSpec += chunk;
 const spec = decodeSpec(encodedSpec);
 
-const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext();
-const cookies = normalizeCookies(spec.cookies, spec.crawlOrigin);
-if (cookies.length > 0) {
-  await context.addCookies(cookies);
-}
-
-const page = await context.newPage();
-const guard = await installEgressGuard(context, page, spec);
-const consoleEvents = [];
-const networkEvents = [];
-
-if (spec.captureConsole) {
-  page.on('console', (message) => {
-    consoleEvents.push({ type: message.type(), text: message.text() });
-  });
-}
-if (spec.captureNetwork) {
-  page.on('response', async (response) => {
-    networkEvents.push({
-      url: redactUrl(response.url()),
-      status: response.status(),
-      resourceType: response.request().resourceType()
-    });
-  });
-}
-if (spec.captureTrace) {
-  await context.tracing.start({ screenshots: true, snapshots: true });
-}
-
-let mainResponse = null;
-try {
-  mainResponse = await page.goto(spec.url, { waitUntil: spec.waitUntil || 'networkidle' });
-  const html = await page.content();
-  const effectiveUrl = page.url();
-  const headers = mainResponse ? await mainResponse.allHeaders() : {};
-  const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
-  const artifactDir = spec.artifactDir ? path.resolve(spec.artifactDir) : null;
-  let screenshotPath = null;
-  let tracePath = null;
-  let consolePath = null;
-  let networkPath = null;
-
-  if (artifactDir) {
-    fs.mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
-    const stem = artifactStem(effectiveUrl);
-    if (spec.captureScreenshot) {
-      screenshotPath = path.join(artifactDir, `${stem}.png`);
-      await page.screenshot({ path: screenshotPath, fullPage: true });
-    }
-    if (spec.captureConsole && consoleEvents.length > 0) {
-      consolePath = path.join(artifactDir, `${stem}.console.json`);
-      fs.writeFileSync(consolePath, JSON.stringify(consoleEvents, null, 2));
-    }
-    if (spec.captureNetwork && networkEvents.length > 0) {
-      networkPath = path.join(artifactDir, `${stem}.network.json`);
-      fs.writeFileSync(networkPath, JSON.stringify(networkEvents, null, 2));
-    }
-    if (spec.captureTrace) {
-      tracePath = path.join(artifactDir, `${stem}.trace.zip`);
-      await context.tracing.stop({ path: tracePath });
-    }
-  } else if (spec.captureTrace) {
-    await context.tracing.stop();
-  }
-
-  const payload = {
-    statusCode: mainResponse ? mainResponse.status() : null,
-    contentType: contentTypeHeader ? contentTypeHeader[1] : 'text/html; charset=utf-8',
-    body: html,
-    headers,
-    effectiveUrl,
-    redirectChain: await navigationRedirectChain(mainResponse, effectiveUrl),
-    artifacts: {
-      screenshotPath,
-      tracePath,
-      consolePath,
-      networkPath
-    }
-  };
-  process.stdout.write(JSON.stringify(payload));
-} catch (error) {
-  console.error(fetchFailure(guard, error));
-  process.exitCode = 1;
-} finally {
-  await context.close();
-  await browser.close();
-}
-"#;
-
-const PLAYWRIGHT_SESSION_RUNNER: &str = r#"
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-const lines = rl[Symbol.asyncIterator]();
-const baseSpec = decodeSpec((await lines.next()).value);
-
-const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext();
-const initialCookies = normalizeCookies(baseSpec.cookies, baseSpec.crawlOrigin);
-if (initialCookies.length > 0) {
-  await context.addCookies(initialCookies);
-}
-const page = await context.newPage();
-const guard = await installEgressGuard(context, page, baseSpec);
-
-async function fetchUrl(url) {
+await withPage(spec, async (context, page, guard) => {
   const consoleEvents = [];
   const networkEvents = [];
-  const consoleListener = (message) => {
-    consoleEvents.push({ type: message.type(), text: message.text() });
-  };
-  const networkListener = async (response) => {
-    networkEvents.push({
-      url: redactUrl(response.url()),
-      status: response.status(),
-      resourceType: response.request().resourceType()
-    });
-  };
 
-  if (baseSpec.captureConsole) {
-    page.on('console', consoleListener);
+  if (spec.captureConsole) {
+    page.on('console', (message) => {
+      consoleEvents.push({ type: message.type(), text: message.text() });
+    });
   }
-  if (baseSpec.captureNetwork) {
-    page.on('response', networkListener);
+  if (spec.captureNetwork) {
+    page.on('response', async (response) => {
+      networkEvents.push({
+        url: redactUrl(response.url()),
+        status: response.status(),
+        resourceType: response.request().resourceType()
+      });
+    });
   }
-  if (baseSpec.captureTrace) {
+  if (spec.captureTrace) {
     await context.tracing.start({ screenshots: true, snapshots: true });
   }
 
-  guard.blockedDocument = null;
   try {
-    const mainResponse = await page.goto(url, { waitUntil: baseSpec.waitUntil || 'networkidle' });
+    const mainResponse = await page.goto(spec.url, { waitUntil: spec.waitUntil || 'networkidle' });
     const html = await page.content();
     const effectiveUrl = page.url();
     const headers = mainResponse ? await mainResponse.allHeaders() : {};
     const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
-    const artifactDir = baseSpec.artifactDir ? path.resolve(baseSpec.artifactDir) : null;
+    const artifactDir = spec.artifactDir ? path.resolve(spec.artifactDir) : null;
     let screenshotPath = null;
     let tracePath = null;
     let consolePath = null;
@@ -348,28 +264,27 @@ async function fetchUrl(url) {
     if (artifactDir) {
       fs.mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
       const stem = artifactStem(effectiveUrl);
-      if (baseSpec.captureScreenshot) {
+      if (spec.captureScreenshot) {
         screenshotPath = path.join(artifactDir, `${stem}.png`);
         await page.screenshot({ path: screenshotPath, fullPage: true });
       }
-      if (baseSpec.captureConsole && consoleEvents.length > 0) {
+      if (spec.captureConsole && consoleEvents.length > 0) {
         consolePath = path.join(artifactDir, `${stem}.console.json`);
         fs.writeFileSync(consolePath, JSON.stringify(consoleEvents, null, 2));
       }
-      if (baseSpec.captureNetwork && networkEvents.length > 0) {
+      if (spec.captureNetwork && networkEvents.length > 0) {
         networkPath = path.join(artifactDir, `${stem}.network.json`);
         fs.writeFileSync(networkPath, JSON.stringify(networkEvents, null, 2));
       }
-      if (baseSpec.captureTrace) {
+      if (spec.captureTrace) {
         tracePath = path.join(artifactDir, `${stem}.trace.zip`);
         await context.tracing.stop({ path: tracePath });
       }
-    } else if (baseSpec.captureTrace) {
+    } else if (spec.captureTrace) {
       await context.tracing.stop();
     }
 
-    return {
-      ok: true,
+    const payload = {
       statusCode: mainResponse ? mainResponse.status() : null,
       contentType: contentTypeHeader ? contentTypeHeader[1] : 'text/html; charset=utf-8',
       body: html,
@@ -383,27 +298,124 @@ async function fetchUrl(url) {
         networkPath
       }
     };
+    process.stdout.write(JSON.stringify(payload));
   } catch (error) {
-    if (baseSpec.captureTrace) {
-      try {
-        await context.tracing.stop();
-      } catch {}
-    }
-    return {
-      ok: false,
-      error: fetchFailure(guard, error)
-    };
-  } finally {
-    if (baseSpec.captureConsole) {
-      page.off('console', consoleListener);
-    }
-    if (baseSpec.captureNetwork) {
-      page.off('response', networkListener);
-    }
+    console.error(fetchFailure(guard, error));
+    process.exitCode = 1;
   }
+});
+"#;
+
+const PLAYWRIGHT_SESSION_RUNNER: &str = r#"
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+try {
+  const lines = rl[Symbol.asyncIterator]();
+  const baseSpec = decodeSpec((await lines.next()).value);
+  await withPage(baseSpec, (context, page, guard) => runSession(context, page, guard, baseSpec, lines));
+} finally {
+  rl.close();
 }
 
-try {
+async function runSession(context, page, guard, baseSpec, lines) {
+  async function fetchUrl(url) {
+    const consoleEvents = [];
+    const networkEvents = [];
+    const consoleListener = (message) => {
+      consoleEvents.push({ type: message.type(), text: message.text() });
+    };
+    const networkListener = async (response) => {
+      networkEvents.push({
+        url: redactUrl(response.url()),
+        status: response.status(),
+        resourceType: response.request().resourceType()
+      });
+    };
+
+    guard.blockedDocument = null;
+    let tracing = false;
+    try {
+      if (baseSpec.captureConsole) {
+        page.on('console', consoleListener);
+      }
+      if (baseSpec.captureNetwork) {
+        page.on('response', networkListener);
+      }
+      if (baseSpec.captureTrace) {
+        await context.tracing.start({ screenshots: true, snapshots: true });
+        tracing = true;
+      }
+
+      const mainResponse = await page.goto(url, { waitUntil: baseSpec.waitUntil || 'networkidle' });
+      const html = await page.content();
+      const effectiveUrl = page.url();
+      const headers = mainResponse ? await mainResponse.allHeaders() : {};
+      const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
+      const artifactDir = baseSpec.artifactDir ? path.resolve(baseSpec.artifactDir) : null;
+      let screenshotPath = null;
+      let tracePath = null;
+      let consolePath = null;
+      let networkPath = null;
+
+      if (artifactDir) {
+        fs.mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
+        const stem = artifactStem(effectiveUrl);
+        if (baseSpec.captureScreenshot) {
+          screenshotPath = path.join(artifactDir, `${stem}.png`);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+        }
+        if (baseSpec.captureConsole && consoleEvents.length > 0) {
+          consolePath = path.join(artifactDir, `${stem}.console.json`);
+          fs.writeFileSync(consolePath, JSON.stringify(consoleEvents, null, 2));
+        }
+        if (baseSpec.captureNetwork && networkEvents.length > 0) {
+          networkPath = path.join(artifactDir, `${stem}.network.json`);
+          fs.writeFileSync(networkPath, JSON.stringify(networkEvents, null, 2));
+        }
+        if (baseSpec.captureTrace) {
+          tracePath = path.join(artifactDir, `${stem}.trace.zip`);
+          await context.tracing.stop({ path: tracePath });
+        }
+      } else if (baseSpec.captureTrace) {
+        await context.tracing.stop();
+      }
+
+      tracing = false;
+
+      return {
+        ok: true,
+        statusCode: mainResponse ? mainResponse.status() : null,
+        contentType: contentTypeHeader ? contentTypeHeader[1] : 'text/html; charset=utf-8',
+        body: html,
+        headers,
+        effectiveUrl,
+        redirectChain: await navigationRedirectChain(mainResponse, effectiveUrl),
+        artifacts: {
+          screenshotPath,
+          tracePath,
+          consolePath,
+          networkPath
+        }
+      };
+    } catch (error) {
+      if (tracing) {
+        try {
+          await context.tracing.stop();
+        } catch {}
+      }
+      return {
+        ok: false,
+        error: fetchFailure(guard, error)
+      };
+    } finally {
+      if (baseSpec.captureConsole) {
+        page.off('console', consoleListener);
+      }
+      if (baseSpec.captureNetwork) {
+        page.off('response', networkListener);
+      }
+    }
+  }
+
   for (let next = await lines.next(); !next.done; next = await lines.next()) {
     const line = next.value;
     if (!line) continue;
@@ -417,10 +429,6 @@ try {
     }
     process.stdout.write(JSON.stringify(payload) + '\n');
   }
-} finally {
-  rl.close();
-  await context.close();
-  await browser.close();
 }
 "#;
 
@@ -462,10 +470,9 @@ pub struct PlaywrightDoctor {
 #[derive(Debug)]
 pub(crate) struct PlaywrightSession {
     config: PlaywrightOwnedConfig,
-    child: Child,
-    stdin: ChildStdin,
+    child: SessionChild,
     stdout: BufReader<ChildStdout>,
-    stderr: ChildStderr,
+    stderr: SessionStderr,
     // Removed on drop, so it outlives the child that loaded the runner from it.
     _runner: MaterializedRunner,
 }
@@ -644,35 +651,48 @@ impl PlaywrightSession {
             PLAYWRIGHT_RUNNER_HELPERS,
             PLAYWRIGHT_SESSION_RUNNER,
         ])?;
-        let mut child = Command::new("node")
-            .arg(&runner.script)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("failed to spawn persistent playwright runtime")?;
-        let mut stdin = child
-            .stdin
+        Self::spawn_runner(config, runner, &encoded_spec)
+    }
+
+    fn spawn_runner(
+        config: PlaywrightOwnedConfig,
+        runner: MaterializedRunner,
+        encoded_spec: &str,
+    ) -> Result<Self> {
+        let mut child = SessionChild(
+            Command::new("node")
+                .arg(&runner.script)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("failed to spawn persistent playwright runtime")?,
+        );
+        let stdout = child
+            .0
+            .stdout
             .take()
-            .context("playwright session stdin unavailable")?;
+            .context("playwright session stdout unavailable")?;
+        let stderr = child
+            .0
+            .stderr
+            .take()
+            .context("playwright session stderr unavailable")?;
+        let stderr = SessionStderr::drain(stderr).context("failed to drain playwright stderr")?;
         // Credentials travel on stdin: argv is readable by other local users.
+        let stdin = child
+            .0
+            .stdin
+            .as_mut()
+            .context("playwright session stdin unavailable")?;
         stdin
             .write_all(encoded_spec.as_bytes())
             .and_then(|()| stdin.write_all(b"\n"))
             .and_then(|()| stdin.flush())
             .context("failed to send spec to playwright runtime")?;
-        let stdout = child
-            .stdout
-            .take()
-            .context("playwright session stdout unavailable")?;
-        let stderr = child
-            .stderr
-            .take()
-            .context("playwright session stderr unavailable")?;
         Ok(Self {
             config,
             child,
-            stdin,
             stdout: BufReader::new(stdout),
             stderr,
             _runner: runner,
@@ -692,22 +712,28 @@ impl PlaywrightSession {
 
     fn fetch_once(&mut self, url: &str) -> Result<FetchResult> {
         let request = BASE64.encode(serde_json::to_vec(&serde_json::json!({ "url": url }))?);
-        if let Err(error) = self.stdin.write_all(request.as_bytes()) {
-            let stderr = self.read_stderr();
+        let stdin = self
+            .child
+            .0
+            .stdin
+            .as_mut()
+            .context("playwright session stdin unavailable")?;
+        if let Err(error) = stdin.write_all(request.as_bytes()) {
+            let stderr = self.stderr.diagnostics();
             bail!(
                 "failed to send playwright request for {}: {error}; {stderr}",
                 redact_url(url)
             );
         }
-        if let Err(error) = self.stdin.write_all(b"\n") {
-            let stderr = self.read_stderr();
+        if let Err(error) = stdin.write_all(b"\n") {
+            let stderr = self.stderr.diagnostics();
             bail!(
                 "failed to terminate playwright request for {}: {error}; {stderr}",
                 redact_url(url)
             );
         }
-        if let Err(error) = self.stdin.flush() {
-            let stderr = self.read_stderr();
+        if let Err(error) = stdin.flush() {
+            let stderr = self.stderr.diagnostics();
             bail!(
                 "failed to flush playwright request for {}: {error}; {stderr}",
                 redact_url(url)
@@ -717,7 +743,7 @@ impl PlaywrightSession {
         let mut line = String::new();
         let read = self.stdout.read_line(&mut line)?;
         if read == 0 {
-            let stderr = self.read_stderr();
+            let stderr = self.stderr.diagnostics();
             bail!(
                 "playwright runtime terminated while fetching {}: {stderr}",
                 redact_url(url)
@@ -746,28 +772,21 @@ impl PlaywrightSession {
         drop(old);
         Ok(())
     }
-
-    fn read_stderr(&mut self) -> String {
-        let mut stderr = String::new();
-        let _ = self.stderr.read_to_string(&mut stderr);
-        stderr.trim().to_string()
-    }
 }
 
 impl Drop for PlaywrightSession {
     fn drop(&mut self) {
-        let _ = self.stdin.write_all(b"__AEXEO_EXIT__\n");
-        let _ = self.stdin.flush();
+        // EOF ends the session loop even when the pipe is too full to send
+        // another command. The child guard kills and reaps on timeout.
+        drop(self.child.0.stdin.take());
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            match self.child.try_wait() {
+            match self.child.0.try_wait() {
                 Ok(Some(_)) => return,
                 Ok(None) => thread::sleep(Duration::from_millis(25)),
                 Err(_) => break,
             }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -916,18 +935,25 @@ fn fetch_with_playwright_spec(
     // Credentials travel on stdin: argv is readable by other local users. On a
     // thread so a child that never reads cannot block the wait below, and a
     // write error is ignored because a runner may legitimately ignore its spec.
-    let stdin = child.stdin.take();
-    thread::spawn(move || {
-        if let Some(mut stdin) = stdin {
-            let _ = stdin.write_all(encoded_spec.as_bytes());
+    let writer = match child
+        .stdin
+        .take()
+        .map(|stdin| PipeWorker::write_spec(stdin, encoded_spec))
+        .transpose()
+    {
+        Ok(writer) => writer,
+        Err(error) => {
+            drop(SessionChild(child));
+            return Err(error).context("failed to start playwright spec writer");
         }
-    });
+    };
     let output = child.wait_with_output().with_context(|| {
         format!(
             "failed to execute playwright runtime for {}",
             redact_url(spec.url)
         )
     })?;
+    drop(writer);
     drop(runner);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1309,34 +1335,31 @@ mod tests {
         assert!(!dir.exists());
     }
 
-    /// Minimal server for the real-browser tests: records request heads.
-    fn recording_server(
-        respond: impl Fn(&str) -> String + Send + 'static,
-    ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+    struct RecordingServer {
+        origin: String,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        _server: crate::runtime::tests::FixtureServer,
+    }
+
+    fn recording_server(respond: impl Fn(&str) -> String + Send + 'static) -> RecordingServer {
+        use std::io::Write;
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = requests.clone();
-        // Detached: the thread ends with the test process.
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                let mut head = Vec::new();
-                let mut buffer = [0_u8; 4096];
-                while !head.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-                    match stream.read(&mut buffer) {
-                        Ok(size) if size > 0 => head.extend_from_slice(&buffer[..size]),
-                        _ => break,
-                    }
+        let (origin, server) =
+            crate::runtime::tests::spawn_fixture_server(move |mut stream, head, _| {
+                if head.is_empty() {
+                    return;
                 }
-                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let head = head.to_lowercase();
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                 recorded.lock().unwrap().push(head);
                 let _ = stream.write_all(respond(&path).as_bytes());
-            }
-        });
-        (port, requests)
+            });
+        RecordingServer {
+            origin,
+            requests,
+            _server: server,
+        }
     }
 
     fn html(body: &str) -> String {
@@ -1376,8 +1399,9 @@ mod tests {
             eprintln!("skipped: Playwright is not installed");
             return;
         }
-        let (other_port, other) = recording_server(|_| html("<h1>other</h1>"));
-        let (crawl_port, crawl) = recording_server(move |path| match path {
+        let other = recording_server(|_| html("<h1>other</h1>"));
+        let other_port = url::Url::parse(&other.origin).unwrap().port().unwrap();
+        let crawl = recording_server(move |path| match path {
             "/" => found("/same-origin"),
             "/same-origin" => html(&format!(
                 "<img src=\"http://localhost:{other_port}/pixel.png\"><h1>home</h1>"
@@ -1385,7 +1409,7 @@ mod tests {
             "/leaves" => found(&format!("http://localhost:{other_port}/landing")),
             _ => html(""),
         });
-        let origin = format!("http://127.0.0.1:{crawl_port}");
+        let origin = crawl.origin;
         let mut session =
             super::PlaywrightSession::spawn_from_config(browser_config(&origin, true)).unwrap();
 
@@ -1398,8 +1422,8 @@ mod tests {
         );
         drop(session);
 
-        let crawl = crawl.lock().unwrap().clone();
-        let other = other.lock().unwrap().clone();
+        let crawl = crawl.requests.lock().unwrap().clone();
+        let other = other.requests.lock().unwrap().clone();
         for path in ["get / ", "get /same-origin ", "get /leaves "] {
             let request = crawl
                 .iter()
@@ -1428,12 +1452,12 @@ mod tests {
             eprintln!("skipped: Playwright is not installed");
             return;
         }
-        let (port, _) = recording_server(|path| match path {
+        let server = recording_server(|path| match path {
             "/old?token=secret" => found("/middle?token=other"),
             "/middle?token=other" => found("/final"),
             _ => html("<h1>done</h1>"),
         });
-        let origin = format!("http://127.0.0.1:{port}");
+        let origin = server.origin;
         let url = format!("{origin}/old?token=secret");
         let mut session =
             super::PlaywrightSession::spawn_from_config(browser_config(&origin, true)).unwrap();
@@ -1464,12 +1488,13 @@ mod tests {
             eprintln!("skipped: Playwright is not installed");
             return;
         }
-        let (port, requests) = recording_server(|_| html("<h1>private</h1>"));
+        let server = recording_server(|_| html("<h1>private</h1>"));
         let mut session = super::PlaywrightSession::spawn_from_config(browser_config(
             "https://example.com/",
             false,
         ))
         .unwrap();
+        let port = url::Url::parse(&server.origin).unwrap().port().unwrap();
         for url in [
             format!("http://127.0.0.1:{port}/?token=hunter2"),
             format!("http://localhost:{port}/?token=hunter2"),
@@ -1481,7 +1506,7 @@ mod tests {
             assert!(!message.contains("hunter2"), "{message}");
         }
         drop(session);
-        assert!(requests.lock().unwrap().is_empty());
+        assert!(server.requests.lock().unwrap().is_empty());
     }
 
     /// A runner that exits non-zero must produce a clear error rather than
