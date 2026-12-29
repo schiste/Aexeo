@@ -1,11 +1,24 @@
+let pendingDiagnostics = 0;
+
+// Never forward observer messages, stacks, credentials or event payloads.
+// If the diagnostic sink is down, include the missed count on recovery.
+function reportTelemetryFailure(): void {
+  try {
+    console.warn("aexeo.telemetry_failed", { failures: pendingDiagnostics + 1 });
+    pendingDiagnostics = 0;
+  } catch {
+    pendingDiagnostics++;
+  }
+}
+
 /** Deliver optional telemetry without letting synchronous or asynchronous failures affect evaluation. */
 export function emitTelemetry<T>(observer: (event: T) => void, event: T): void {
   try {
     // TypeScript permits async functions in void callbacks. Attach a rejection
     // handler immediately, without making evaluation wait for instrumentation.
-    void Promise.resolve(observer(event)).catch(() => {});
+    void Promise.resolve(observer(event)).catch(reportTelemetryFailure);
   } catch {
-    // Instrumentation is best effort.
+    reportTelemetryFailure();
   }
 }
 
