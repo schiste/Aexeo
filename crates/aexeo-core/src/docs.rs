@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -213,6 +213,11 @@ pub fn reference_documents(cli_reference: String) -> Result<BTreeMap<String, Str
     ]))
 }
 
+fn read_reference_document(path: &Path) -> Result<Option<String>> {
+    crate::error::missing_as_none(fs::read_to_string(path))
+        .with_context(|| format!("cannot read reference document {}", path.display()))
+}
+
 pub fn write_reference_documents(root: &Path, cli_reference: String) -> Result<Vec<PathBuf>> {
     let mut changed = Vec::new();
     for (relative_path, expected) in reference_documents(cli_reference)? {
@@ -220,7 +225,7 @@ pub fn write_reference_documents(root: &Path, cli_reference: String) -> Result<V
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let current = fs::read_to_string(&path).ok();
+        let current = read_reference_document(&path)?;
         if current.as_deref() == Some(expected.as_str()) {
             continue;
         }
@@ -234,7 +239,7 @@ pub fn find_reference_doc_drift(root: &Path, cli_reference: String) -> Result<Ve
     let mut drifted = Vec::new();
     for (relative_path, expected) in reference_documents(cli_reference)? {
         let path = root.join(relative_path);
-        let actual = fs::read_to_string(&path).ok();
+        let actual = read_reference_document(&path)?;
         if actual.as_deref() != Some(expected.as_str()) {
             drifted.push(path);
         }
@@ -249,6 +254,17 @@ mod tests {
         render_rule_reference, write_reference_documents,
     };
     use crate::config::render_config_schema;
+
+    #[test]
+    fn invalid_reference_bytes_are_not_drift_or_a_missing_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("docs/adapters.md");
+        std::fs::create_dir(dir.path().join("docs")).unwrap();
+        std::fs::write(&path, [0xff]).unwrap();
+        assert!(find_reference_doc_drift(dir.path(), String::new()).is_err());
+        assert!(write_reference_documents(dir.path(), String::new()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff]);
+    }
 
     #[test]
     fn renders_reference_sections() {

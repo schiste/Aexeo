@@ -8,6 +8,16 @@
 use anyhow::{Error, Result};
 use std::fmt::{self, Display};
 
+/// A missing optional input or an already removed file is benign. Preserve
+/// permission, decoding and other I/O failures for the operation's caller.
+pub(crate) fn missing_as_none<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The request could not be carried out because of its input: a bad path, an
 /// unreadable or invalid file, invalid configuration or an invalid preset.
 #[derive(Debug)]

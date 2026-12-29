@@ -611,3 +611,7 @@ The new syntax scans reported 28 silent handlers in 0.28 s and 15 Rust and Jev s
 ### Phase C · Jev protocol failures
 
 All three commands now handle malformed status lines and truncated responses through the existing sanitized exit path. Six failing cases now exit 2 with no stdout or provider text. Jev ran 45 tests with one skip. Ruff and diff checks passed. Reviewed exception ordering to preserve HTTPError handling.
+
+### Phase C · Local history
+
+Missing files remain optional. Invalid trend JSON, read errors, failed retention and checkpoint cleanup now surface. Numeric history retention preserves named progress reports. Three failing scenarios reproduced and 162 Rust tests passed. Python gate fell to seven. Reviewed NotFound handling and file naming.

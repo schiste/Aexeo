@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::adapter::resolve_static_site_root;
 use crate::config::load_config;
+use crate::error::missing_as_none;
 use crate::link_notes::{LinkFindingCounts, LinkFindingNotes};
 use crate::registry::rule_metadata_for_id;
 use aexeo_contracts::{
@@ -1134,24 +1135,30 @@ pub fn render_sarif(findings: &[Finding], tool_name: &str) -> Result<String> {
 }
 
 pub fn prune_old_audit_logs(artifact_dir: &Path, command_name: &str, keep: usize) -> Result<()> {
-    let mut history_logs: Vec<PathBuf> = fs::read_dir(artifact_dir)?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .map(|name| {
-                    name.starts_with(&format!("{}-", command_name))
-                        && name.ends_with(".json")
-                        && name != format!("{}-latest.json", command_name)
-                        && name != format!("{}-trends.json", command_name)
-                })
-                .unwrap_or(false)
-        })
-        .collect();
-    history_logs.sort_by_key(|path| fs::metadata(path).and_then(|m| m.modified()).ok());
-    history_logs.reverse();
-    for path in history_logs.into_iter().skip(keep.saturating_sub(1)) {
-        let _ = fs::remove_file(path);
+    let prefix = format!("{command_name}-");
+    let mut history_logs = Vec::new();
+    for entry in fs::read_dir(artifact_dir)? {
+        let path = entry?.path();
+        // Only the timestamped history belongs to retention. In particular,
+        // command-progress-latest.json is a separate live report.
+        let timestamp = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(&prefix))
+            .and_then(|name| name.strip_suffix(".json"));
+        if !timestamp.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let modified = missing_as_none(fs::metadata(&path).and_then(|m| m.modified()))
+            .with_context(|| format!("cannot inspect audit history {}", path.display()))?;
+        if let Some(modified) = modified {
+            history_logs.push((modified, path));
+        }
+    }
+    history_logs.sort_by_key(|(modified, _)| *modified);
+    for (_, path) in history_logs.into_iter().rev().skip(keep.saturating_sub(1)) {
+        missing_as_none(fs::remove_file(&path))
+            .with_context(|| format!("cannot prune audit history {}", path.display()))?;
     }
     Ok(())
 }
@@ -1162,10 +1169,13 @@ pub fn update_trend_history(
     artifact: &AuditArtifact,
 ) -> Result<()> {
     let trend_path = artifact_dir.join(format!("{}-trends.json", command_name));
-    let mut payload: Vec<serde_json::Value> = fs::read_to_string(&trend_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut payload: Vec<serde_json::Value> = match missing_as_none(fs::read_to_string(&trend_path))
+        .with_context(|| format!("cannot read trend history {}", trend_path.display()))?
+    {
+        Some(text) => serde_json::from_str(&text)
+            .with_context(|| format!("invalid trend history {}", trend_path.display()))?,
+        None => Vec::new(),
+    };
     payload.push(json!({
         "timestamp": artifact.generated_at,
         "status": artifact_status_label(artifact.status),
@@ -1184,9 +1194,10 @@ pub fn update_trend_history(
     }));
     let slice_start = payload.len().saturating_sub(50);
     fs::write(
-        trend_path,
+        &trend_path,
         serde_json::to_string_pretty(&payload[slice_start..])?,
-    )?;
+    )
+    .with_context(|| format!("cannot write trend history {}", trend_path.display()))?;
     Ok(())
 }
 
@@ -1342,6 +1353,32 @@ mod tests {
         );
         let latest = write_audit_artifact(&artifact, temp_dir.path(), "check", 5).unwrap();
         assert!(latest.exists());
+    }
+
+    #[test]
+    fn trend_history_never_replaces_invalid_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("check-trends.json");
+        let artifact = build_audit_artifact("check", &[], AuditStatus::Complete, None, None);
+        for original in [&b"not JSON"[..], b"{}", &[0xff]] {
+            std::fs::write(&path, original).unwrap();
+            assert!(super::update_trend_history(dir.path(), "check", &artifact).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn prune_preserves_named_reports_and_reports_removal_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let progress = dir.path().join("crawl-progress-latest.json");
+        std::fs::write(&progress, "{}").unwrap();
+        let history = dir.path().join("crawl-42.json");
+        std::fs::write(&history, "{}").unwrap();
+        super::prune_old_audit_logs(dir.path(), "crawl", 1).unwrap();
+        assert!(!history.exists());
+        assert!(progress.exists());
+        std::fs::create_dir(&history).unwrap();
+        assert!(super::prune_old_audit_logs(dir.path(), "crawl", 1).is_err());
     }
 
     #[test]
