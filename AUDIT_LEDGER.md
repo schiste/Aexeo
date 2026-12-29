@@ -398,3 +398,7 @@ Pinned the type-aware Oxlint checker as a development tool. `npm run check:typed
 ### Phase C · Jev checkpoints
 
 Before the fix, the regression test failed on all four malformed checkpoint values. Now only None defaults to an empty list. Each malformed value fails before fetching. Reviewed validation order, resume behavior and caller errors. Jev ran 44 tests with one skip. Ruff and the type boundary check passed.
+
+### Phase C · Stored and remote inputs
+
+Narrow revision snapshots, provider responses, inventory pages and crawl IDs as objects. Treat candidate serialization as unknown because unsupported top-level values can produce no JSON. Reviewed the mismatch and invalid-page exits before storage or adaptation. Typed gate, lint, both compiler checks and the combined 146-case focused suite passed.

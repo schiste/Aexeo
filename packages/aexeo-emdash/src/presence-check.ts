@@ -396,8 +396,9 @@ async function checkCommonCrawl(
 function newestCrawlId(collinfo: unknown): string | null {
   if (!Array.isArray(collinfo)) return null;
   let newest: string | null = null;
-  for (const crawl of collinfo as Array<{ id?: unknown }>) {
-    const id = crawl?.id;
+  for (const crawl of collinfo) {
+    if (!isObject(crawl)) continue;
+    const id = crawl.id;
     if (typeof id !== "string" || !/^CC-MAIN-[A-Za-z0-9-]+$/.test(id)) continue;
     if (newest === null || id > newest) newest = id;
   }

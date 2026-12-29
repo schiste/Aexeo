@@ -1,3 +1,4 @@
+import { isObject } from "./json.js";
 import { emitTelemetry } from "./telemetry.js";
 import type { EmdashContentItem } from "./adapter.js";
 import type { SandboxContentApi } from "./plugin.js";
@@ -128,7 +129,7 @@ export async function exportLinkInventory(
       }
       // Host APIs are runtime boundaries: preserve earlier and other collections
       // if a page has an invalid shape rather than crashing or claiming coverage.
-      if (!batch || !Array.isArray(batch.items) || typeof batch.hasMore !== "boolean") {
+      if (!isObject(batch) || !Array.isArray(batch.items) || typeof batch.hasMore !== "boolean") {
         issues.add("invalid_collection_response");
         break;
       }
@@ -184,7 +185,7 @@ export async function exportLinkInventory(
             if (!item || !resolution || !("url" in resolution) || !resolution.url) continue;
             try {
               const value = await classify(item, resolution.url, collection);
-              if (!value || !DISPOSITIONS.has(value.disposition)
+              if (!isObject(value) || !DISPOSITIONS.has(value.disposition)
                   || (value.target != null && typeof value.target !== "string")
                   || (value.locale != null && typeof value.locale !== "string")) {
                 throw new Error("invalid inventory classification");

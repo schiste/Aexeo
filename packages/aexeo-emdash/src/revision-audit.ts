@@ -95,8 +95,9 @@ export async function auditCandidate(ctx: RevisionContext, input: CandidateAudit
   let encoded: Uint8Array<ArrayBuffer>;
   let value: unknown;
   try {
-    const serialized = JSON.stringify(input.candidate);
-    if (serialized === undefined) return { status: "not_checked", reason: "candidate_invalid" } as const;
+    // JSON.stringify may produce no JSON for a top-level unsupported value.
+    const serialized: unknown = JSON.stringify(input.candidate);
+    if (typeof serialized !== "string") return { status: "not_checked", reason: "candidate_invalid" } as const;
     encoded = new TextEncoder().encode(serialized);
     value = parseJson(serialized);
   } catch {
@@ -146,7 +147,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
   }
   // Host data is an external runtime boundary: malformed historical payloads
   // are unavailable, never an empty document or an exception to the caller.
-  if (snapshot.data === null || typeof snapshot.data !== "object" || Array.isArray(snapshot.data)) {
+  if (!isObject(snapshot.data)) {
     return { status: "not_checked", reason: "revision_data_invalid", revision } as const;
   }
   let localeAtAudit = observedLocale(current.locale);
@@ -225,7 +226,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
         results = await external.invoke({ ...common, ...(field === undefined ? {} : { field }) });
       } else {
         const response = await external.invoke({ ...common, field: external.field, candidate_sha256_json: external.digest });
-        if (!response || response.candidate_sha256_json !== external.digest) throw new Error("candidate extension mismatch");
+        if (!isObject(response) || response.candidate_sha256_json !== external.digest) throw new Error("candidate extension mismatch");
         results = response.results;
       }
       if (!Array.isArray(results)) throw new Error("invalid extension results");
@@ -260,7 +261,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
           observations = await observer.invoke({ ...common, ...(field === undefined ? {} : { field }) });
         } else {
           const result = await observer.invoke({ ...common, field: observer.field, candidate_sha256_json: observer.digest });
-          if (!result || result.candidate_sha256_json !== observer.digest) throw new Error("candidate observation mismatch");
+          if (!isObject(result) || result.candidate_sha256_json !== observer.digest) throw new Error("candidate observation mismatch");
           observations = result.observations;
         }
         if (!validLinkObservations(observations, projection.destinations.length)) throw new Error("invalid link observations");
