@@ -58,7 +58,13 @@ npm run check:concurrency
 npm run check:duplication -- --list
 npm run check:resources
 npm run check:io
+npm run check:payloads
 ```
+
+The payload check guards list projections and bounded reads. Keep replay
+data and write-path invariants intact. Test projected byte counts on a
+fixture with large unused fields. Report retained data and network bytes
+separately when a host only supports full-record reads.
 
 The I/O check flags loop awaits, leaf view fetches and known serial read
 patterns. Keep cursor dependencies, guarded writes and private provider

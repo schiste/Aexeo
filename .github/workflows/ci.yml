@@ -51,6 +51,7 @@ jobs:
       - run: npm run check:duplication
       - run: npm run check:resources
       - run: npm run check:io
+      - run: npm run check:payloads
       - run: python3 scripts/test-module-cycles.py
       - run: python3 scripts/check-module-cycles.py
       - run: pipx run --spec ruff==0.14.10 ruff check --select F401 adapters scripts docs
