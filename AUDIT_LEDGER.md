@@ -1243,3 +1243,7 @@ After saving, reload findings and presence without triggering a probe. Keep the 
 ### Phase C · Link evidence retention
 
 One source index owns evidence. Recount destinations from borrowed slices and populate each report in input order. Reject over-budget incremental snapshots before copying amplified evidence. The 64 MiB logical budget charges reused pages, coordinate checks and space for report evidence. Parser and allocator overhead remain separate. All 186 link cases, including amplified anchor text and changed inputs, passed twice. Reviewed reordering, exact output parity, public entry points and error propagation. Full workspace tests and both Clippy runs passed.
+
+### Phase C · Incremental content retention
+
+Account for retained auxiliary inputs, field indexes and each report with one 64 MiB compact JSON budget. Item source limits remain separate. Share snapshot and required metadata across composed scopes. Validate identities even when metadata can be dropped. Review covered the existing NotChecked result, candidate reuse, public signatures and serialization. All 51 focused tests passed, including exact limits, oversized evidence and composed scopes. All 2,057 workspace cases, both Clippy runs, formatting and static checks passed.

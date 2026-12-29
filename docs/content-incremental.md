@@ -8,6 +8,13 @@ owned base, recomputes the overlay and direct link impact, re-evaluates changed 
 unchanged items, including directly affected link neighbours. It reports counts of
 re-evaluated and reused items; these are work counts, not timing benchmarks.
 
+Preparation has a 64 MiB budget for retained data in addition to the existing
+item limits. It counts compact JSON bytes for the snapshot header, preset,
+retained metadata, evidence, observations, collection indexes and cached reports.
+Composed scopes share the snapshot, metadata and budget. If the budget runs out,
+preparation returns `NotChecked`. No partial baseline is available for reuse.
+The budget excludes allocator overhead and temporary working memory.
+
 The default `prepare` mode supports only `text/plain` records and a preset made
 exclusively of `WordCount`, `CharacterCount`, `SentenceLength` and
 `SentenceCharacterLength` (only with `paragraphs_only = false`),

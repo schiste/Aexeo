@@ -3,6 +3,7 @@
 //! The opaque baseline owns the exact preset and snapshot evaluated by this
 //! process. It cannot be deserialized or supplied as an arbitrary cache.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use aexeo_contracts::content_gate_protocol::Change;
 use serde::Serialize;
@@ -27,6 +28,68 @@ fn unavailable(reason: impl Into<String>) -> NotChecked {
     NotChecked {
         reason: reason.into(),
     }
+}
+
+// Candidate inventories have separate source and non-source limits. Bound the
+// remaining cache payload by compact JSON bytes, without building a JSON buffer.
+// One budget covers both scopes of a composed baseline, including every report.
+const MAX_BASELINE_BYTES: usize = 64 * 1024 * 1024;
+struct BaselineBudget {
+    remaining: usize,
+}
+
+impl std::io::Write for BaselineBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .ok_or(std::io::ErrorKind::FileTooLarge)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl BaselineBudget {
+    fn charge(&mut self, value: &impl Serialize) -> Result<(), NotChecked> {
+        serde_json::to_writer(self, value)
+            .map_err(|_| unavailable("baseline cache exceeds byte limit"))
+    }
+
+    fn snapshot(
+        &mut self,
+        snapshot: CandidateSnapshot,
+    ) -> Result<Arc<ValidatedCandidateSnapshot>, NotChecked> {
+        let snapshot = ValidatedCandidateSnapshot::new(snapshot).map_err(unavailable)?;
+        self.charge(&(
+            &snapshot.scope,
+            &snapshot.site_id,
+            &snapshot.site_base_url,
+            &snapshot.base,
+        ))?;
+        Ok(Arc::new(snapshot))
+    }
+}
+
+type BaselineMetadata = BTreeMap<String, Option<BTreeMap<String, String>>>;
+
+fn validate_metadata(
+    snapshot: &CandidateSnapshot,
+    metadata: &BaselineMetadata,
+) -> Result<(), NotChecked> {
+    if metadata.len() != snapshot.items.len()
+        || snapshot
+            .items
+            .iter()
+            .any(|item| !metadata.contains_key(&item.entity_id))
+    {
+        return Err(unavailable(
+            "metadata inventory does not match base identities",
+        ));
+    }
+    Ok(())
 }
 
 fn checked_overlay(
@@ -76,13 +139,13 @@ pub type IncrementalEvidence = BTreeMap<String, BTreeMap<String, String>>;
 /// Construct once and reuse for multiple proposals against the same base.
 /// The cache is intentionally not serializable and has no mutable accessors.
 pub struct IncrementalBaseline {
-    snapshot: ValidatedCandidateSnapshot,
+    snapshot: Arc<ValidatedCandidateSnapshot>,
     preset: ContentPreset,
     reports: BTreeMap<String, ContentReport>,
     mode: ProjectionMode,
     evidence: Option<IncrementalEvidence>,
     metadata_dependent: bool,
-    base_metadata: Option<BTreeMap<String, Option<BTreeMap<String, String>>>>,
+    base_metadata: Option<Arc<BaselineMetadata>>,
     link_observations:
         Option<BTreeMap<String, crate::content_gate_verdict::LinkObservationSnapshot>>,
     partial_links: bool,
@@ -615,6 +678,7 @@ impl IncrementalBaseline {
             evidence,
             false,
             false,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -640,6 +704,7 @@ impl IncrementalBaseline {
             evidence,
             true,
             true,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -665,6 +730,7 @@ impl IncrementalBaseline {
             evidence,
             false,
             true,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -673,27 +739,55 @@ impl IncrementalBaseline {
         snapshot: CandidateSnapshot,
         preset: ContentPreset,
         mode: ProjectionMode,
-        metadata: Option<BTreeMap<String, Option<BTreeMap<String, String>>>>,
+        metadata: Option<BaselineMetadata>,
         link_observations: Option<
             BTreeMap<String, crate::content_gate_verdict::LinkObservationSnapshot>,
         >,
         evidence: Option<IncrementalEvidence>,
         partial_links: bool,
         partial_results: bool,
+        limit: usize,
     ) -> Result<Self, NotChecked> {
-        let snapshot = ValidatedCandidateSnapshot::new(snapshot).map_err(unavailable)?;
-        validate_scope(&snapshot, mode)?;
-        if metadata.as_ref().is_some_and(|projections| {
-            projections.len() != snapshot.items.len()
-                || snapshot
-                    .items
-                    .iter()
-                    .any(|item| !projections.contains_key(&item.entity_id))
-        }) {
-            return Err(unavailable(
-                "metadata inventory does not match base identities",
-            ));
+        let mut budget = BaselineBudget { remaining: limit };
+        let snapshot = budget.snapshot(snapshot)?;
+        if let Some(map) = &metadata {
+            validate_metadata(&snapshot, map)?;
         }
+        // Even an unused inventory must match the supplied identities. Only
+        // metadata gates consult its values or need them for later evaluation.
+        let metadata = metadata.filter(|_| preset.gates.iter().any(is_item_metadata_gate));
+        if let Some(map) = &metadata {
+            budget.charge(map)?;
+        }
+        Self::prepare_validated(
+            snapshot,
+            preset,
+            mode,
+            metadata.map(Arc::new),
+            link_observations,
+            evidence,
+            partial_links,
+            partial_results,
+            &mut budget,
+        )
+    }
+
+    // Snapshot and any retained metadata have already been validated and charged.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_validated(
+        snapshot: Arc<ValidatedCandidateSnapshot>,
+        preset: ContentPreset,
+        mode: ProjectionMode,
+        metadata: Option<Arc<BaselineMetadata>>,
+        link_observations: Option<
+            BTreeMap<String, crate::content_gate_verdict::LinkObservationSnapshot>,
+        >,
+        evidence: Option<IncrementalEvidence>,
+        partial_links: bool,
+        partial_results: bool,
+        budget: &mut BaselineBudget,
+    ) -> Result<Self, NotChecked> {
+        validate_scope(&snapshot, mode)?;
         let needs_links = preset
             .gates
             .iter()
@@ -733,27 +827,33 @@ impl IncrementalBaseline {
             ));
         }
         validate_preset(&preset, mode, metadata.is_some(), evidence.is_some())?;
-        let metadata_dependent = preset.gates.iter().any(is_item_metadata_gate);
+        budget.charge(&preset)?;
+        if let Some(map) = &link_observations {
+            budget.charge(map)?;
+        }
+        if let Some(map) = &evidence {
+            budget.charge(map)?;
+        }
+        let metadata_dependent = metadata.is_some();
         let mut reports = BTreeMap::new();
         for item in &snapshot.items {
             let fields = metadata
                 .as_ref()
                 .and_then(|values| values.get(&item.entity_id))
                 .and_then(Option::as_ref);
-            reports.insert(
-                item.entity_id.clone(),
-                evaluate_item(
-                    &preset,
-                    item,
-                    mode,
-                    fields,
-                    link_observations
-                        .as_ref()
-                        .and_then(|map| map.get(&item.entity_id)),
-                    evidence.as_ref().and_then(|map| map.get(&item.entity_id)),
-                    partial_results,
-                )?,
-            );
+            let report = evaluate_item(
+                &preset,
+                item,
+                mode,
+                fields,
+                link_observations
+                    .as_ref()
+                    .and_then(|map| map.get(&item.entity_id)),
+                evidence.as_ref().and_then(|map| map.get(&item.entity_id)),
+                partial_results,
+            )?;
+            budget.charge(&(&item.entity_id, &report))?;
+            reports.insert(item.entity_id.clone(), report);
         }
         Ok(Self {
             snapshot,
@@ -1186,8 +1286,8 @@ impl IncrementalBaseline {
 /// metadata projection per entity, including explicit unavailable projections.
 /// The projection and its relation to the base revision are host assertions.
 pub struct CollectionBaseline {
-    snapshot: ValidatedCandidateSnapshot,
-    metadata: BTreeMap<String, Option<BTreeMap<String, String>>>,
+    snapshot: Arc<ValidatedCandidateSnapshot>,
+    metadata: Arc<BaselineMetadata>,
     preset: ContentPreset,
     fields: BTreeSet<String>,
 }
@@ -1234,7 +1334,23 @@ impl CollectionBaseline {
         metadata: BTreeMap<String, Option<BTreeMap<String, String>>>,
         preset: ContentPreset,
     ) -> Result<Self, NotChecked> {
-        let snapshot = ValidatedCandidateSnapshot::new(snapshot).map_err(unavailable)?;
+        Self::prepare_with_budget(
+            snapshot,
+            metadata,
+            preset,
+            &mut BaselineBudget {
+                remaining: MAX_BASELINE_BYTES,
+            },
+        )
+    }
+
+    fn prepare_with_budget(
+        snapshot: CandidateSnapshot,
+        metadata: BaselineMetadata,
+        preset: ContentPreset,
+        budget: &mut BaselineBudget,
+    ) -> Result<Self, NotChecked> {
+        let snapshot = budget.snapshot(snapshot)?;
         if snapshot.scope.is_empty()
             || snapshot.site_id.is_empty()
             || snapshot.base.revision.is_empty()
@@ -1242,16 +1358,9 @@ impl CollectionBaseline {
         {
             return Err(unavailable("complete snapshot scope and base are required"));
         }
-        if metadata.len() != snapshot.items.len()
-            || snapshot
-                .items
-                .iter()
-                .any(|item| !metadata.contains_key(&item.entity_id))
-        {
-            return Err(unavailable(
-                "metadata inventory does not match base identities",
-            ));
-        }
+        validate_metadata(&snapshot, &metadata)?;
+        budget.charge(&metadata)?;
+        budget.charge(&preset)?;
         preset
             .validate()
             .map_err(|_| unavailable("invalid content preset"))?;
@@ -1273,9 +1382,10 @@ impl CollectionBaseline {
             fields.insert(field.clone());
             fields.extend(group_by.iter().cloned());
         }
+        budget.charge(&fields)?;
         Ok(Self {
             snapshot,
-            metadata,
+            metadata: Arc::new(metadata),
             preset,
             fields,
         })
@@ -1507,7 +1617,15 @@ impl ComposedBaseline {
         html_scope: crate::html_content_adapter::HtmlContentScope,
     ) -> Result<Self, NotChecked> {
         Self::prepare_with_observations(
-            snapshot, metadata, preset, html_scope, None, None, None, false,
+            snapshot,
+            metadata,
+            preset,
+            html_scope,
+            None,
+            None,
+            None,
+            false,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -1528,6 +1646,7 @@ impl ComposedBaseline {
             None,
             None,
             false,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -1552,6 +1671,7 @@ impl ComposedBaseline {
             Some(evidence),
             None,
             false,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -1575,6 +1695,7 @@ impl ComposedBaseline {
             evidence,
             Some(unavailable_ids),
             true,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -1599,6 +1720,7 @@ impl ComposedBaseline {
             evidence,
             None,
             true,
+            MAX_BASELINE_BYTES,
         )
     }
 
@@ -1614,95 +1736,60 @@ impl ComposedBaseline {
         evidence: Option<IncrementalEvidence>,
         unavailable_ids: Option<BTreeSet<String>>,
         partial_results: bool,
+        limit: usize,
     ) -> Result<Self, NotChecked> {
         preset
             .validate()
             .map_err(|_| unavailable("invalid content preset"))?;
-        let mut items = preset.clone();
-        let mut collection = preset;
-        items
+        let (collection_gates, item_gates): (Vec<_>, Vec<_>) = preset
             .gates
-            .retain(|gate| !matches!(gate, ContentGate::UniqueCollectionMetadata { .. }));
-        collection
-            .gates
-            .retain(|gate| matches!(gate, ContentGate::UniqueCollectionMetadata { .. }));
-        if items.gates.is_empty() || collection.gates.is_empty() {
+            .into_iter()
+            .partition(|gate| matches!(gate, ContentGate::UniqueCollectionMetadata { .. }));
+        if item_gates.is_empty() || collection_gates.is_empty() {
             return Err(unavailable(
                 "mixed preset must contain item and collection gates",
             ));
         }
-        let items = if let Some(unavailable_ids) = unavailable_ids {
-            let item_metadata = items
-                .gates
-                .iter()
-                .any(is_item_metadata_gate)
-                .then(|| metadata.clone());
-            IncrementalBaseline::prepare_adapted_with_partial_links(
-                snapshot.clone(),
-                items,
-                html_scope,
-                item_metadata,
+        if let Some(ids) = &unavailable_ids {
+            validate_partial_links(
+                &snapshot,
                 observations
+                    .as_ref()
                     .ok_or_else(|| unavailable("partial link observations are required"))?,
-                unavailable_ids,
-                evidence,
-            )?
-        } else if partial_results {
-            let item_metadata = items
-                .gates
-                .iter()
-                .any(is_item_metadata_gate)
-                .then(|| metadata.clone());
-            IncrementalBaseline::prepare_adapted_with_partial_results(
-                snapshot.clone(),
-                items,
-                html_scope,
-                item_metadata,
-                observations,
-                evidence,
-            )?
-        } else if let Some(evidence) = evidence {
-            let item_metadata = items
-                .gates
-                .iter()
-                .any(is_item_metadata_gate)
-                .then(|| metadata.clone());
-            IncrementalBaseline::prepare_adapted_with_evidence(
-                snapshot.clone(),
-                items,
-                html_scope,
-                item_metadata,
-                observations,
-                evidence,
-            )?
-        } else if let Some(observations) = observations {
-            let item_metadata = items
-                .gates
-                .iter()
-                .any(is_item_metadata_gate)
-                .then(|| metadata.clone());
-            IncrementalBaseline::prepare_adapted_with_link_observations(
-                snapshot.clone(),
-                items,
-                html_scope,
-                item_metadata,
-                observations,
-            )?
-        } else if items.gates.iter().any(is_item_metadata_gate) {
-            IncrementalBaseline::prepare_adapted_with_metadata_and_html_scope(
-                snapshot.clone(),
-                metadata.clone(),
-                items,
-                html_scope,
-            )?
-        } else {
-            IncrementalBaseline::prepare_adapted_with_html_scope(
-                snapshot.clone(),
-                items,
-                html_scope,
-            )?
-        };
-        let collection = CollectionBaseline::prepare(snapshot, metadata, collection)?;
+                ids,
+            )?;
+        }
+
+        let mut budget = BaselineBudget { remaining: limit };
+        let collection = CollectionBaseline::prepare_with_budget(
+            snapshot,
+            metadata,
+            ContentPreset {
+                gates: collection_gates,
+                ..preset
+            },
+            &mut budget,
+        )?;
+        // Both scopes borrow the same immutable inventory for their entire lifetime.
+        let item_metadata = item_gates
+            .iter()
+            .any(is_item_metadata_gate)
+            .then(|| Arc::clone(&collection.metadata));
+        let items = IncrementalBaseline::prepare_validated(
+            Arc::clone(&collection.snapshot),
+            ContentPreset {
+                name: collection.preset.name.clone(),
+                version: collection.preset.version,
+                gates: item_gates,
+            },
+            ProjectionMode::Adapted(html_scope),
+            item_metadata,
+            observations,
+            evidence,
+            unavailable_ids.is_some(),
+            partial_results,
+            &mut budget,
+        )?;
         Ok(Self { items, collection })
     }
 
@@ -2664,6 +2751,197 @@ mod tests {
             })
             .collect()
     }
+    fn json_bytes(value: &impl Serialize) -> usize {
+        serde_json::to_vec(value).unwrap().len()
+    }
+
+    fn header_bytes(snapshot: &CandidateSnapshot) -> usize {
+        json_bytes(&(
+            &snapshot.scope,
+            &snapshot.site_id,
+            &snapshot.site_base_url,
+            &snapshot.base,
+        ))
+    }
+
+    fn report_bytes(reports: &BTreeMap<String, ContentReport>) -> usize {
+        reports.iter().map(|entry| json_bytes(&entry)).sum()
+    }
+
+    #[test]
+    fn baseline_budget_counts_each_cached_report_and_discards_only_unused_metadata() {
+        let (mut snapshot, mut preset, mut change) = fixture();
+        snapshot.items = vec![
+            item("a", &"a".repeat(16384), None),
+            item("b", "two words", None),
+        ];
+        preset.name = "large\n名前".repeat(128);
+        let reports = full(&snapshot, &preset);
+        let limit = header_bytes(&snapshot) + json_bytes(&preset) + report_bytes(&reports);
+        let prepare = |metadata, bytes| {
+            IncrementalBaseline::prepare_with_mode_partial(
+                snapshot.clone(),
+                preset.clone(),
+                ProjectionMode::Plain,
+                metadata,
+                None,
+                None,
+                false,
+                false,
+                bytes,
+            )
+        };
+        assert_eq!(
+            prepare(None, limit - 1).err().unwrap().reason,
+            "baseline cache exceeds byte limit"
+        );
+        let mut metadata = BTreeMap::from([
+            (
+                "a".into(),
+                Some(BTreeMap::from([("extra".into(), "x".repeat(limit))])),
+            ),
+            ("b".into(), None),
+        ]);
+        let baseline = prepare(Some(metadata.clone()), limit).unwrap();
+        assert!(baseline.base_metadata.is_none());
+        assert_eq!(
+            serde_json::to_value(&baseline.reports).unwrap(),
+            serde_json::to_value(&reports).unwrap()
+        );
+        metadata.remove("b");
+        assert!(prepare(Some(metadata), limit).is_err());
+
+        // Preparing at the exact limit does not spend any candidate's budget.
+        let created = item("c", "new words", None);
+        change.entries = vec![entry("c", Operation::Create, None, Some(&created))];
+        let expected = IncrementalBaseline::prepare(snapshot.clone(), preset).unwrap();
+        for _ in 0..2 {
+            let after = std::slice::from_ref(&created);
+            let result = baseline.evaluate(&change, after);
+            assert!(matches!(
+                result,
+                IncrementalEvaluation::Evaluated {
+                    evaluated: 1,
+                    reused: 2,
+                    ..
+                }
+            ));
+            assert_eq!(
+                serde_json::to_value(result).unwrap(),
+                serde_json::to_value(expected.evaluate(&change, after)).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn baseline_budget_includes_metadata_evidence_and_link_observations() {
+        use crate::content_gate::LinkReachabilityObservation::Reachable;
+        use crate::content_gate_verdict::LinkObservationSnapshot;
+        let (mut snapshot, _, _) = fixture();
+        let mut a = item("a", "claim [A](https://a.example)", None);
+        a.media_type = "text/markdown".into();
+        let links = BTreeMap::from([(
+            "a".into(),
+            LinkObservationSnapshot {
+                version: 1,
+                source_sha256: a.sha256.clone(),
+                destinations: vec!["https://a.example".into()],
+                observations: vec![Reachable],
+            },
+        )]);
+        snapshot.items = vec![a];
+        let preset = ContentPreset::from_toml("version=1\nname='all'\n[[gates]]\nid='required'\nkind='required_metadata'\nfields=['description']\n[[gates]]\nid='link'\nkind='link_reachability'\n[[gates]]\nid='anchor'\nkind='evidence_anchors'\nsource='study'\nclaim='claim'\nquote='quote'\n").unwrap();
+        let metadata = BTreeMap::from([(
+            "a".into(),
+            Some(BTreeMap::from([("description".into(), "text".into())])),
+        )]);
+        let evidence = BTreeMap::from([(
+            "a".into(),
+            BTreeMap::from([("study".into(), "quote".into())]),
+        )]);
+        let prepare = |limit| {
+            IncrementalBaseline::prepare_with_mode_partial(
+                snapshot.clone(),
+                preset.clone(),
+                ProjectionMode::Adapted(crate::html_content_adapter::HtmlContentScope::Document),
+                Some(metadata.clone()),
+                Some(links.clone()),
+                Some(evidence.clone()),
+                false,
+                false,
+                limit,
+            )
+        };
+        let expected = prepare(MAX_BASELINE_BYTES).unwrap();
+        let limit = header_bytes(&snapshot)
+            + json_bytes(&preset)
+            + json_bytes(&metadata)
+            + json_bytes(&links)
+            + json_bytes(&evidence)
+            + report_bytes(&expected.reports);
+        assert!(prepare(limit).is_ok());
+        assert_eq!(
+            prepare(limit - 1).err().unwrap().reason,
+            "baseline cache exceeds byte limit"
+        );
+    }
+
+    #[test]
+    fn composed_budget_counts_shared_inputs_once_and_both_scopes_together() {
+        let (mut snapshot, _, _) = fixture();
+        snapshot.items.truncate(1);
+        let preset = ContentPreset::from_toml("version=1\nname='mixed'\n[[gates]]\nid='required'\nkind='required_metadata'\nfields=['slug']\n[[gates]]\nid='unique'\nkind='unique_collection_metadata'\nfield='slug'\n").unwrap();
+        let metadata = BTreeMap::from([(
+            "a".into(),
+            Some(BTreeMap::from([
+                ("slug".into(), "a".into()),
+                ("other".into(), "x".repeat(4096)),
+            ])),
+        )]);
+        let prepare = |limit| {
+            ComposedBaseline::prepare_with_observations(
+                snapshot.clone(),
+                metadata.clone(),
+                preset.clone(),
+                crate::html_content_adapter::HtmlContentScope::Document,
+                None,
+                None,
+                None,
+                false,
+                limit,
+            )
+        };
+        let baseline = prepare(MAX_BASELINE_BYTES).unwrap();
+        let collection = &baseline.collection;
+        let items = &baseline.items;
+        assert!(Arc::ptr_eq(&collection.snapshot, &items.snapshot));
+        assert!(Arc::ptr_eq(
+            &collection.metadata,
+            items.base_metadata.as_ref().unwrap()
+        ));
+        let collection_bytes = header_bytes(&snapshot)
+            + json_bytes(&metadata)
+            + json_bytes(&collection.preset)
+            + json_bytes(&collection.fields);
+        let limit = collection_bytes + json_bytes(&items.preset) + report_bytes(&items.reports);
+        assert!(prepare(limit).is_ok());
+        assert_eq!(
+            prepare(limit - 1).err().unwrap().reason,
+            "baseline cache exceeds byte limit"
+        );
+        assert!(
+            CollectionBaseline::prepare_with_budget(
+                snapshot,
+                metadata,
+                collection.preset.clone(),
+                &mut BaselineBudget {
+                    remaining: collection_bytes - 1
+                }
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn metadata_only_changes_are_recomputed_and_missing_projections_fail_closed() {
         let (snapshot, _, mut change) = fixture();
