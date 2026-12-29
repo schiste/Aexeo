@@ -482,3 +482,7 @@ Shared mapping now takes adapted content directly. Removed the fragment dependen
 ### Phase C · Facts and presence clients
 
 Bound four manifest operations and two presence requests to their response guards. Reviewed exact kind, manifest_json, validation-before-save behavior, clipboard sequencing and error propagation. Both typechecks, 46 focused tests, Knip, lint, declaration build and bundle budgets passed.
+
+### Phase C · Revision client
+
+Separated the five revision and review operations from rendering. Checked audit, gate and finding identity, body projection, host failures and both stale-result guards. 91 targeted tests, both typechecks, Knip, lint, declarations and budgets passed. All seven JSX requests and 18 total TypeScript findings are cleared in 0.20 s.
