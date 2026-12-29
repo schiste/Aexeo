@@ -909,3 +909,7 @@ A single deadline covers headers and body for each source request. Discard unuse
 ### Phase C · Admin and sidecar responses
 
 Canceled unused proxy and sidecar streams, including optional host streams on body read failure. Reviewed redaction, status mapping, text-only compatibility and rejecting or non-settling cancellation. 51 targeted tests, both typechecks, typed lint and resource checks for the package passed.
+
+### Phase C · Browser WASM fallback
+
+The HTTP fallback discards an unused response when streaming compilation fails. Reviewed original error identity, consumed bodies and singleton module behavior. 21 tests including mocked streaming compilation passed without a generated bridge. Both typechecks and lint passed.
