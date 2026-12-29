@@ -11,19 +11,25 @@ function scan(file, source) {
   const calls = root.findAll({ rule: { kind: "call_expression" } });
   const receiver = call => call.field("function")?.field("object")?.text();
   const method = call => call.field("function")?.field("property")?.text() ?? call.field("function")?.text();
-  const fn = node => ["function_declaration", "arrow_function", "function_expression", "method_definition"].includes(node.kind());
-  const scope = node => node.ancestors().find(fn) ?? root;
   const reads = new Map();
   const report = (node, why) => issues.push(file + ":" + (node.range().start.line + 1) + ": " + why);
   for (const call of calls) {
     const name = method(call);
+    const read = /^find(First|One|Unique|ById)?(OrThrow)?$/.test(name);
+    const update = /^update(Many)?$/.test(name);
+    const command = /^(saveManifest|validateManifest|runRevisionAudit|saveReview)$/.test(name);
+    const writer = /^(set|delete)$/.test(name) || name?.endsWith("Locked");
+    if (!read && !update && !command && !writer && name !== "useEffect") continue;
+    // Walking the entire ancestor chain for every call dominated scan time.
     const parents = call.ancestors();
     const context = parents.filter(n => n.kind() === "call_expression").map(method);
-    const id = scope(call).range().start.index + ":" + receiver(call);
-    if (/^find(First|One|Unique|ById)?(OrThrow)?$/.test(name)) reads.set(id, true);
-    if (/^update(Many)?$/.test(name) && reads.has(id) &&
-        !context.some(n => /^\$?transaction$|^withTransaction$/.test(n))) {
-      report(call, "find followed by update outside a transaction");
+    if (read || update) {
+      const scope = parents.find(n => ["function_declaration", "arrow_function", "function_expression", "method_definition"].includes(n.kind())) ?? root;
+      const id = scope.range().start.index + ":" + receiver(call);
+      if (read) reads.set(id, true);
+      if (update && reads.has(id) && !context.some(n => /^\$?transaction$|^withTransaction$/.test(n))) {
+        report(call, "find followed by update outside a transaction");
+      }
     }
     if (name === "useEffect") {
       const body = call.field("arguments")?.text() ?? "";
@@ -32,11 +38,11 @@ function scan(file, source) {
         report(call, "async effect delivery without cancellation");
       }
     }
-    if (/admin\/.*\.tsx$/.test(file) && /^(saveManifest|validateManifest|runRevisionAudit|saveReview)$/.test(name) &&
+    if (command && /admin\/.*\.tsx$/.test(file) &&
         !context.includes("runExclusive")) {
       report(call, "use runExclusive for UI commands");
     }
-    if (!/(^|\/)(plugin|presence-route|manifest-state)\.ts$/.test(file)) continue;
+    if (!writer || !/(^|\/)(plugin|presence-route|manifest-state)\.ts$/.test(file)) continue;
     const guarded = context.includes("withKvWrite") || parents.some(n =>
       n.kind() === "function_declaration" && n.field("name")?.text().endsWith("Locked"));
     if (!guarded && ((/^(set|delete)$/.test(name) && /(^|\.)kv$/.test(receiver(call))) ||
@@ -56,7 +62,10 @@ for (const src of ["packages/aexeo-emdash/src", "packages/aexeo-crawl-worker/src
   for (const name of readdirSync(src, { recursive: true }).sort()) {
     if (!/\.tsx?$/.test(name) || name.endsWith(".d.ts")) continue;
     const file = join(src, name);
-    for (const issue of scan(file, readFileSync(file, "utf8"))) {
+    const source = readFileSync(file, "utf8");
+    // All mutation entry points have a literal identifier in this rule set.
+    if (!/update|useEffect|saveManifest|validateManifest|runRevisionAudit|saveReview|Locked|set|delete/.test(source)) continue;
+    for (const issue of scan(file, source)) {
       console.error(issue);
       process.exitCode = 1;
     }
