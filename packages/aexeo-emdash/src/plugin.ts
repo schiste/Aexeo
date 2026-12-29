@@ -4,7 +4,7 @@ import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
 import { parseJson, isObject } from "./json.js";
 import { assertMetadataFields, isBlockMappings, isFieldSelection } from "./settings-schema.js";
-import { listOwnedDocuments, readStoredFindings, toStoredDocument } from "./stored-records.js";
+import { decodeFindings, listOwnedDocuments, readStoredFindings, toStoredDocument } from "./stored-records.js";
 import { sandboxListCoverage, SETTINGS_LIST_STRUCTURE_KEY } from "./sandbox-list-coverage.js";
 import { cmsBodyCoverage, cmsMetadataCoverage, hasCompleteBody, isCmsObservableFinding, isLegacyCmsObservableFinding } from "./cms-coverage.js";
 import { isDescriptionField, type CustomBlockMappings, type DescriptionField, type MetadataFields } from "./adapter.js";
@@ -724,6 +724,9 @@ export async function handleAfterSaveConfigured(
       if (!current()) return false;
       const persisted = await persistDocumentLocked(ctx, stored);
       switch (persisted.status) {
+        case "changed":
+          hostLog(log, "info", "Aexeo afterSave discarded: document changed while saving");
+          return false;
         case "older":
           hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
           return false;
@@ -1069,10 +1072,7 @@ export async function evaluateAndPersistAll(
     // Take a fresh observation after CMS reads, inside the write queue. Both
     // hosts return the full prefix with values. Avoid loading it for one small
     // batch, and never reuse these results for a later mutation guard.
-    const preflight = documentRoutes.size > 16
-      ? await kv.list<unknown>("findings:").then(collisionIndex)
-      : new Map(await Promise.all(Array.from(documentRoutes, async route =>
-        [route, await readRouteCollision(kv, route)] as const)));
+    const preflight = await preflightFindings(kv, documentRoutes);
     for (const route of documentRoutes) {
       const collision = preflight.get(route);
       if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
@@ -1142,17 +1142,20 @@ export async function evaluateAndPersistAll(
       const route = stored.document.route;
       const initial = initialByRoute.get(route) ?? null;
       // oxlint-disable-next-line no-await-in-loop -- Read the current owner immediately before its write, after earlier mutations.
-      const current = await readStoredDocument(kv, route);
+      const [current, cached] = await Promise.all([
+        readStoredDocument(kv, route), preflight.has(route) ? kv.get(findingsKey(route)) : null,
+      ]);
       // A save or delete may land while listing or adapting, including at the
       // same timestamp. Keep that newer state and do not evaluate the stale
       // snapshot. The queue is local to this client. Other clients still lack
       // an atomic compare-and-set between this read and the following write.
-      if (initial === null ? current !== null : !sameStoredDocument(initial, current)) {
+      if ((initial === null ? current !== null : !sameStoredDocument(initial, current)) ||
+          parseRouteCollision(cached)?.snapshot !== collisionsAtStart.get(route)?.snapshot) {
         changedRoutes.add(route);
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- Complete the checked write before validating the next owner's snapshot.
-      await kv.set(documentKey(route), stored);
+      if (!await replaceDocumentLocked(kv, current, stored, cached)) changedRoutes.add(route);
     }
     if (changedRoutes.size) {
       hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size });
@@ -1349,6 +1352,22 @@ async function readStoredDocument(
   return toStoredDocument(await kv.get<unknown>(documentKey(route)));
 }
 
+// Keep only the presence of cached results and the exact collision markers.
+// Cold routes need no invalidation. Re-read cached values at mutation time.
+async function preflightFindings(kv: KvNamespace, routes: ReadonlySet<string>) {
+  const entries = routes.size > 16 ? await kv.list<unknown>("findings:")
+    : await Promise.all(Array.from(routes, async route => {
+      const key = findingsKey(route);
+      return { key, value: await kv.get(key) };
+    }));
+  const cached = new Map<string, RouteCollision | null>();
+  for (const { key, value } of entries) {
+    const route = key.slice("findings:".length);
+    if (value != null && routes.has(route)) cached.set(route, parseRouteCollision(value));
+  }
+  return cached;
+}
+
 // Compare the whole evaluated snapshot, including metadata. Timestamps can be
 // missing or equal for different saves, so they cannot establish identity.
 function sameStoredDocument(a: StoredDocument | null | undefined, b: StoredDocument | null | undefined): boolean {
@@ -1369,6 +1388,7 @@ async function isSuperseded(kv: KvNamespace, evaluated: StoredDocument, expected
 type SaveOutcome =
   | { status: "saved" }
   | { status: "older" }
+  | { status: "changed" }
   | { status: "collision"; existing: StoredDocument | null; owners: string[] };
 
 // Recheck revisions after adaptation, before evaluating any claim on a route.
@@ -1382,7 +1402,8 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
   ) {
     return { status: "older" };
   }
-  const [existing, collision] = await Promise.all([readStoredDocument(ctx.kv, route), readRouteCollision(ctx.kv, route)]);
+  const [existing, cached] = await Promise.all([readStoredDocument(ctx.kv, route), ctx.kv.get(findingsKey(route))]);
+  const collision = parseRouteCollision(cached);
   if (collision || (existing && (existing.meta.id !== stored.meta.id || existing.meta.collection !== stored.meta.collection))) {
     const owners = existing ? [existing.meta.collection, stored.meta.collection] : [stored.meta.collection];
     return { status: "collision", existing, owners };
@@ -1392,8 +1413,30 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
     // oxlint-disable-next-line no-await-in-loop -- Finish each guarded removal of the old identity before claiming its new route.
     await deleteOwnedDocumentLocked(ctx.kv, key, previous.document.route);
   }
-  await ctx.kv.set(documentKey(route), stored);
-  return { status: "saved" };
+  return await replaceDocumentLocked(ctx.kv, existing, stored, cached) ? { status: "saved" } : { status: "changed" };
+}
+
+// Findings and documents occupy separate slots. Withdraw revision-specific
+// evidence first, so a failed result write leaves no previous assessment.
+// Fragment inputs can change without changing the projected document.
+async function replaceDocumentLocked(
+  kv: KvNamespace, previous: StoredDocument | null, next: StoredDocument, cached: unknown,
+): Promise<boolean> {
+  const route = next.document.route;
+  const changed = !sameStoredDocument(next, previous);
+  if (cached != null && !parseRouteCollision(cached) && (changed || (isObject(cached) && cached.fragments !== undefined))) {
+    const sameOwner = previous?.meta.id === next.meta.id && previous.meta.collection === next.meta.collection;
+    const graph = sameOwner && hasCompleteBody(next.document)
+      ? decodeFindings(cached)?.findings.filter(finding => isSiteGraphFinding(finding) && isCmsObservableFinding(finding)) ?? []
+      : [];
+    if (graph.length > 0) await kv.set(findingsKey(route), { route, findings: graph });
+    else await kv.delete(findingsKey(route));
+    const [current, result] = await Promise.all([readStoredDocument(kv, route), kv.get(findingsKey(route))]);
+    if (previous === null ? current !== null : !sameStoredDocument(previous, current)) return false;
+    if (graph.length > 0 ? JSON.stringify(result) !== JSON.stringify({ route, findings: graph }) : result != null) return false;
+  }
+  if (changed) await kv.set(documentKey(route), next);
+  return true;
 }
 
 async function readRouteCollision(kv: KvNamespace, route: string): Promise<RouteCollision | null> {
