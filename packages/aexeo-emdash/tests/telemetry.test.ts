@@ -1,7 +1,28 @@
+import { hostLog } from "../src/host-log.js";
 import { describe, expect, it, vi } from "vitest";
 import { emitTelemetry, listReviewMeasurements } from "../src/telemetry.js";
 
 describe("best-effort telemetry", () => {
+  it("isolates rejected and throwing loggers and reports only failure counts", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      warn.mockImplementationOnce(() => { throw new Error("broken sink"); });
+      const log = {
+        info() { throw new Error("private info"); },
+        error() { return Promise.reject(new Error("private error")); },
+      };
+      hostLog(log, "info", "draft");
+      hostLog(log, "error", "draft");
+      await Promise.resolve();
+      expect(warn.mock.calls).toEqual([
+        ["aexeo.telemetry_failed", { failures: 1 }],
+        ["aexeo.telemetry_failed", { failures: 2 }],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("contains synchronous exceptions", () => {
     const observer = vi.fn(() => { throw new Error("failure"); });
     expect(() => emitTelemetry(observer, { count: 1 })).not.toThrow();

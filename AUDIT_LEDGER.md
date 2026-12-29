@@ -635,3 +635,7 @@ Isolated manifest, presence and reviews from sibling panels. A failing isolation
 ### Phase C · Refresh and provider failures
 
 Separated failed refresh from failed display and kept raw provider errors out of persisted diagnostics. Four failing cases now pass. Reviewed timeout, invalid response and partial-result handling. All 47 targeted tests, typechecks and lint passed.
+
+### Phase C · Logger boundaries
+
+Four new failures reproduced across observer, storage and worker tests. Rejected and throwing loggers are now contained immediately. Diagnostic output contains only a failure count. A secondary sink failure carries forward a count. Reviewed synchronous return, method binding and error privacy. Typechecks, lint and logger tests passed.
