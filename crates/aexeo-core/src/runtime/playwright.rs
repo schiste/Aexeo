@@ -181,16 +181,30 @@ function redactUrl(urlString) {
 // client-side navigation after goto is not evidence of an HTTP redirect chain.
 async function navigationRedirectChain(response, effectiveUrl) {
   if (!response || response.url() !== effectiveUrl) return null;
+  const requests = [];
+  for (let prior = response.request().redirectedFrom(); prior; prior = prior.redirectedFrom()) {
+    requests.push(prior);
+  }
+  // These are protocol reads for completed hops, not new HTTP requests.
+  const results = await Promise.allSettled(requests.map(async request => request.response()));
   const hops = [];
-  let request = response.request().redirectedFrom();
-  while (request) {
-    let prior;
-    try { prior = await request.response(); } catch { return null; }
-    if (!prior || prior.status() < 300 || prior.status() >= 400) return null;
-    hops.push({ url: redactUrl(request.url()), status_code: prior.status() });
-    request = request.redirectedFrom();
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'rejected' || !result.value) return null;
+    const status = result.value.status();
+    if (status < 300 || status >= 400) return null;
+    hops.push({ url: redactUrl(requests[index].url()), status_code: status });
   }
   return hops.reverse();
+}
+
+async function readNavigation(page, response) {
+  // Capture the URL with the DOM and drain both reads before reusing the page.
+  const readPage = async () => ({ html: await page.content(), effectiveUrl: page.url() });
+  const readHeaders = async () => response ? response.allHeaders() : {};
+  const [snapshot, headers] = await Promise.allSettled([readPage(), readHeaders()]);
+  if (snapshot.status === 'rejected') throw snapshot.reason;
+  if (headers.status === 'rejected') throw headers.reason;
+  return { ...snapshot.value, headers: headers.value };
 }
 
 function fetchFailure(guard, error) {
@@ -251,9 +265,7 @@ await withPage(spec, async (context, page, guard) => {
 
   try {
     const mainResponse = await page.goto(spec.url, { waitUntil: spec.waitUntil || 'networkidle' });
-    const html = await page.content();
-    const effectiveUrl = page.url();
-    const headers = mainResponse ? await mainResponse.allHeaders() : {};
+    const { html, effectiveUrl, headers } = await readNavigation(page, mainResponse);
     const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
     const artifactDir = spec.artifactDir ? path.resolve(spec.artifactDir) : null;
     let screenshotPath = null;
@@ -346,9 +358,7 @@ async function runSession(context, page, guard, baseSpec, lines) {
       }
 
       const mainResponse = await page.goto(url, { waitUntil: baseSpec.waitUntil || 'networkidle' });
-      const html = await page.content();
-      const effectiveUrl = page.url();
-      const headers = mainResponse ? await mainResponse.allHeaders() : {};
+      const { html, effectiveUrl, headers } = await readNavigation(page, mainResponse);
       const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
       const artifactDir = baseSpec.artifactDir ? path.resolve(baseSpec.artifactDir) : null;
       let screenshotPath = null;
@@ -792,11 +802,12 @@ impl Drop for PlaywrightSession {
 
 fn probe_playwright_runtime_with(executable: Option<PathBuf>) -> PlaywrightDoctor {
     if let Some(executable) = executable {
+        let available = executable.exists();
         return PlaywrightDoctor {
-            available: executable.exists(),
+            available,
             mode: "custom_runner".to_string(),
             executable: executable.display().to_string(),
-            message: if executable.exists() {
+            message: if available {
                 "custom Playwright runner path exists".to_string()
             } else {
                 "custom Playwright runner path does not exist".to_string()

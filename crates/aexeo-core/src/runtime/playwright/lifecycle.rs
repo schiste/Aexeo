@@ -82,6 +82,63 @@ fn mock_run(source: &str, fail_at: &str) -> Result<(String, String)> {
 }
 
 #[test]
+fn navigation_reads_overlap_and_drain_before_reuse() -> Result<()> {
+    let runner = MaterializedRunner::write(&[
+        PLAYWRIGHT_RUNNER_HELPERS,
+        r#"
+import assert from 'node:assert/strict';
+const url = 'https://example.com/';
+let current = url;
+const events = [];
+const page = {
+  async content() { events.push('content'); await Promise.resolve(); return 'html'; },
+  url() { events.push('url'); return current; }
+};
+const observed = await readNavigation(page, {
+  async allHeaders() {
+    events.push('headers');
+    await new Promise(resolve => setImmediate(resolve));
+    current += 'changed';
+    return { a: 'b' };
+  }
+});
+assert.deepEqual(events, ['content', 'headers', 'url']);
+assert.deepEqual(observed, { html: 'html', effectiveUrl: url, headers: { a: 'b' } });
+let drained = false;
+await assert.rejects(readNavigation(
+  { async content() { throw new Error('content failed'); } },
+  { async allHeaders() { await Promise.resolve(); drained = true; throw new Error('late'); } }
+), /content failed/);
+assert.ok(drained);
+await assert.rejects(readNavigation(page, { allHeaders() { throw new Error('headers failed'); } }), /headers failed/);
+const started = [];
+const hop = (code, previous) => ({
+  url: () => url + code + '?secret=hidden',
+  redirectedFrom: () => previous,
+  async response() {
+    started.push(code);
+    await Promise.resolve();
+    assert.equal(started.length, 2);
+    return { status: () => code };
+  }
+});
+const response = { url: () => url, request: () => hop(200, hop(302, hop(301, null))) };
+assert.deepEqual(await navigationRedirectChain(response, url), [
+  { url: url + 301, status_code: 301 }, { url: url + 302, status_code: 302 }
+]);
+assert.equal(await navigationRedirectChain(response, current), null);
+"#,
+    ])?;
+    let output = Command::new("node").arg(&runner.script).output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn rejected_trace_starts_leave_no_listeners_for_the_next_request() -> Result<()> {
     let (stdout, stderr) = mock_run(PLAYWRIGHT_SESSION_RUNNER, "")?;
     let payloads: Vec<serde_json::Value> = stdout

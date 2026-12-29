@@ -19,6 +19,7 @@ def issues():
         (plugin / "data-route.ts", r"await (?:readAllStoredDocuments|listStoredFindings|readManifestStateFindings)\(", "overlap findings inputs"),
         (plugin / "findings-view.ts", r'await readAssessment\(kv, "\*"\)', "overlap panel reads"),
         (plugin / "sandbox-entry.ts", r"await readSandbox(?:MetadataFields|ContentFieldState|BlockMappings|DescriptionFields)\(", "overlap settings reads"),
+        (runtime / "playwright.rs", r"await (?:mainResponse\.allHeaders|request\.response)\(", "overlap independent browser metadata"),
         (runtime / "artifact_probe.rs", r"for path in &candidates \{[^}]*\}[^;]{0,150}probe_artifact_head\(", "use bounded probes"),
         (runtime / "link_reachability.rs", r"for \(offset, destination\)[\s\S]{0,1800}observe\(transport,", "plan eligible destinations first"),
     ):
