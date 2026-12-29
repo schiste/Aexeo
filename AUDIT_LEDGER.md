@@ -937,3 +937,27 @@ Guarded acquisition, tracing, listener removal and nested page-context and brows
 ### Phase D · Verification and review
 
 Enabled fast resource checks and a test-process warning handler. An eleven-listener EventEmitter failed the synthetic probe. Clean-install gate time was 0.66 s with zero findings. Reviewed cancellation races, secondary errors, one-time cleanup, credential handling and original responses. Passed 2,030 Rust tests, 599 plugin and 48 worker tests, WASM suites, 54 Jev and 30 semantic cases. The package suites passed with the warning handler preloaded. Three typechecks, both Clippy passes, Knip, lint, dependency audit including pinned nightly cargo-udeps, Gitleaks, five bundle budgets and public declaration comparisons passed. Generated docs and quality are clean. Non-Unix pipe and termination limitations remain as recorded above.
+
+## Wave 4 · Audit #3 · I/O dependencies
+
+### Phase A · Discovery at 2ec76a0
+
+| Location | Dependency and risk | Proposed change |
+| --- | --- | --- |
+| E/src/admin/api.ts:16,45, Facts.tsx:63,90–92,127–131, RevisionReviews.tsx:95–147 | Response → parse, prompt → clipboard, save → reload, audit → selected review. The pages already load at route scope. | Preserve mutation and action order. Keep transport out of leaf views and assert overlap in the underlying route. |
+| E/src/data-route.ts:149,157,224 and findings-view.ts:483–484 | Three independent document, finding and manifest reads on the Findings route and two serial sitewide and local panel reads. | Start reads together after prerequisites. Keep document errors first and record fallbacks. Assert overlapping request lifetimes and constant host call counts. |
+| E/src/sandbox-entry.ts:191–221 | Four independent mapping and configuration reads block refresh in succession. | Read together while keeping credentials lazy and respecting failed metadata settings. |
+| E/src/adapter.ts:146–180 and plugin.ts:951–1022 | Refresh adapts one item at a time. Own URL precedes translations. Alternate URL calls have no concurrency cap and repeatedly resolve the same IDs. | Bound concurrent reads across one page, deduplicate page-local lookups, retain order, drafts, redaction, source identity and single-item isolation. |
+| E/src/plugin.ts:1049–1059,1102–1108,1332–1359 | One collision lookup per route, with barriers every 16 reads. Failed adaptations may rescan after writes. | Reuse fresh value-bearing lists for broad preflights where safe. Limit point reads otherwise. Keep all post-mutation freshness guards, owner comparisons and revision checks. |
+| E/src/plugin.ts:494–496,956–978,1099–1128,1160–1161,1226–1265,1354–1356,1413–1417 and inventory.ts:125–187 | Some awaits are bound by ordered check/write/delete, dependent cursors and bounded workers. | Document remaining serial dependencies at each loop. Preserve check-and-write order and separate host limits. |
+| E/src/content-evaluator.ts:153–270, fragment-evaluation.ts:50 and W/src/content-presets.ts:143 | Each evaluation controls which private provider may run next. Later inputs cannot be disclosed after earlier failure. | Retain serial callbacks, capability checks and telemetry. Test early termination and limits. |
+| W/src/worker.ts:103 and content-gate-provider.ts:30 | Ordered reads are required for stream decoding, size enforcement and cancellation. | Keep one reader per stream. Maintain authorization before consuming input. |
+| crates/aexeo-core/src/runtime.rs:2224–2239, runtime/snapshot.rs:138–175 and runtime/artifact_probe.rs:75–149 | Independent optional GETs and up to 64 serial HEAD probes. Two approved aliases can address one wire target. | Use bounded workers respecting max_workers and delay. Preserve manifest dependency, robots and egress decisions, cap before filtering, order and warnings. |
+| runtime/link_reachability.rs:312–359 | Independent unique links can each wait 30 seconds. | Plan first-seen fragment-free targets against the existing session budget. Bound in-flight requests and serialize same-origin traffic including redirects. Preserve per-link fallback, cache and report order. |
+| runtime/playwright.rs:182–193,253–256,348–351,796–799 | Response headers wait for page serialization, redirect metadata is sequential and one executable path is probed twice. | Overlap independent metadata while awaiting both outcomes before reuse. Preserve effective URL timing, redaction, cleanup and line protocol. |
+
+A read-only Oxlint probe enumerated 46 loop awaits across seven files. No SQL, ORM or nested render-fetch loaders were found. Use host call counts and request overlap tests here. Exclude robots-before-fetch, recursive sitemap priority and global limits, potentially fresher final observations, rate-limited Jev/CLEF, payments absent, ordered IndexNow retry records, sidecar credential rotation, snapshot-sensitive KV writes and dependent WASM evaluation steps. WASM initialization coalescing belongs to #15.
+
+### Phase B · I/O gates
+
+Enabled a dedicated no-await-in-loop check with leaf fetch restrictions. The scanner requires a local reason for each serial exception. Added checks for known independent read groups and per-target HTTP loops. The initial gate rejected all 46 loop awaits and ten separate serial sites in 0.38 s. Knip, lint, configuration and diff checks passed.

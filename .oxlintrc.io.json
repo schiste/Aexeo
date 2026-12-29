@@ -1,0 +1,13 @@
+{
+  "categories": { "correctness": "off" },
+  "rules": { "no-await-in-loop": "error" },
+  "overrides": [
+    {
+      "files": ["**/admin/*.tsx", "**/ui/**/*.{ts,tsx}", "**/components/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-globals": ["error", "fetch", "XMLHttpRequest"],
+        "no-restricted-properties": ["error", { "property": "fetch" }]
+      }
+    }
+  ]
+}
