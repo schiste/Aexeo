@@ -490,3 +490,7 @@ Separated the five revision and review operations from rendering. Checked audit,
 ### Phase B · Rust module graph
 
 Before Rust edits, the source gate printed 31 overlapping cycle paths in 0.19 s. It follows explicit crate, sibling and grouped paths in source files. Cargo checks between crates. Compatibility re-exports and test modules are excluded. This syntax scan cannot resolve all aliases, attributes or macros. Both synthetic graph tests and Ruff passed. Reviewed ordering and failure exits.
+
+### Phase C · Configuration defaults
+
+Reporting now re-exports the existing log limit from an internal config module. Reviewed its value of five and both public import paths. No report schema, configuration field, IO or fallback changed. The source graph dropped the reporting dependency from config. Core tests and formatting passed.

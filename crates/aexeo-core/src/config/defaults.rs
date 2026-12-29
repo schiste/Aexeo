@@ -12,8 +12,10 @@ pub(super) fn default_adapter() -> String {
 pub(super) fn default_canonical_style() -> String {
     "extensionless".to_string()
 }
+pub const DEFAULT_AUDIT_LOG_LIMIT: usize = 5;
+
 pub(super) fn default_audit_log_limit() -> usize {
-    crate::reporting::DEFAULT_AUDIT_LOG_LIMIT
+    DEFAULT_AUDIT_LOG_LIMIT
 }
 pub(super) fn default_browser_engine() -> String {
     "http".to_string()

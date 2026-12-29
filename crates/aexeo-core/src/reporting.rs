@@ -14,7 +14,7 @@ use aexeo_contracts::{
     AuditArtifact, AuditStatus, AuditSummary, CrawlStats, Finding, FindingScope, RuleClass,
 };
 
-pub const DEFAULT_AUDIT_LOG_LIMIT: usize = 5;
+pub use crate::config::defaults::DEFAULT_AUDIT_LOG_LIMIT;
 
 fn now_epoch_seconds() -> u64 {
     SystemTime::now()
