@@ -1,3 +1,6 @@
+import type { ContentReport } from "../content.js";
+import { isContentReport } from "../content-schema.js";
+import type { ReviewDecision } from "../review-dispositions.js";
 import { isFactValidationResult } from "../facts-schema.js";
 import { isCount } from "../finding-schema.js";
 import { isObject } from "../json.js";
@@ -85,4 +88,68 @@ export function isPresenceData(value: unknown): value is PresenceData {
     && (entityName === null || typeof entityName === "string")
     && (ageMinutes === null || isCount(ageMinutes))
     && (generatedAt === null || (typeof generatedAt === "string" && Number.isFinite(Date.parse(generatedAt))));
+}
+
+export interface Audit {
+  status: "evaluated";
+  audit_id: string;
+  revision: string;
+  revision_status: "draft" | "published" | "stale" | "unknown";
+  preset: string;
+  limitation: string;
+  report: ContentReport;
+}
+export type AuditResponse = Audit | { status: "not_checked"; reason: string };
+
+export function isAuditResponse(value: unknown): value is AuditResponse {
+  if (!isObject(value)) return false;
+  if (value.status === "not_checked") return typeof value.reason === "string";
+  const revision = value.revision_status;
+  return value.status === "evaluated" && typeof value.audit_id === "string" && typeof value.revision === "string"
+    && (revision === "draft" || revision === "published" || revision === "stale" || revision === "unknown")
+    && typeof value.preset === "string" && typeof value.limitation === "string" && isContentReport(value.report);
+}
+
+interface Review {
+  decision: ReviewDecision;
+  explanation: string;
+}
+type ReviewResponse =
+  | { status: "recorded"; review: Review }
+  | { status: "not_recorded"; reason?: string }
+  | { status: "unconfirmed" | "not_available"; reason: string };
+
+export function isReviewDecision(value: unknown): value is ReviewDecision {
+  return value === "retain_with_explanation" || value === "needs_revision" || value === "not_applicable";
+}
+
+function isReview(value: unknown): value is Review {
+  return isObject(value) && isReviewDecision(value.decision) && typeof value.explanation === "string";
+}
+
+export function isReviewResponse(value: unknown): value is ReviewResponse {
+  if (!isObject(value)) return false;
+  if (value.status === "recorded") return isReview(value.review);
+  if (value.status === "not_recorded") return value.reason === undefined || typeof value.reason === "string";
+  return (value.status === "not_available" || value.status === "unconfirmed") && typeof value.reason === "string";
+}
+
+export interface HistoryEvent extends Review {
+  event_id: string;
+  recorded_at: string;
+  actor: { kind: "authenticated_account"; id: string } | { kind: "unattributed" };
+}
+type HistoryResponse =
+  | { status: "available"; completeness: "not_guaranteed"; events: HistoryEvent[] }
+  | { status: "not_available"; reason: string };
+
+export function isHistoryResponse(value: unknown): value is HistoryResponse {
+  if (!isObject(value)) return false;
+  if (value.status === "not_available") return typeof value.reason === "string";
+  return value.status === "available" && value.completeness === "not_guaranteed"
+    && Array.isArray(value.events) && value.events.every(event =>
+      isObject(event) && typeof event.event_id === "string" && typeof event.recorded_at === "string"
+      && isObject(event.actor) && (event.actor.kind === "unattributed"
+        || (event.actor.kind === "authenticated_account" && typeof event.actor.id === "string"))
+      && isReview(event));
 }
