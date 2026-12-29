@@ -1,5 +1,5 @@
 import { withKvWrite } from "./kv-write.js";
-import { collisionIndex, coversOwners, isOlderRevision, parseRouteCollision, type RouteCollision } from "./route-lifecycle.js";
+import { cancelSave, withSaveTurn, collisionIndex, coversOwners, isOlderRevision, parseRouteCollision, type RouteCollision } from "./route-lifecycle.js";
 import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
 import { parseJson, isObject } from "./json.js";
@@ -481,19 +481,23 @@ export async function handleAfterDelete(
   event: ContentAfterDeleteEvent,
   ctx: SandboxCtx,
 ): Promise<void> {
-  for (const entry of await ctx.kv.list<unknown>("document:")) {
-    const stored = toStoredDocument(entry.value);
-    if (
-      stored !== null &&
-      stored.meta.id === event.id &&
-      stored.meta.collection === event.collection
-    ) {
-      await ctx.kv.delete(entry.key);
-      if (!(await routeHasCollision(ctx.kv, stored.document.route))) {
-        await ctx.kv.delete(findingsKey(stored.document.route));
+  const { id, collection } = event;
+  cancelSave(ctx.kv, collection, id);
+  return withKvWrite(ctx.kv, async () => {
+    for (const entry of await ctx.kv.list<unknown>("document:")) {
+      const stored = toStoredDocument(entry.value);
+      if (
+        stored !== null &&
+        stored.meta.id === id &&
+        stored.meta.collection === collection
+      ) {
+        await ctx.kv.delete(entry.key);
+        if (!(await routeHasCollision(ctx.kv, stored.document.route))) {
+          await ctx.kv.delete(findingsKey(stored.document.route));
+        }
       }
     }
-  }
+  });
 }
 
 /** Read optional sandbox mappings without logging their potentially sensitive contents. */
@@ -565,30 +569,33 @@ export async function handleAfterSave(
   event: ContentAfterSaveEvent,
   ctx: SandboxCtx,
 ): Promise<void> {
-  const runtime = await readSidecarConfig(ctx);
-  if (runtime === null) {
-    hostLog(ctx.log, "warn",
-      "Aexeo afterSave skipped: configure the evaluator URL and token on the Setup page",
+  return withSaveTurn(ctx.kv, event.content, async current => {
+    const runtime = await readSidecarConfig(ctx);
+    if (runtime === null) {
+      hostLog(ctx.log, "warn",
+        "Aexeo afterSave skipped: configure the evaluator URL and token on the Setup page",
+      );
+      return;
+    }
+    const [blockMappings, fields, descriptions, metadata] = await Promise.all([readSandboxBlockMappings(ctx), readSandboxContentFieldState(ctx), readSandboxDescriptionFields(ctx), readSandboxMetadataFields(ctx)]);
+    if (!current()) return;
+    await handleAfterSaveConfigured(event, ctx, (documents, context) =>
+      metadata.unavailable
+        ? Promise.resolve({ ok: false, reason: "metadata_config_unavailable", detail: "metadata field settings are unavailable or invalid" })
+        : sandboxListCoverage(ctx, documents, context?.collections).then((projected) => evaluateViaSidecar(
+        ctx.http,
+        { url: runtime.url, authToken: runtime.token, log: ctx.log },
+        projected,
+        context?.collections,
+      )),
+      undefined,
+      blockMappings,
+      fields.fields?.[event.content.type],
+      descriptions?.[event.content.type],
+      fields.unavailable,
+      metadata.fields?.[event.content.type],
     );
-    return;
-  }
-  const [blockMappings, fields, descriptions, metadata] = await Promise.all([readSandboxBlockMappings(ctx), readSandboxContentFieldState(ctx), readSandboxDescriptionFields(ctx), readSandboxMetadataFields(ctx)]);
-  await handleAfterSaveConfigured(event, ctx, (documents, context) =>
-    metadata.unavailable
-      ? Promise.resolve({ ok: false, reason: "metadata_config_unavailable", detail: "metadata field settings are unavailable or invalid" })
-      : sandboxListCoverage(ctx, documents, context?.collections).then((projected) => evaluateViaSidecar(
-      ctx.http,
-      { url: runtime.url, authToken: runtime.token, log: ctx.log },
-      projected,
-      context?.collections,
-    )),
-    undefined,
-    blockMappings,
-    fields.fields?.[event.content.type],
-    descriptions?.[event.content.type],
-    fields.unavailable,
-    metadata.fields?.[event.content.type],
-  );
+  });
 }
 
 // Page-scoped rules whose verdict depends on other documents. A save
@@ -671,116 +678,122 @@ export async function handleAfterSaveConfigured(
   // Freeze a configured fragment source before host calls can yield.
   const sourceSnapshot = evaluator.captureSourceItem?.(event.content);
   const content = sourceSnapshot ?? event.content;
-  // Capture the prior identity before host calls: a later save or delete must
-  // not be overwritten if adaptation fails while it is in progress.
-  const prior = (await readAllStoredDocuments(ctx.kv)).filter((stored) =>
-    stored.meta.id === event.content.id && stored.meta.collection === event.content.type,
-  );
-  if (prior.some(previous => isOlderRevision(content.updatedAt, previous.meta.updatedAt))) {
-    hostLog(ctx.log, "info", "Aexeo afterSave skipped: a newer save exists");
-    return;
-  }
-  let adapted: Awaited<ReturnType<typeof adaptContentItemWithContext>>;
-  try {
-    adapted = await adaptContentItemWithContext(
-      content,
-      ctx.content,
-      ctx.site?.locale,
-      blockMappings,
-      contentFields,
-      descriptionFields,
-      metadataFields,
-      titleFields,
+  return withSaveTurn(ctx.kv, content, async current => {
+    // Capture the prior identity before host calls: a later save or delete must
+    // not be overwritten if adaptation fails while it is in progress.
+    const prior = (await readAllStoredDocuments(ctx.kv)).filter((stored) =>
+      stored.meta.id === event.content.id && stored.meta.collection === event.content.type,
     );
-  } catch {
-    // No reliable route exists for a new item or an ambiguous prior identity.
-    hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 });
-    hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
-    const previous = prior.length === 1 ? prior[0] : undefined;
-    if (previous !== undefined) await markAdaptationUnavailable(ctx, event.content, previous);
-    return;
-  }
-  const document = adapted.document;
-  if (contentFieldsUnavailable && document.body !== undefined) document.body_capabilities = [];
-  recordContentCoverage(ctx, [document]);
-  const { kv, log } = ctx;
-
-  // Persist the WASM-shaped document and metadata, including the exact
-  // public URL resolved by EmDash, so the admin needs no second lookup.
-  const stored: StoredDocument = { document, meta: adapted.meta };
-  const persisted = await persistDocument(ctx, stored);
-  switch (persisted.status) {
-    case "older":
-      hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
+    if (prior.some(previous => isOlderRevision(content.updatedAt, previous.meta.updatedAt))) {
+      hostLog(ctx.log, "info", "Aexeo afterSave skipped: a newer save exists");
       return;
-    case "collision":
-      // A single save cannot establish that the other owner disappeared.
-      await markRouteCollision(ctx, document.route, persisted.existing, persisted.owners);
-      recordRouteCollisions(ctx, 1, "save");
-      return;
-    case "saved":
-      break;
-  }
-
-  const result = await evaluateSafely(evaluator, [document], { collections: [adapted.meta.collection], sourceItems: [sourceSnapshot] });
-  recordAssessmentCoverage(ctx, result, [document]);
-  if (!result.ok) {
-    hostLog(log, "error", "Aexeo afterSave evaluator failure", { reason: result.reason });
-    // Findings from a previous revision are not results for this one.
-    if (!(await isSuperseded(kv, stored))) {
-      await kv.set(findingsKey(document.route), {
-        route: document.route, findings: [],
-        assessment: { status: "error", reason: result.reason, detail: result.detail },
-      });
     }
-    return;
-  }
+    let adapted: Awaited<ReturnType<typeof adaptContentItemWithContext>>;
+    try {
+      adapted = await adaptContentItemWithContext(
+        content,
+        ctx.content,
+        ctx.site?.locale,
+        blockMappings,
+        contentFields,
+        descriptionFields,
+        metadataFields,
+        titleFields,
+      );
+    } catch {
+      // No reliable route exists for a new item or an ambiguous prior identity.
+      hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 });
+      hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
+      const previous = prior.length === 1 ? prior[0] : undefined;
+      if (previous !== undefined) await withKvWrite(ctx.kv, async () => {
+        if (current()) await markAdaptationUnavailableLocked(ctx, content, previous);
+      });
+      return;
+    }
+    const document = adapted.document;
+    if (contentFieldsUnavailable && document.body !== undefined) document.body_capabilities = [];
+    recordContentCoverage(ctx, [document]);
+    const { kv, log } = ctx;
 
-  // Page-scoped findings replace this route's stored set; site-graph,
-  // sitewide and template-scoped findings are left for the next Refresh.
-  const storedGraphFindings = (await readFindings(kv, document.route)).filter(
-    (finding) => isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
-  );
-  const pageFindings = [
-    ...result.findings.filter(
-      (finding) =>
-        finding.scope === "page" && !isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
-    ).map((finding) => withCmsSourceLocation(finding, stored)),
-    ...storedGraphFindings,
-  ];
-  const filtered =
-    suppressionFilter === undefined
-      ? pageFindings
-      : suppressionFilter.apply(
-          {
-            route: document.route,
-            collection: adapted.meta.collection,
-            status: adapted.meta.status,
-          },
-          pageFindings,
-        );
-  // The evaluator can take longer than the next save or delete of this entry.
-  // Its findings describe a superseded revision if so; the newer writer owns
-  // this route now.
-  if (await isSuperseded(kv, stored)) {
-    hostLog(log, "info", "Aexeo afterSave discarded: document changed while evaluating");
-    return;
-  }
-  const cmsLocationCounts = { eligible: 0, mapped: 0 };
-  countCmsLocations(cmsLocationCounts, filtered);
-  recordCmsLocationCoverage(ctx, cmsLocationCounts);
-  const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
-  countCmsProjection(projectionCounts, document);
-  recordCmsProjectionCoverage(ctx, projectionCounts);
-  await kv.set(findingsKey(document.route), {
-    route: document.route,
-    findings: filtered,
-    body_coverage: cmsBodyCoverage(document),
-    metadata_coverage: cmsMetadataCoverage(document),
-    ...(document.body === undefined ? {} : { body_projected_blocks: document.body.length }),
-    ...(adapted.meta.unmappedComponents === undefined ? {} : { body_unmapped_components: adapted.meta.unmappedComponents }),
-    ...(result.assessments?.[document.route] === undefined ? {} : { assessment: result.assessments[document.route] }),
-    ...(result.fragments?.[document.route] === undefined ? {} : { fragments: result.fragments[document.route] }),
+    // Persist the WASM-shaped document and metadata, including the exact
+    // public URL resolved by EmDash, so the admin needs no second lookup.
+    const stored: StoredDocument = { document, meta: adapted.meta };
+    const saved = await withKvWrite(kv, async () => {
+      if (!current()) return false;
+      const persisted = await persistDocumentLocked(ctx, stored);
+      switch (persisted.status) {
+        case "older":
+          hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
+          return false;
+        case "collision":
+          // A single save cannot establish that the other owner disappeared.
+          await markRouteCollisionLocked(ctx, document.route, persisted.existing, persisted.owners);
+          recordRouteCollisions(ctx, 1, "save");
+          return false;
+        case "saved":
+          return true;
+      }
+    });
+    if (!saved || !current()) return;
+
+    const result = await evaluateSafely(evaluator, [document], { collections: [adapted.meta.collection], sourceItems: [sourceSnapshot] });
+    recordAssessmentCoverage(ctx, result, [document]);
+    await withKvWrite(kv, async () => {
+      if (!current() || (!result.ok && await isSuperseded(kv, stored))) {
+        hostLog(log, "info", "Aexeo afterSave discarded: document changed while evaluating");
+        return;
+      }
+      if (!result.ok) {
+        hostLog(log, "error", "Aexeo afterSave evaluator failure", { reason: result.reason });
+        await kv.set(findingsKey(document.route), {
+          route: document.route, findings: [],
+          assessment: { status: "error", reason: result.reason, detail: result.detail },
+        });
+        return;
+      }
+
+      // Page-scoped findings replace this route's stored set; site-graph,
+      // sitewide and template-scoped findings are left for the next Refresh.
+      const storedGraphFindings = (await readFindings(kv, document.route)).filter(
+        (finding) => isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
+      );
+      const pageFindings = [
+        ...result.findings.filter(
+          (finding) =>
+            finding.scope === "page" && !isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
+        ).map((finding) => withCmsSourceLocation(finding, stored)),
+        ...storedGraphFindings,
+      ];
+      const filtered =
+        suppressionFilter === undefined
+          ? pageFindings
+          : suppressionFilter.apply(
+              {
+                route: document.route,
+                collection: adapted.meta.collection,
+                status: adapted.meta.status,
+              },
+              pageFindings,
+            );
+      // Another client can still change this namespace while reading graph findings.
+      if (!current() || await isSuperseded(kv, stored)) return;
+      const cmsLocationCounts = { eligible: 0, mapped: 0 };
+      countCmsLocations(cmsLocationCounts, filtered);
+      recordCmsLocationCoverage(ctx, cmsLocationCounts);
+      const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
+      countCmsProjection(projectionCounts, document);
+      recordCmsProjectionCoverage(ctx, projectionCounts);
+      await kv.set(findingsKey(document.route), {
+        route: document.route,
+        findings: filtered,
+        body_coverage: cmsBodyCoverage(document),
+        metadata_coverage: cmsMetadataCoverage(document),
+        ...(document.body === undefined ? {} : { body_projected_blocks: document.body.length }),
+        ...(adapted.meta.unmappedComponents === undefined ? {} : { body_unmapped_components: adapted.meta.unmappedComponents }),
+        ...(result.assessments?.[document.route] === undefined ? {} : { assessment: result.assessments[document.route] }),
+        ...(result.fragments?.[document.route] === undefined ? {} : { fragments: result.fragments[document.route] }),
+      });
+    });
   });
 }
 
@@ -828,7 +841,7 @@ export type EvaluatorFn = ((
 
 // Invalidate the evaluated snapshot as well as its findings, so an older
 // in-flight evaluation cannot subsequently restore results for that snapshot.
-async function markAdaptationUnavailable(
+async function markAdaptationUnavailableLocked(
   ctx: SandboxCtx, item: EmdashContentItem, previous: StoredDocument,
 ): Promise<void> {
   if (isOlderRevision(item.updatedAt, previous.meta.updatedAt) || await isSuperseded(ctx.kv, previous)) return;
@@ -841,7 +854,7 @@ async function markAdaptationUnavailable(
       ...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
     },
   };
-  if ((await persistDocument(ctx, unavailable)).status !== "saved" || await isSuperseded(ctx.kv, unavailable)) return;
+  if ((await persistDocumentLocked(ctx, unavailable)).status !== "saved" || await isSuperseded(ctx.kv, unavailable)) return;
   recordContentCoverage(ctx, [unavailable.document]);
   await ctx.kv.set(findingsKey(unavailable.document.route), {
     route: unavailable.document.route, findings: [],
@@ -1069,7 +1082,7 @@ export async function evaluateAndPersistAll(
       const prior = initialByRoute.get(route) ?? null;
       const owners = documentsForCollision.get(route) ?? [];
       if (prior) owners.push(prior.meta.collection);
-      await markRouteCollision(ctx, route, prior, owners);
+      await markRouteCollisionLocked(ctx, route, prior, owners);
     }
   }
   if (adaptationFailures.length > 0) {
@@ -1077,7 +1090,7 @@ export async function evaluateAndPersistAll(
     for (const { item, collection } of adaptationFailures) {
       for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
         if (documentRoutes.has(stored.document.route)) continue;
-        await markAdaptationUnavailable(ctx, item, stored);
+        await markAdaptationUnavailableLocked(ctx, item, stored);
       }
     }
   }
@@ -1295,7 +1308,7 @@ type SaveOutcome =
   | { status: "collision"; existing: StoredDocument | null; owners: string[] };
 
 // Recheck revisions after adaptation, before evaluating any claim on a route.
-async function persistDocument(ctx: SandboxCtx, stored: StoredDocument): Promise<SaveOutcome> {
+async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): Promise<SaveOutcome> {
   const route = stored.document.route;
   const sameEntry = (await ctx.kv.list<unknown>("document:")).flatMap((entry) => {
     const previous = toStoredDocument(entry.value);
@@ -1340,7 +1353,7 @@ function recordRouteCollisions(ctx: SandboxCtx, routes: number, operation: "save
   hostLog(ctx.log, "info", "aexeo.route_collision", { routes, operation });
 }
 
-async function markRouteCollision(ctx: SandboxCtx, route: string, expected: StoredDocument | null, owners: readonly string[]): Promise<void> {
+async function markRouteCollisionLocked(ctx: SandboxCtx, route: string, expected: StoredDocument | null, owners: readonly string[]): Promise<void> {
   const current = await readStoredDocument(ctx.kv, route);
   // A concurrent save or deletion owns the new state. KV has no compare-and-set.
   if (expected === null ? current !== null : !sameStoredDocument(expected, current)) return;
