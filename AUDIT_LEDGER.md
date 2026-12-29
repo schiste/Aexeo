@@ -341,3 +341,7 @@ The sandbox list and detail paths now share the checked KV reader and narrow sub
 ### Phase C · Manifest and findings routes
 
 Four negative cases failed against unchecked validation results and stored data. The save path revalidates the exact manifest before writing, checks its object shape and verifies the returned validation and mismatch fields. Data reads use the same findings decoder as the sandbox. Reviewed validation order, established response shapes and bucket iteration order. 155 combined tests, both typechecks, Knip, lint, WASM and declarations passed.
+
+### Phase C · Admin boundary
+
+Added a checked host envelope and typed findings and refresh decoders. Negative fixtures cover malformed counts, records, assessments, summaries and failed HTTP responses with plausible data. Reviewed legacy optional fields, successful extensions and preservation of safe host error messages. Both typechecks, 43 tests, Knip and targeted lint passed.
