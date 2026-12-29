@@ -83,6 +83,9 @@ describe("entity name matching", () => {
     ["Acme", "Acme, Inc."],
     ["Acme Corp", "Acme Corporation"],
     ["Acme", "Acme (company)"],
+    ["Acme Labs", "Acme(company)(group)Labs"],
+    ["Acme Labs", "Acme (first(nested) Labs)"],
+    ["Acme Labs", "Acme " + "(".repeat(50_000) + "Labs"],
     ["The Acme Company", "Acme"],
     ["Société Générale", "Société Générale SA"],
   ])("treats %s as found by the record %s", async (name, record) => {
