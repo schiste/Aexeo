@@ -518,3 +518,7 @@ Route normalization and hidden-style recognition now live in dedicated helpers b
 ### Phase C · Link positions
 
 Optional annotated extraction now lives above basic link extraction. Retained the original public export and reviewed ambiguous anchors, href matching and source map failures. 35 evidence tests, formatting and diff checks passed. No cycle in the site and evidence group remains.
+
+### Phase C · Link report types
+
+Report assembly and finding qualification now share an internal model. Reviewed compatibility re-exports, serde attributes, audit digest and legacy qualification. All 178 targeted link tests and formatting passed. No link report cycle remains.

@@ -6,85 +6,17 @@
 //! ID, severity, message and fingerprint unchanged.
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
 use url::Url;
 
 use aexeo_contracts::{AuditPageSnapshot, Finding};
 
 use crate::link_counts::DestinationLinks;
 use crate::link_evidence::LinkContext;
-use crate::link_report::{AliasEvidence, LinkReport, ObservedPageLinks};
+use crate::link_report::model::{AliasEvidence, LinkReport, ObservedPageLinks};
+pub use crate::link_report::model::{LegacyLinkConclusion, LegacyLinkFinding};
 
 /// Legacy rules whose claim is about a page's incoming links.
 const INBOUND_RULES: [&str; 2] = ["LNK002", "LNK004"];
-
-/// What the link report says about a legacy inbound-link finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LegacyLinkConclusion {
-    /// The page is eligible: complete, comparable coverage stands behind the
-    /// finding. For `LNK002`, the report also observed no incoming source.
-    Confirmed,
-    /// `LNK002` only: the report credits incoming sources the legacy rule did
-    /// not, such as links to a URL that redirects to the page.
-    InboundObserved,
-    /// The page answered as a verified inventory alias of another URL, so its
-    /// own incoming links say nothing about the content it stands for.
-    InventoryAlias,
-    /// Conditional or historical unclassified inbound markup makes the result uncertain.
-    ConditionalInbound,
-    /// Coverage does not support a conclusion about this page's incoming links.
-    NotEligible,
-    /// The report holds no page for the finding's path, such as a page without
-    /// response provenance.
-    NotInReport,
-}
-
-/// One legacy inbound-link finding and the report's observation of its page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegacyLinkFinding {
-    pub rule_id: String,
-    /// The finding's path, as in its fingerprint.
-    pub path: String,
-    pub url: Option<String>,
-    pub conclusion: LegacyLinkConclusion,
-    /// Distinct other source pages per context, excluding the page itself;
-    /// contexts without sources are omitted.
-    pub source_pages_by_context: BTreeMap<LinkContext, usize>,
-    /// Distinct source pages credited through a recorded redirect chain.
-    pub via_redirect_source_pages: usize,
-    /// Every incoming source links only from navigation, footer, breadcrumb or
-    /// pagination components.
-    pub navigation_only: bool,
-}
-
-impl LegacyLinkConclusion {
-    pub const ALL: [Self; 6] = [
-        Self::Confirmed,
-        Self::InboundObserved,
-        Self::InventoryAlias,
-        Self::ConditionalInbound,
-        Self::NotEligible,
-        Self::NotInReport,
-    ];
-
-    /// The report shows the finding's claim is false, so a run holding both
-    /// removes it rather than reporting it.
-    pub fn proves_finding_false(self) -> bool {
-        matches!(self, Self::InboundObserved | Self::InventoryAlias)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::InboundObserved => "inbound_observed",
-            Self::InventoryAlias => "inventory_alias",
-            Self::ConditionalInbound => "conditional_inbound",
-            Self::NotEligible => "not_eligible",
-            Self::NotInReport => "not_in_report",
-        }
-    }
-}
 
 /// How many qualified findings reached each conclusion, every conclusion
 /// included, keyed by its serialized name.
