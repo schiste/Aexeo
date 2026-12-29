@@ -75,11 +75,9 @@ async function authorized(request: Request, env: Env): Promise<boolean> {
   if (header === null) {
     return false;
   }
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  if (match === null || match[1] === undefined) {
-    return false;
-  }
-  return tokensMatch(match[1].trim(), env.EVAL_TOKEN);
+  if (!/^Bearer\s/i.test(header)) return false;
+  const token = header.slice("Bearer ".length).trim();
+  return token.length > 0 && tokensMatch(token, env.EVAL_TOKEN);
 }
 
 // Null when the body exceeds the limit. Content-Length is checked for an early
@@ -163,14 +161,16 @@ async function evaluateRoute(request: Request, env: Env): Promise<Response> {
     const { configJson } = body;
     if (configJson != null && typeof configJson !== "string") throw new Error("invalid bridge config");
     ensureInitialized();
-    const existing = parseJson(evaluateDocuments(JSON.stringify(body.documents), configJson));
-    if (!Array.isArray(existing) || !existing.every(isFinding)) throw new Error("invalid website findings returned by bridge");
+    const findings = parseJson(evaluateDocuments(JSON.stringify(body.documents), configJson));
+    if (!Array.isArray(findings) || !findings.every(isFinding)) throw new Error("invalid website findings returned by bridge");
     // Legacy callers understand only a findings array. They continue to fail
     // closed on incomplete presets; v2 callers can receive gate coverage.
     const assessments: Record<string, unknown> | undefined = body.responseFormat === 2 ? Object.create(null) : undefined;
     const additional = await contentPresetFindings(body.documents, body.collections, env, evaluateContent, projectContentInput, assessments);
     if (!additional.every(isFinding)) throw new Error("invalid content findings returned by bridge");
-    const findings = [...existing, ...additional];
+    // The parsed bridge result belongs to this request. Append without
+    // duplicating the full result or spreading an unbounded argument list.
+    for (const finding of additional) findings.push(finding);
     raw = JSON.stringify(assessments === undefined ? findings : { findings, assessments, capabilities: ["observed_metadata_fields_v1"] });
   } catch (err) {
     const error = err instanceof PresetConfigurationError
