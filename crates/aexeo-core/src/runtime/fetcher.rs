@@ -1,50 +1,15 @@
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::egress::{CrawlEgress, FetchRefused, is_refused};
-use super::http::{FetchResult, HttpFetcher};
+use super::http::HttpFetcher;
+pub(crate) use super::http::policy::{ResponseClass, classify_status};
+use super::http::policy::{is_retryable_response, retry_backoff};
+pub(crate) use super::http::{FetchOutcome, crawl_user_agent};
 use super::playwright::PlaywrightFetcher;
 use crate::config::RuntimeConfig;
-
-const RETRY_BACKOFF_BASE: Duration = Duration::from_millis(250);
-const RETRY_BACKOFF_MAX: Duration = Duration::from_secs(5);
-
-/// Delay before retry number `retry` (1-based), so a struggling server is not
-/// hit again at once.
-pub(crate) fn retry_backoff(retry: usize) -> Duration {
-    let doublings = retry.saturating_sub(1).min(16) as u32;
-    (RETRY_BACKOFF_BASE * 2_u32.pow(doublings)).min(RETRY_BACKOFF_MAX)
-}
-
-/// What a response status means for the audit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResponseClass {
-    Success,
-    /// A finished fetch reporting a site defect, such as a 404 behind a broken link.
-    Observation,
-    /// The page may exist but this crawl may not see it: a limit on coverage.
-    AccessDenied,
-    /// The server could not answer, so nothing is known about the page.
-    Failure,
-}
-
-pub(crate) fn classify_status(status: u16) -> ResponseClass {
-    match status {
-        200..=299 => ResponseClass::Success,
-        401 | 403 => ResponseClass::AccessDenied,
-        429 | 500.. => ResponseClass::Failure,
-        _ => ResponseClass::Observation,
-    }
-}
-
-/// Whether a response may turn out differently if the request is repeated.
-pub(crate) fn is_retryable_response(fetched: &FetchResult) -> bool {
-    fetched
-        .status_code
-        .is_some_and(|status| classify_status(status) == ResponseClass::Failure)
-}
 
 /// A fixed description of a failed fetch. Error text is not reused because it
 /// embeds the request URL, in `reqwest` errors and in our own context alike. A
@@ -72,15 +37,6 @@ pub(crate) fn fetch_error_summary(error: &anyhow::Error) -> String {
     summary.to_string()
 }
 
-/// The User-Agent the crawl presents: the configured one, or a generic identifier.
-pub(crate) fn crawl_user_agent(headers: &BTreeMap<String, String>) -> String {
-    headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
-        .map(|(_, value)| value.clone())
-        .unwrap_or_else(|| format!("aexeo/{}", env!("CARGO_PKG_VERSION")))
-}
-
 /// Configured crawl headers with the crawl's User-Agent always present.
 pub(crate) fn headers_with_user_agent(
     headers: &BTreeMap<String, String>,
@@ -93,14 +49,6 @@ pub(crate) fn headers_with_user_agent(
         merged.insert("User-Agent".to_string(), crawl_user_agent(headers));
     }
     merged
-}
-
-#[derive(Debug)]
-pub(crate) struct FetchOutcome {
-    pub(crate) url: String,
-    pub(crate) result: Result<super::http::FetchResult>,
-    pub(crate) retries: usize,
-    pub(crate) elapsed_us: u64,
 }
 
 #[derive(Debug)]
@@ -138,7 +86,7 @@ impl RuntimeFetcher {
                     let result = loop {
                         match fetcher.fetch(url) {
                             Ok(fetched)
-                                if !is_retryable_response(&fetched)
+                                if !is_retryable_response(fetched.status_code)
                                     || retries >= fetch_retry_budget =>
                             {
                                 break Ok(fetched);

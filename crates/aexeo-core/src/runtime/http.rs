@@ -1,3 +1,5 @@
+pub(crate) mod policy;
+
 use anyhow::{Context, Result};
 use reqwest::blocking::{Client, ClientBuilder, RequestBuilder, Response};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -14,7 +16,7 @@ use url::Url;
 use aexeo_contracts::RedirectHop;
 
 use super::egress::{CrawlEgress, FetchRefused, is_refused};
-use super::fetcher::{FetchOutcome, crawl_user_agent};
+pub(crate) use super::egress::{normalize_base_url, origin_for_url};
 use crate::link_graph::redact_url;
 pub(crate) use crate::link_graph::{same_crawl_origin, same_site_host};
 
@@ -33,6 +35,23 @@ pub(crate) struct FetchResult {
     pub(crate) redirect_chain_observed: bool,
 }
 
+#[derive(Debug)]
+pub(crate) struct FetchOutcome {
+    pub(crate) url: String,
+    pub(crate) result: Result<FetchResult>,
+    pub(crate) retries: usize,
+    pub(crate) elapsed_us: u64,
+}
+
+/// The User-Agent the crawl presents: the configured one, or a generic identifier.
+pub(crate) fn crawl_user_agent(headers: &BTreeMap<String, String>) -> String {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| format!("aexeo/{}", env!("CARGO_PKG_VERSION")))
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct HttpFetcher {
     client: Client,
@@ -46,25 +65,6 @@ pub(crate) struct HttpFetcher {
 const MAX_REDIRECTS: usize = 10;
 const CRAWL_TIMEOUT: Duration = Duration::from_secs(30);
 const REDACTED_HEADER_VALUE: &str = "[redacted]";
-
-pub(crate) fn normalize_base_url(base_url: &str) -> String {
-    format!("{}/", base_url.trim_end_matches('/'))
-}
-
-pub(crate) fn origin_for_url(url: &str) -> String {
-    Url::parse(url)
-        .ok()
-        .and_then(|parsed| {
-            let scheme = parsed.scheme();
-            let host = parsed.host_str()?;
-            let port = parsed
-                .port()
-                .map(|value| format!(":{value}"))
-                .unwrap_or_default();
-            Some(format!("{scheme}://{host}{port}/"))
-        })
-        .unwrap_or_else(|| normalize_base_url(url))
-}
 
 pub(crate) fn host_for_url(url: &str) -> String {
     Url::parse(url)
@@ -257,18 +257,18 @@ impl HttpFetcher {
                 let result = loop {
                     match fetcher.fetch(&url) {
                         Ok(fetched)
-                            if !super::fetcher::is_retryable_response(&fetched)
+                            if !policy::is_retryable_response(fetched.status_code)
                                 || retries >= fetch_retry_budget =>
                         {
                             break Ok(fetched);
                         }
                         Ok(_) => {
                             retries += 1;
-                            thread::sleep(super::fetcher::retry_backoff(retries));
+                            thread::sleep(policy::retry_backoff(retries));
                         }
                         Err(error) if retries < fetch_retry_budget && !is_refused(&error) => {
                             retries += 1;
-                            thread::sleep(super::fetcher::retry_backoff(retries));
+                            thread::sleep(policy::retry_backoff(retries));
                         }
                         Err(error) => break Err(error),
                     }

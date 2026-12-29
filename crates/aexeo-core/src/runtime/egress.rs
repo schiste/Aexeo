@@ -21,7 +21,26 @@ use std::sync::Arc;
 use url::{Host, Url};
 
 use super::graph::response_report_path;
-use super::http::{origin_for_url, same_crawl_origin};
+use crate::link_graph::same_crawl_origin;
+
+pub(crate) fn normalize_base_url(base_url: &str) -> String {
+    format!("{}/", base_url.trim_end_matches('/'))
+}
+
+pub(crate) fn origin_for_url(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            let scheme = parsed.scheme();
+            let host = parsed.host_str()?;
+            let port = parsed
+                .port()
+                .map(|value| format!(":{value}"))
+                .unwrap_or_default();
+            Some(format!("{scheme}://{host}{port}/"))
+        })
+        .unwrap_or_else(|| normalize_base_url(url))
+}
 use crate::link_graph::redact_url;
 use crate::site::route_from_urlish;
 
