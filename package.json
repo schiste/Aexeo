@@ -19,6 +19,7 @@
     "check:lifecycle": "node scripts/check-lifecycle.js",
     "check:errors": "node scripts/check-errors.js && python3 scripts/check-errors.py",
     "check:concurrency": "node scripts/check-concurrency.js && python3 scripts/check-concurrency.py",
+    "check:resources": "node scripts/check-resources.js && python3 scripts/check-resources.py",
     "check:duplication": "node scripts/check-duplication.js"
   }
 }
