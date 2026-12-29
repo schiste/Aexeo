@@ -4,7 +4,7 @@ import argparse
 import json
 from env import require_api_key
 from json_input import loads as strict_json
-import math
+from support_policy import LABELS, PROTOCOLS, is_probability, require_threshold, support_decision
 from pathlib import Path
 import sys
 from http.client import HTTPException
@@ -33,24 +33,23 @@ def request_body(claim, source, model):
 
 
 def review_from_response(claim, source, reliability, threshold, response, provider="jev"):
-    if provider not in ("jev", "clef"):
+    if not isinstance(provider, str) or provider not in PROTOCOLS:
         raise ValueError("unsupported provider")
-    if not 0.0 <= threshold <= 1.0 or not math.isfinite(threshold):
-        raise ValueError("threshold must be a finite probability between 0 and 1")
+    require_threshold(threshold)
     actual_model = response["model"]
     if not isinstance(actual_model, str) or not actual_model.strip():
         raise ValueError("invalid response model")
     answer = response["answers"]["support"]
     choice = answer["choice"]
-    if answer["type"] != "choice" or choice not in ("supported", "contradicted", "uncertain"):
+    if answer["type"] != "choice" or not isinstance(choice, str) or choice not in LABELS:
         raise ValueError("invalid support response")
     probability = answer["probabilities"][choice]
-    if isinstance(probability, bool) or not isinstance(probability, (float, int)) or not math.isfinite(probability) or not 0 <= probability <= 1:
+    if not is_probability(probability):
         raise ValueError("invalid choice probability")
     return {"claim": claim, "source_text": source,
-            "support": choice if probability >= threshold else "uncertain",
+            "support": support_decision(choice, probability, threshold),
             "reliability": reliability, "reviewer": provider + ":" + actual_model,
-            "provenance": {"protocol": "aexeo-" + provider + "-support-v1", "model_choice": choice, "model_probability": str(probability), "threshold": str(threshold)}}
+            "provenance": {"protocol": PROTOCOLS[provider], "model_choice": choice, "model_probability": str(probability), "threshold": str(threshold)}}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -59,6 +58,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_review(claim, source, model, reliability, threshold, key):
+    require_threshold(threshold)
     payload = json.dumps(request_body(claim, source, model)).encode("utf-8")
     request = urllib.request.Request(ENDPOINT, data=payload,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, method="POST")
@@ -102,7 +102,7 @@ def main():
     args = parser.parse_args()
     if not args.claim.strip() or not args.model.strip():
         parser.error("claim and model must be nonempty")
-    if not math.isfinite(args.minimum_probability) or not 0 <= args.minimum_probability <= 1:
+    if not is_probability(args.minimum_probability):
         parser.error("minimum probability must be between 0 and 1")
     validate_source_assessment(parser, args)
     key = require_api_key(parser)

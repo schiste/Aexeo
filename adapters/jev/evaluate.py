@@ -3,10 +3,8 @@
 import argparse
 import json
 from json_input import loads as strict_json
-import math
 from pathlib import Path
-
-LABELS = {"supported", "contradicted", "uncertain"}
+from support_policy import LABELS, PROTOCOLS, is_probability, support_decision
 
 
 def _required_text(record: object, field: str) -> str:
@@ -34,21 +32,27 @@ def validate_review(example, review):
     reviewer = review["reviewer"]
     provenance = review["provenance"]
     protocol = provenance["protocol"]
-    prefixes = {"aexeo-jev-support-v1": "jev:", "aexeo-clef-support-v1": "clef:"}
-    prefix = prefixes.get(protocol)
-    if not prefix or not isinstance(reviewer, str) or not reviewer.startswith(prefix) or not reviewer[len(prefix):].strip():
+    provider, _, model = reviewer.partition(":") if isinstance(reviewer, str) else ("", "", "")
+    if provider not in PROTOCOLS or protocol != PROTOCOLS[provider] or not model.strip():
         raise ValueError("unsupported reviewer or protocol")
     choice = provenance["model_choice"]
     if not isinstance(provenance["model_probability"], str) or not isinstance(provenance["threshold"], str):
         raise ValueError("probability and threshold must be strings")
     probability = float(provenance["model_probability"])
     threshold = float(provenance["threshold"])
-    if choice not in LABELS or not math.isfinite(probability) or not 0 <= probability <= 1 or not math.isfinite(threshold) or not 0 <= threshold <= 1:
+    if not isinstance(choice, str) or choice not in LABELS or not is_probability(probability) or not is_probability(threshold):
         raise ValueError("invalid model decision or probability")
-    expected_output = choice if probability >= threshold else "uncertain"
+    expected_output = support_decision(choice, probability, threshold)
     if review["support"] != expected_output:
         raise ValueError("review does not match model decision and threshold")
     return reviewer, threshold, protocol, choice, probability
+
+
+def _consistent_identity(previous, reviewer, threshold, protocol):
+    current = (reviewer, threshold, protocol)
+    if previous is not None and current != previous:
+        raise ValueError("reviews must use one model version and threshold")
+    return current
 
 
 def validate_saved(examples, reviews):
@@ -62,10 +66,7 @@ def validate_saved(examples, reviews):
             raise ValueError("duplicate or unknown review id")
         seen.add(key)
         reviewer, threshold, protocol, _, _ = validate_review(by_id[key], item["review"])
-        current = (reviewer, threshold, protocol)
-        if identity is not None and current != identity:
-            raise ValueError("reviews must use one model version and threshold")
-        identity = current
+        identity = _consistent_identity(identity, reviewer, threshold, protocol)
     return identity
 
 
@@ -79,9 +80,7 @@ def evaluate(examples, reviews):
     label_counts = {label: 0 for label in sorted(LABELS)}
     label_correct = {label: 0 for label in sorted(LABELS)}
     label_decisive = {label: 0 for label in sorted(LABELS)}
-    evaluation_model = None
-    evaluation_threshold = None
-    evaluation_protocol = None
+    identity = None
     for example in examples:
         key = _required_text(example, "id")
         if key in matched or key not in by_id or example["label"] not in LABELS:
@@ -89,17 +88,14 @@ def evaluate(examples, reviews):
         matched.add(key)
         review = by_id[key]["review"]
         reviewer, threshold, protocol, choice, probability = validate_review(example, review)
-        if evaluation_model is None:
-            evaluation_model, evaluation_threshold, evaluation_protocol = reviewer, threshold, protocol
-        elif reviewer != evaluation_model or threshold != evaluation_threshold or protocol != evaluation_protocol:
-            raise ValueError("reviews must use one model version and threshold")
+        identity = _consistent_identity(identity, reviewer, threshold, protocol)
         label = example["label"]
         is_correct = choice == label
         label_counts[label] += 1
         label_correct[label] += is_correct
         correct += is_correct
         brier += (probability - int(is_correct)) ** 2
-        if probability >= threshold and choice != "uncertain":
+        if review["support"] != "uncertain":
             accepted += 1
             label_decisive[label] += 1
             accepted_correct += is_correct
@@ -109,6 +105,7 @@ def evaluate(examples, reviews):
     if len(matched) != len(by_id):
         raise ValueError("unmatched reviews")
     count = len(examples)
+    evaluation_model, evaluation_threshold, evaluation_protocol = identity
     return {"examples": count, "reviewer": evaluation_model, "threshold": evaluation_threshold,
             "protocol": evaluation_protocol, "raw_choice_accuracy": correct / count,
             "by_label": {label: {"examples": label_counts[label],
