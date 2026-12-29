@@ -571,3 +571,7 @@ Only an approved report for the current draft can start a save. Editing during v
 ### Phase C · EmDash route transitions
 
 Reproduced ten baseline failures and added two reverse-order cases. Older revisions are compared by CMS identity before route ownership. Unresolved collisions survive adaptation failure and stale completions. A complete covering refresh can replace only the collision it observed. All 96 focused tests and both compilers passed. Reviewed unchanged KV keys and failure markers. Host KV lacks compare-and-set. The residual gap between a final read and write, including identical replays, is tracked for #8.
+
+### Phase C · Revision history
+
+Render history through an exhaustive idle, loading, available or failed state. The reducer accepts completions only for the active version. A new selection, a saved review or a failed audit clears the prior request. Reviewed matching audit and gate keys, stale failures and retry rendering. 93 targeted tests, all static checks, declarations and budgets passed.
