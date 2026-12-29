@@ -821,3 +821,7 @@ Consolidated page-level snippet controls for reports and HTML rules. Reviewed ge
 ### Phase C · Submission preflight
 
 IndexNow plans validate normalized groups. Direct, ledger, retry and publish paths validate exact outbound batches with the same scheme, ownership and count policy. Corrupt retries now fail before the first send. Reviewed lock order, multiplicity, input errors, missing-file warnings and transport retry handling. 23 focused tests including loopback and ten concurrent callers passed.
+
+### Phase C · Admin display
+
+Shared display of links, severity, sitewide findings and retry controls across overview and pillar pages. Reviewed destination escaping, status badges, locations in overview and secondary layers in pillar views. Eight targeted tests and all 586 plugin tests passed with typechecks.
