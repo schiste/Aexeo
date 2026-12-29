@@ -5,7 +5,6 @@ from contextlib import contextmanager
 import errno
 import json
 from json_input import loads as strict_json
-import math
 import os
 from pathlib import Path
 import sys
@@ -14,8 +13,8 @@ from http.client import HTTPException
 import urllib.error
 import urllib.request
 
-from batch import run_cases
-from evaluate import validate_saved
+from batch import matches_checkpoint, run_cases
+from support_policy import is_probability, require_threshold
 from review import (NoRedirect, add_source_assessment, add_source_assessment_arguments,
                     request_body, review_from_response, validate_source_assessment)
 
@@ -27,6 +26,7 @@ USER_AGENT = "Aexeo/0.1 (https://github.com/schiste/Aexeo)"
 def fetch_review(claim, source, model, reliability, threshold, _key):
     if model != MODEL:
         raise ValueError("unsupported model")
+    require_threshold(threshold)
     data = json.dumps(request_body(claim, source, model)).encode("utf-8")
     request = urllib.request.Request(ENDPOINT, data=data, headers={
         "Content-Type": "application/json", "User-Agent": USER_AGENT}, method="POST")
@@ -71,11 +71,7 @@ def read_checkpoint(path, cases, threshold):
     saved = strict_json(path.read_text(encoding="utf-8"))
     if not isinstance(saved, list):
         raise ValueError("invalid checkpoint")
-    if not saved:
-        return saved
-    reviewer, saved_threshold, protocol = validate_saved(cases, saved)
-    if (reviewer != "clef:" + MODEL or protocol != "aexeo-clef-support-v1" or saved_threshold != threshold
-            or any(item["review"]["reliability"] != "uncertain" for item in saved)):
+    if saved and not matches_checkpoint(cases, saved, "clef", MODEL, threshold):
         raise ValueError("checkpoint model or threshold differs")
     return saved
 
@@ -105,7 +101,7 @@ def main():
     add_source_assessment_arguments(parser)
     args = parser.parse_args()
     validate_source_assessment(parser, args)
-    if not math.isfinite(args.minimum_probability) or not 0 <= args.minimum_probability <= 1:
+    if not is_probability(args.minimum_probability):
         parser.error("minimum probability must be between 0 and 1")
     if args.cases:
         if (args.claim is not None or args.source is not None or args.max_cases is None

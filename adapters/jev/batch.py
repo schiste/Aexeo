@@ -4,20 +4,29 @@ import argparse
 import json
 from env import require_api_key
 from json_input import loads as strict_json
-import math
 from pathlib import Path
 import sys
 from http.client import HTTPException
 import urllib.error
 
-from evaluate import LABELS, validate_saved
+from evaluate import validate_saved
 from review import fetch_review
+from support_policy import LABELS, PROTOCOLS, is_probability, require_threshold
+
+
+def matches_checkpoint(cases, saved, provider, model, threshold):
+    """Bind resumed reviews to the exact inputs, protocol and unassessed sources."""
+    require_threshold(threshold)
+    identity = validate_saved(cases, saved)
+    return (identity == (f"{provider}:{model}", threshold, PROTOCOLS[provider])
+            and all(item["review"]["reliability"] == "uncertain" for item in saved))
 
 
 def run_cases(examples, model, threshold, maximum, key, fetch=fetch_review, existing=None, on_review=None, require_labels=True, provider="jev"):
     if not isinstance(examples, list) or not examples or len(examples) > maximum:
         raise ValueError("case count is empty or exceeds --max-cases")
-    if maximum < 1 or not math.isfinite(threshold) or not 0 <= threshold <= 1 or not model.strip() or provider not in {"jev", "clef"}:
+    if (maximum < 1 or not is_probability(threshold) or not isinstance(model, str) or not model.strip()
+            or not isinstance(provider, str) or provider not in PROTOCOLS):
         raise ValueError("invalid model, threshold, or maximum")
     ids = set()
     for example in examples:
@@ -32,11 +41,8 @@ def run_cases(examples, model, threshold, maximum, key, fetch=fetch_review, exis
     saved = [] if existing is None else existing
     if not isinstance(saved, list):
         raise ValueError("saved reviews must be a list")
-    if saved:
-        reviewer, saved_threshold, _ = validate_saved(examples, saved)
-        if (reviewer != f"{provider}:{model}" or saved_threshold != threshold
-                or any(item["review"]["reliability"] != "uncertain" for item in saved)):
-            raise ValueError("saved reviews have a different model, threshold or source assessment")
+    if saved and not matches_checkpoint(examples, saved, provider, model, threshold):
+        raise ValueError("saved reviews have a different model, threshold or source assessment")
     completed = {item["id"]: item for item in saved}
     results = []
     for example in examples:
