@@ -25,22 +25,6 @@ struct AuditCommandOutput<'a> {
     link_graph_summary: Option<&'a serde_json::Value>,
 }
 
-/// The page HTML is in the saved artifact at `audit_path`. Repeating it here made
-/// a 100-page crawl print about 15 MB.
-fn without_page_html(artifact: &AuditArtifact) -> Option<AuditArtifact> {
-    let site = artifact.site.as_ref()?;
-    if site.pages.iter().all(|page| page.raw_html.is_empty()) {
-        return None;
-    }
-    let mut slim = artifact.clone();
-    if let Some(site) = slim.site.as_mut() {
-        for page in &mut site.pages {
-            page.raw_html.clear();
-        }
-    }
-    Some(slim)
-}
-
 #[derive(Debug, Clone, Serialize)]
 struct DiffCommandOutput<'a> {
     command: &'a str,
@@ -88,14 +72,22 @@ pub fn render_audit_command_json_with_graph(
     link_graph_summary: Option<&serde_json::Value>,
     links: Option<&aexeo_core::link_notes::LinkFindingNotes>,
 ) -> Result<String> {
-    let slim = without_page_html(artifact);
+    // A replay artifact can contain private page bodies. Fail closed if a
+    // caller forgets to project it before rendering the command envelope.
+    anyhow::ensure!(
+        artifact
+            .site
+            .as_ref()
+            .is_none_or(|site| site.pages.iter().all(|page| page.raw_html.is_empty())),
+        "command output must omit replay HTML"
+    );
     Ok(serde_json::to_string_pretty(&AuditCommandOutput {
         command,
         success,
         audit_path,
         summary: &artifact.summary,
         findings: &artifact.findings,
-        artifact: slim.as_ref().unwrap_or(artifact),
+        artifact,
         priorities: aexeo_core::prioritize_findings_with_links(&artifact.findings, 10, links),
         warnings,
         link_graph_summary,

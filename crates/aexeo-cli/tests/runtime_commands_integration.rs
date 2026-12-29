@@ -508,6 +508,11 @@ fn profile_runtime_reports_performance_data() {
     );
     let payload = parse_json(&output.stdout);
     assert_eq!(payload["command"], "profile");
+    assert!(
+        payload["site"]["pages"][0]["raw_html"]
+            .as_str()
+            .is_some_and(|html| !html.is_empty())
+    );
     assert!(payload["performance"]["phases"].is_array());
     assert!(payload["crawl"]["elapsed_ms"].as_u64().is_some());
     handle.join().unwrap();
@@ -921,6 +926,18 @@ fn crawl_can_write_observational_link_graph_with_private_telemetry() {
         graph_bytes,
         serde_json::to_vec_pretty(&typed_report).unwrap()
     );
+    // The report remains bound to a complete replay artifact. Its command
+    // projection keeps every field except HTML and has its own render time.
+    let saved = fs::read(payload["audit_path"].as_str().unwrap()).unwrap();
+    let replay: AuditArtifact = serde_json::from_slice(&saved).unwrap();
+    assert!(typed_report.matches_audit(&replay).unwrap());
+    let mut expected = parse_json(&saved);
+    for page in expected["site"]["pages"].as_array_mut().unwrap() {
+        let html = page.as_object_mut().unwrap().remove("raw_html").unwrap();
+        assert!(html.as_str().is_some_and(|value| !value.is_empty()));
+    }
+    expected["generated_at"] = payload["artifact"]["generated_at"].clone();
+    assert_eq!(payload["artifact"], expected);
     let report: serde_json::Value = serde_json::from_slice(&graph_bytes).unwrap();
     assert_eq!(payload["link_graph_summary"]["crawl_complete"], false);
     assert_eq!(
