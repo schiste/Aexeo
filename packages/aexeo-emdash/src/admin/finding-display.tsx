@@ -1,6 +1,40 @@
-import type * as React from "react";
+import * as React from "react";
 import type { RouteSummary } from "../data-route.js";
 import { layerHumanLabel, layerOneLineDescription, type Finding, type FindingSeverity, type Layer } from "../types.js";
+
+const PAGE_SIZE = 100;
+
+type RenderPage<T> = (rows: readonly T[], start: number) => React.JSX.Element;
+
+/** Slice before creating elements. Short lists need neither page state nor controls. */
+export function renderPages<T>(items: readonly T[], label: string, render: RenderPage<T>): React.JSX.Element {
+  return items.length <= PAGE_SIZE
+    ? render(items, 0)
+    : <PagedRows items={items} label={label} render={render} />;
+}
+
+function PagedRows<T>({ items, label, render }: {
+  items: readonly T[];
+  label: string;
+  render: RenderPage<T>;
+}): React.JSX.Element {
+  const [requested, setPage] = React.useState(0);
+  // A refresh can remove the last page. Clamp before slicing the new data.
+  const last = Math.ceil(items.length / PAGE_SIZE) - 1;
+  const page = Math.min(requested, last);
+  const start = page * PAGE_SIZE;
+  const rows = items.slice(start, start + PAGE_SIZE);
+  return <>
+    <nav aria-label={label} className="my-2 flex items-center gap-3 text-sm">
+      <button type="button" aria-label={`Previous ${label}`} disabled={page === 0}
+        className="underline disabled:opacity-50" onClick={() => setPage(page - 1)}>Previous</button>
+      <span role="status">{start + 1}–{start + rows.length} of {items.length}</span>
+      <button type="button" aria-label={`Next ${label}`} disabled={page === last}
+        className="underline disabled:opacity-50" onClick={() => setPage(page + 1)}>Next</button>
+    </nav>
+    {render(rows, start)}
+  </>;
+}
 
 export function FindingsLoadError({
   title, error, retry,
@@ -27,7 +61,7 @@ type DisplayFinding = Pick<Finding, "rule_id" | "severity" | "message" | "sugges
 type RouteLink = Pick<RouteSummary, "route" | "status" | "editUrl" | "publishedUrl">;
 type View = "overview" | "pillar";
 
-export function SitewideFindings({ view, findings }: {
+function SitewideFindings({ view, findings }: {
   view: View;
   findings: readonly DisplayFinding[];
 }): React.JSX.Element | null {
@@ -35,21 +69,23 @@ export function SitewideFindings({ view, findings }: {
   return (
     <section className="rounded border border-kumo-line p-3">
       <h2 className="text-sm font-medium">{view === "pillar" ? "Sitewide findings" : "Sitewide"}</h2>
-      <ul className="mt-2 space-y-1 text-sm">
-        {findings.map((finding, i) => (
-          <li key={i} className="flex items-start gap-2">
-            <SeverityBadge severity={finding.severity} />
-            <code className="font-mono text-xs">{finding.rule_id}</code>
-            <span className="flex-1">
-              {finding.message}
-              {finding.suggestion && <span className="block text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</span>}
-            </span>
-            {view === "pillar" && finding.layers?.secondaries.length ? (
-              <SecondariesChips layers={finding.layers.secondaries} />
-            ) : null}
-          </li>
-        ))}
-      </ul>
+      {renderPages(findings, "sitewide findings", (rows, start) => (
+        <ul className="mt-2 space-y-1 text-sm">
+          {rows.map((finding, i) => (
+            <li key={start + i} className="flex items-start gap-2">
+              <SeverityBadge severity={finding.severity} />
+              <code className="font-mono text-xs">{finding.rule_id}</code>
+              <span className="flex-1">
+                {finding.message}
+                {finding.suggestion && <span className="block text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</span>}
+              </span>
+              {view === "pillar" && finding.layers?.secondaries.length ? (
+                <SecondariesChips layers={finding.layers.secondaries} />
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ))}
     </section>
   );
 }
@@ -74,7 +110,7 @@ export function FindingTable({ view, findings, routes }: {
 }): React.JSX.Element {
   const routesByPath = new Map<string, RouteLink>();
   for (const route of routes) routesByPath.set(route.route, route);
-  return (
+  return renderPages(findings, "document findings", (rows, start) => (
     <div className="overflow-x-auto rounded border border-kumo-line">
       <table className="w-full text-left text-sm">
         <thead className="bg-kumo-tint">
@@ -87,12 +123,12 @@ export function FindingTable({ view, findings, routes }: {
           </tr>
         </thead>
         <tbody>
-          {findings.map((finding, i) => {
-            const routeInfo = routesByPath.get(finding.route);
+          {rows.map((finding, i) => {
+            const path = finding.route;
             return (
-              <tr key={i} className="border-t border-kumo-line">
+              <tr key={start + i} className="border-t border-kumo-line">
                 <td className="px-3 py-2 align-top">
-                  {routeLinks(finding.route, routeInfo)}
+                  {routeLinks(path, routesByPath.get(path))}
                 </td>
                 <td className="px-3 py-2 align-top">
                   <code className="rounded bg-kumo-tint px-1.5 py-0.5 font-mono text-xs">
@@ -122,8 +158,13 @@ export function FindingTable({ view, findings, routes }: {
         </tbody>
       </table>
     </div>
-  );
+  ));
 }
+
+// The route index belongs to the immutable table inputs. Only the pager
+// rerenders on navigation, so neither navigation nor refresh notices rebuild it.
+export const MemoFindingTable = React.memo(FindingTable);
+export const MemoSitewideFindings = React.memo(SitewideFindings);
 
 function routeLinks(route: string, info: RouteLink | undefined): React.JSX.Element {
   // Three links in priority order:
