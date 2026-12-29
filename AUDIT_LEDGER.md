@@ -15,7 +15,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 - [x] **#11** Configuration hygiene and secret isolation · GREEN
 - [x] **#5** Type safety and boundary validation · GREEN
-- [ ] **#12** Redundant defensive checks · GREEN
+- [x] **#12** Redundant defensive checks · GREEN
 - [ ] **#14** Architectural layer boundaries · RED
 
 ### Wave 3 · Domain correctness and concurrency
@@ -422,3 +422,7 @@ Validate custom field kinds at the host boundary, including the heading range an
 ### Phase C · Content gate invariants
 
 Use total private helpers for known heading checks and retain the optional public dispatcher. Seed the sliding window from the current nonempty sentence. Pair a verified identity projection with its lazily created text index. Checked absent and mismatched text, HTML mapping and heading order. All 1,986 workspace tests, rustfmt, both Clippy checks, both WASM builds and eight smoke tests passed.
+
+### Phase D · Required typed gate
+
+The final 52 → 0 check took 1.36 s. An isolated required string with a fallback failed in 0.92 s. Run typed lint after installing both projects and building both bridges. Reviewed the final form dispatch, missing process shim, host binding, public outputs, failure branches and async order. The new missing-environment test passed. Verified 492 plugin tests, 38 workerd tests, 1,986 Rust tests, Jev (43 passed and one skipped), compiler checks, Clippy, WASM smoke tests, size budgets, five byte-identical entry declarations, Knip, docs, config scans and repository quality. GitHub checks for the most recent batches are queued.

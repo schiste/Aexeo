@@ -12,6 +12,11 @@ describe("sandbox host configuration", () => {
     expect(aexeoPluginSandboxed().allowedHosts).toEqual([]);
   });
 
+  it("treats a host shim without an environment as unconfigured", () => {
+    vi.stubGlobal("process", {});
+    expect(aexeoPluginSandboxed().allowedHosts).toEqual([]);
+  });
+
   it("prefers an explicit option and treats blank as disabled", () => {
     vi.stubEnv("AEXEO_EVALUATOR_HOST", " *.example.test ");
     expect(aexeoPluginSandboxed().allowedHosts).toEqual(["*.example.test"]);
