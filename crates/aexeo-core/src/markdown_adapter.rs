@@ -99,8 +99,12 @@ impl MarkdownSourceMap {
     }
 }
 
-pub use crate::source_mapping::prose_gate_has_positions;
-use crate::source_mapping::{ContentSourceMap, map_gate_source_positions};
+use crate::source_mapping::positions::{
+    ContentSourceMap, map_gate_source_positions, mapping_entity,
+};
+pub use crate::source_mapping::positions::{
+    list_finding_indices, list_source_positions, prose_gate_has_positions,
+};
 
 impl ContentSourceMap for MarkdownSourceMap {
     fn heading_count(&self) -> usize {
@@ -138,7 +142,7 @@ pub fn hierarchy_source_positions(
     initial_level: Option<u8>,
     result: &crate::content_gate::ContentGateResult,
 ) -> Option<Vec<Option<(usize, usize)>>> {
-    crate::source_mapping::map_heading_hierarchy_positions(
+    crate::source_mapping::positions::map_heading_hierarchy_positions(
         map,
         source,
         levels,
@@ -564,42 +568,6 @@ fn structured_lists_from_root(root: &Node) -> Option<Vec<StructuredList>> {
     Some(lists)
 }
 
-/// Map list findings to the exact observed Markdown list openings.
-pub fn list_source_positions(
-    lists: &[StructuredList],
-    gate: &crate::content_gate::ContentGate,
-    result: &crate::content_gate::ContentGateResult,
-) -> Option<Vec<Option<(usize, usize)>>> {
-    let indices = list_finding_indices(lists, gate, result)?;
-    Some(
-        indices
-            .into_iter()
-            .take(result.findings.len())
-            .map(|index| Some((lists[index].line, lists[index].column)))
-            .collect(),
-    )
-}
-
-/// Return the observed list indices corresponding to emitted findings, in order.
-pub fn list_finding_indices(
-    lists: &[StructuredList],
-    gate: &crate::content_gate::ContentGate,
-    result: &crate::content_gate::ContentGateResult,
-) -> Option<Vec<usize>> {
-    let crate::content_gate::ContentGate::ListItemCount { flagged_counts, .. } = gate else {
-        return None;
-    };
-    if result.status != crate::content_gate::GateStatus::Failed {
-        return None;
-    }
-    let indices: Vec<_> = lists
-        .iter()
-        .enumerate()
-        .filter_map(|(index, list)| flagged_counts.contains(&list.item_count).then_some(index))
-        .collect();
-    (indices.len() == result.total_findings()).then_some(indices)
-}
-
 /// Extract prose and headings from Markdown, excluding code and front matter.
 /// If HTML is embedded, prose and headings are unavailable rather than partial;
 /// the original source remains available for source-based checks.
@@ -880,8 +848,7 @@ fn map_transformed_text(
         let source_offset = cursor;
         if rest.starts_with('&') {
             let semicolon = rest.bytes().take(33).position(|byte| byte == b';')?;
-            let (first, second) =
-                crate::html_content_adapter::mapping_entity(&rest[1..=semicolon])?;
+            let (first, second) = mapping_entity(&rest[1..=semicolon])?;
             result.push(first);
             spans.push((
                 projected_start + start,

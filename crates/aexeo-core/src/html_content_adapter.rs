@@ -5,6 +5,7 @@
 use crate::content_gate::{
     ContentContext, ContentInput, ContentParagraph, MAX_CONTENT_INPUT_BYTES, collapse_whitespace,
 };
+use crate::source_mapping::positions::mapping_entity;
 use html5ever::{ns, parse_document, tendril::TendrilSink};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
@@ -528,30 +529,6 @@ fn mapping_attributes(mut rest: &str, void: bool, image: bool) -> Option<Option<
 
 fn safe_mapping_attributes(rest: &str, void: bool) -> bool {
     mapping_attributes(rest, void, false).is_some()
-}
-
-// Only semicolon-terminated entities are accepted. Reconstruct with the same
-// named-entity table as html5ever, then compare the entire projection below.
-pub(crate) fn mapping_entity(entity: &str) -> Option<(char, Option<char>)> {
-    let spelling = entity.strip_suffix(';')?;
-    let (first, second) = if let Some(digits) = spelling.strip_prefix('#') {
-        let (digits, radix) = digits
-            .strip_prefix(['x', 'X'])
-            .map_or((digits, 10), |hex| (hex, 16));
-        if digits.is_empty() || digits.len() > 8 {
-            return None;
-        }
-        (u32::from_str_radix(digits, radix).ok()?, 0)
-    } else {
-        *html5ever::data::NAMED_ENTITIES.get(entity)?
-    };
-    let first = char::from_u32(first).filter(|ch| !ch.is_control())?;
-    let second = if second == 0 {
-        None
-    } else {
-        Some(char::from_u32(second).filter(|ch| !ch.is_control())?)
-    };
-    Some((first, second))
 }
 
 // Reconstruct text with source spans using the same conservative entity and
@@ -1239,7 +1216,7 @@ pub fn html_structured_lists(
         .collect()
 }
 
-impl crate::source_mapping::ContentSourceMap for HtmlSourceMap {
+impl crate::source_mapping::positions::ContentSourceMap for HtmlSourceMap {
     fn heading_count(&self) -> usize {
         self.heading_starts.len()
     }
@@ -1274,7 +1251,7 @@ pub fn hierarchy_source_positions(
     initial_level: Option<u8>,
     result: &crate::content_gate::ContentGateResult,
 ) -> Option<Vec<Option<(usize, usize)>>> {
-    crate::source_mapping::map_heading_hierarchy_positions(
+    crate::source_mapping::positions::map_heading_hierarchy_positions(
         map,
         source,
         levels,
@@ -1305,7 +1282,7 @@ pub fn gate_source_positions_with_links(
     destinations: Option<&[String]>,
     observations: Option<&[crate::content_gate::LinkReachabilityObservation]>,
 ) -> Option<Vec<Option<(usize, usize)>>> {
-    crate::source_mapping::map_gate_source_positions(
+    crate::source_mapping::positions::map_gate_source_positions(
         map,
         source,
         input,
@@ -1717,7 +1694,7 @@ mod tests {
 
     #[test]
     fn maps_explicit_tables_and_rejects_parser_recovery() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<main>\n<table><caption>Résultats <a href='/details'>détails</a></caption><thead><tr><th>Nom</th></tr></thead><tbody><tr><td>Élan &amp; <a href='/preuve'>preuve</a></td></tr></tbody><tfoot><tr><td>Fin</td></tr></tfoot></table><p>Après</p></main>";
         for scope in [HtmlContentScope::Document, HtmlContentScope::Main] {
             let adapted = html_content_with_scope("x", source, scope).unwrap();
@@ -1772,7 +1749,7 @@ mod tests {
 
     #[test]
     fn maps_explicit_html_lists_and_rejects_ambiguous_items() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<main><ul><li>Alpha <a href='/a'>link</a></li><li><ol><li>Élan</li></ol></li></ul></main>";
         for scope in [HtmlContentScope::Document, HtmlContentScope::Main] {
             let adapted = html_content_with_scope("x", source, scope).unwrap();
@@ -1807,7 +1784,7 @@ mod tests {
 
     #[test]
     fn maps_preformatted_source_without_guessing_recovered_markup() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         for newline in ["", "\n", "\r\n"] {
             let source = format!(
                 "<main>\n<p>Avant.</p><pre>{newline}<code>écho &amp; suite\nligne</code></pre><p>Après <a href='/x'>ici</a>.</p></main>"
@@ -1856,7 +1833,7 @@ mod tests {
 
     #[test]
     fn maps_explicit_aside_and_address_without_guessing_recovered_structure() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<main>\n<p>Avant.</p><aside><p>Élan &amp; <a href='/evidence'>preuve</a>.</p></aside><address>Contact : Équipe.</address><p>Après.</p></main>";
         for scope in [HtmlContentScope::Document, HtmlContentScope::Main] {
             let adapted = html_content_with_scope("x", source, scope).unwrap();
@@ -1900,7 +1877,7 @@ mod tests {
 
     #[test]
     fn maps_well_nested_blockquotes_and_rejects_ambiguous_structure() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<main>\n<blockquote cite='/source'><p>Élan &amp; <a href='/source'>preuve</a>.</p></blockquote>\n<p>Après.</p></main>";
         for scope in [HtmlContentScope::Document, HtmlContentScope::Main] {
             let adapted = html_content_with_scope("x", source, scope).unwrap();
@@ -1943,7 +1920,7 @@ mod tests {
 
     #[test]
     fn maps_main_scope_only_for_verified_structure() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<nav><a href='/same'>word</a></nav>\n<main><p><a href='/same'>word</a></p></main>\n<footer>word</footer>";
         let adapted = html_content_with_scope("x", source, HtmlContentScope::Main).unwrap();
         let text = adapted.input.text.as_deref().unwrap();
@@ -1964,7 +1941,7 @@ mod tests {
 
     #[test]
     fn maps_main_in_standard_document_with_head_without_mapping_head_text() {
-        use crate::source_mapping::ContentSourceMap;
+        use crate::source_mapping::positions::ContentSourceMap;
         let source = "<!doctype html>\n<html lang=\"en\"><head><title>shared</title><meta charset=\"utf-8\"></head>\n<body><nav><a href=\"/same\">shared</a></nav>\n<main><h1>Heading</h1><p><a href=\"/same\">shared</a></p></main>\n</body></html>";
         let adapted = html_content_with_scope("x", source, HtmlContentScope::Main).unwrap();
         let text = adapted.input.text.as_deref().unwrap();
