@@ -337,3 +337,7 @@ Validated document, metadata, assessment and settings inputs before use. Three m
 ### Phase C · Stored findings views
 
 The sandbox list and detail paths now share the checked KV reader and narrow submitted interactions. Added negative fixtures for malformed settings and records plus legacy normalization. Reviewed returned errors, old documents and evaluation coverage. Both typechecks, 155 combined editor tests, Knip, lint, WASM scripts and size limits passed.
+
+### Phase C · Manifest and findings routes
+
+Four negative cases failed against unchecked validation results and stored data. The save path revalidates the exact manifest before writing, checks its object shape and verifies the returned validation and mismatch fields. Data reads use the same findings decoder as the sandbox. Reviewed validation order, established response shapes and bucket iteration order. 155 combined tests, both typechecks, Knip, lint, WASM and declarations passed.

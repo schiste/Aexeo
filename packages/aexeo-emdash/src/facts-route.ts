@@ -14,6 +14,8 @@
 
 import { PluginRouteError } from "emdash";
 
+import { isObject, parseJson } from "./json.js";
+import { parseFactValidationResult } from "./facts-schema.js";
 import type { SandboxCtx } from "./plugin.js";
 import { FACTS_KEY, readAllDocuments, readStoredFacts } from "./plugin.js";
 import { persistManifestStateFindings } from "./data-route.js";
@@ -21,11 +23,6 @@ import {
   generateFactsPrompt,
   validateFactsManifest,
 } from "./wasm-init.js";
-
-interface FactsBody {
-  kind?: string;
-  manifest_json?: string;
-}
 
 interface RouteContext extends SandboxCtx {
   input?: unknown;
@@ -44,16 +41,21 @@ interface RouteContext extends SandboxCtx {
 // PluginRouteErrors as failures; a returned `{ error: ... }` flows
 // through the success path and silently masquerades as data.
 export async function handleFactsRoute(ctx: RouteContext): Promise<unknown> {
-  const body = (ctx.input ?? {}) as FactsBody;
+  const body = isObject(ctx.input) ? ctx.input : {};
   switch (body.kind) {
     case "data":
       return await handleData(ctx);
     case "prompt":
       return await handlePrompt(ctx);
     case "validate":
-      return await handleValidate(ctx, body);
-    case "save":
-      return await handleSave(ctx, body);
+    case "save": {
+      if (typeof body.manifest_json !== "string" || body.manifest_json.length === 0) {
+        throw PluginRouteError.badRequest("manifest_json field is required");
+      }
+      return body.kind === "validate"
+        ? await handleValidate(ctx, body.manifest_json)
+        : await handleSave(ctx, body.manifest_json);
+    }
     default:
       throw PluginRouteError.badRequest(
         `unknown facts route kind: ${String(body.kind)}`,
@@ -83,20 +85,11 @@ async function handlePrompt(ctx: SandboxCtx): Promise<unknown> {
   return { prompt };
 }
 
-async function handleValidate(
-  ctx: SandboxCtx,
-  body: FactsBody,
-): Promise<unknown> {
-  if (typeof body.manifest_json !== "string" || body.manifest_json.length === 0) {
-    throw PluginRouteError.badRequest("manifest_json field is required");
-  }
+async function handleValidate(ctx: SandboxCtx, manifest: string) {
   const documents = await readAllDocuments(ctx.kv);
   try {
-    const raw = await validateFactsManifest(
-      body.manifest_json,
-      JSON.stringify(documents),
-    );
-    return JSON.parse(raw);
+    const raw = await validateFactsManifest(manifest, JSON.stringify(documents));
+    return parseFactValidationResult(raw);
   } catch (error) {
     throw PluginRouteError.badRequest(
       error instanceof Error ? error.message : String(error),
@@ -104,32 +97,9 @@ async function handleValidate(
   }
 }
 
-async function handleSave(
-  ctx: SandboxCtx,
-  body: FactsBody,
-): Promise<unknown> {
-  if (typeof body.manifest_json !== "string" || body.manifest_json.length === 0) {
-    throw PluginRouteError.badRequest("manifest_json field is required");
-  }
-  // Re-validate at save time so the editor can't accidentally persist a
-  // candidate that was edited after the last validate click. This is
-  // also the gate that prevents shape-invalid JSON from reaching KV.
-  const documents = await readAllDocuments(ctx.kv);
-  let validation: { valid: boolean; errors: string[] };
-  try {
-    const raw = await validateFactsManifest(
-      body.manifest_json,
-      JSON.stringify(documents),
-    );
-    const parsed = JSON.parse(raw) as {
-      validation: { valid: boolean; errors: string[] };
-    };
-    validation = parsed.validation;
-  } catch (error) {
-    throw PluginRouteError.badRequest(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+async function handleSave(ctx: SandboxCtx, manifest: string): Promise<unknown> {
+  // Always validate the exact string being saved, even after a successful preview.
+  const { validation } = await handleValidate(ctx, manifest);
   if (!validation.valid || validation.errors.length > 0) {
     throw PluginRouteError.badRequest(
       `manifest does not pass shape validation: ${validation.errors.slice(0, 3).join("; ")}`,
@@ -137,12 +107,13 @@ async function handleSave(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(body.manifest_json);
+    parsed = parseJson(manifest);
   } catch (error) {
     throw PluginRouteError.badRequest(
       error instanceof Error ? error.message : String(error),
     );
   }
+  if (!isObject(parsed)) throw PluginRouteError.badRequest("manifest must be an object");
   await ctx.kv.set(FACTS_KEY, parsed);
   // Re-derive the cached manifest-state findings so the Findings page
   // reflects the new FACTS001 (cleared) / FACTS003 (cleared if no
