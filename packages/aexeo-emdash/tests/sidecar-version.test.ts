@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { evaluateViaSidecar, type SidecarHttp } from "../src/sidecar.js";
 import { PACKAGE_VERSION } from "../src/version.js";
@@ -56,9 +56,11 @@ describe("sidecar diagnostics", () => {
 
   it("keeps a safe failure category without storing transport or parser input", async () => {
     const network = await evaluateViaSidecar({ fetch: failed }, config, []);
+    const cancel = vi.fn(failed);
     const unreadable = await evaluateViaSidecar({
-      fetch: async () => ({ status: 200, ok: true, text: failed }),
+      fetch: async () => ({ status: 200, ok: true, text: failed, body: { cancel } }),
     }, config, []);
+    expect(cancel).toHaveBeenCalledTimes(1);
     const invalid = await evaluateViaSidecar({
       fetch: async () => ({ status: 200, ok: true, text: async () => config.authToken }),
     }, config, []);
@@ -74,6 +76,27 @@ describe("sidecar diagnostics", () => {
       fetch: async () => ({ status: 500, ok: false, text: async () => config.authToken }),
     }, config, []);
     expect(result).toMatchObject({ ok: false, reason: "server_error", detail: expect.stringContaining("500") });
+    expect(JSON.stringify(result)).not.toContain(config.authToken);
+  });
+
+  it.each([401, 403, 413, 500])("releases an optional HTTP %i stream without exposing failed cleanup", async status => {
+    const cancel = vi.fn(() => {
+      if (status === 401) throw new Error(config.authToken);
+      return failed();
+    });
+    const text = vi.fn(failed);
+    const warn = vi.fn();
+    const result = await evaluateViaSidecar({
+      fetch: async () => ({ status, ok: false, text, body: { cancel } }),
+    }, { ...config, log: { warn } }, []);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(text).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      reason: status === 401 || status === 403 ? "auth_error" : "server_error",
+      detail: expect.stringContaining(String(status)),
+    });
     expect(JSON.stringify(result)).not.toContain(config.authToken);
   });
 });

@@ -85,6 +85,17 @@ describe("findings responses", () => {
     }
   });
 
+  it("cancels the proxy body without waiting for the stream to close", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const response = new Response(new ReadableStream({ cancel }), { status: 502 });
+    const read = vi.spyOn(response, "json");
+    const result = readData(response, isFindingsData);
+    await expect(Promise.race([result, Promise.resolve("still waiting")]))
+      .rejects.toThrow(new Error("Invalid response (HTTP 502)"));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("does not render malformed findings, counts or coverage", async () => {
     for (const data of [
       null, { ...payload, totals: { ...payload.totals, findings: -1 } },
