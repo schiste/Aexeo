@@ -21,7 +21,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 ### Wave 3 · Domain correctness and concurrency
 
 - [x] **#1** Implicit state machines and lifecycle flags · RED
-- [ ] **#7** Error swallowing and silent failures · GREEN
+- [x] **#7** Error swallowing and silent failures · GREEN
 - [ ] **#8** Race conditions and concurrency hazards · RED
 - [ ] **#9** Duplicate business logic and semantic drift · RED
 
@@ -659,3 +659,11 @@ Distinguish failed encryption from failed plaintext cleanup after successful enc
 ### Phase C · Configured and sandbox logs
 
 All six configured callbacks, list coverage and sidecar version notices now use the same synchronous observer boundary. Reviewed log fields and version handling. Typechecks, tests, Knip and typed lint passed.
+
+### Phase C · Worker diagnostics
+
+The worker now reports optional telemetry through the private observer interface. Injecting a throwing logger no longer masks an accepted provider response. Reviewed finally paths and preserved existing measurement fields.
+
+### Phase D · Verification and review
+
+The CI error gate is active, down from 28 TypeScript and 15 Rust and Jev reports to zero in 0.71 s in a clean tree. All 2,004 Rust, 539 plugin, 38 workerd and 45 Jev tests passed locally, including the real CLI fixture. Both Clippy runs, fmt, three typechecks, WASM integration scripts, five budgets and five declaration comparisons passed. Gitleaks, Knip, typed and ordinary lint, layers, module cycles, lifecycle, docs, quality and 24 release checks passed. Reviewed scoped diffs for public contracts, error masking and lost writes. No routes, stored keys or published declarations changed. GitHub checks proceed separately. A queued job on #1241 failed to fetch its retired PR merge ref, before testing.

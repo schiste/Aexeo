@@ -1,9 +1,13 @@
 import {
   isObject, parseJson, isCount, isSourceLocation,
-  addProseRhythmMeasurements, addProseVarianceMeasurements,
+  emitTelemetry, addProseRhythmMeasurements, addProseVarianceMeasurements,
   emptyPresetSelectionCounts, selectContentPreset,
 } from "../../aexeo-emdash/src/worker-contract.js";
 import { providerResults, type ContentGateProvider } from "./content-gate-provider.js";
+
+function writeEvent(event: object): void {
+  console.info(JSON.stringify(event));
+}
 
 /** Optional content evaluation for the sandbox sidecar. */
 export interface ContentPresetEnv {
@@ -155,7 +159,7 @@ export async function contentPresetFindings(
             ? { ...gate, reason: "external gate provider failed" } : gate) };
         } finally {
           if (env.CONTENT_GATE_TELEMETRY === "true") {
-            console.info(JSON.stringify({ event: "external_gate_provider", duration_ms: performance.now() - started, status }));
+            emitTelemetry(writeEvent, { event: "external_gate_provider", duration_ms: performance.now() - started, status });
           }
         }
       } else {
@@ -190,10 +194,10 @@ export async function contentPresetFindings(
     return findings;
   } finally {
     if (env.CONTENT_PROSE_VARIANCE_TELEMETRY === "true") {
-      try { console.info(JSON.stringify({ event: "content_prose_variance", status, ...(proseVariance === undefined ? {} : { prose_variance: proseVariance }), ...(proseRhythm === undefined ? {} : { prose_rhythm: proseRhythm }) })); } catch { /* best-effort telemetry */ }
+      emitTelemetry(writeEvent, { event: "content_prose_variance", status, ...(proseVariance === undefined ? {} : { prose_variance: proseVariance }), ...(proseRhythm === undefined ? {} : { prose_rhythm: proseRhythm }) });
     }
     if (counts) {
-      try { console.info(JSON.stringify({ event: "content_preset_selection", status, counts })); } catch { /* best-effort telemetry */ }
+      emitTelemetry(writeEvent, { event: "content_preset_selection", status, counts });
     }
   }
 }

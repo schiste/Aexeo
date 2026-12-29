@@ -2,5 +2,5 @@
 // host SDK, React and the plugin's WASM loader.
 export { isObject, parseJson } from "./json.js";
 export { isCount, isFinding, isSourceLocation } from "./finding-schema.js";
-export { addProseRhythmMeasurements, addProseVarianceMeasurements } from "./telemetry.js";
+export { emitTelemetry, addProseRhythmMeasurements, addProseVarianceMeasurements } from "./telemetry.js";
 export { emptyPresetSelectionCounts, selectContentPreset } from "./preset-selection.js";
