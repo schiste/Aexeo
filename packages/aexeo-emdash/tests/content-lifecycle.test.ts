@@ -280,7 +280,10 @@ describe("refresh host reads", () => {
     expect(store.get(findingsKey("/1"))).toBe(marker);
     expect(rulesAt(store, "/2")).toEqual(["LOCAL"]);
     const preflightGets = size <= 16 ? size : 0;
-    expect(lists.mock.calls.filter(([prefix]) => prefix === "findings:")).toHaveLength(size <= 16 ? 2 : 3);
+    // The conflict already invalidated global coverage. Only the initial read
+    // and (for large batches) fresh preflight need a full findings list.
+    expect(store.get(findingsKey("*"))).toMatchObject({ assessment: { reason: "inventory_incomplete" } });
+    expect(lists.mock.calls.filter(([prefix]) => prefix === "findings:")).toHaveLength(size <= 16 ? 1 : 2);
     expect(gets.mock.calls.filter(([key]) => key.startsWith("findings:"))).toHaveLength(preflightGets + size - 1);
   });
 });
@@ -808,6 +811,61 @@ describe("Refresh racing a save", () => {
   });
 });
 
+describe("targeted CMS identity reads", () => {
+  it("skips decoding unrelated bodies on save, failed adaptation and deletion", async () => {
+    const { ctx, store } = host();
+    const readBody = vi.fn(() => []);
+    for (const [collection, id] of [["pages", "b"], ["posts", "a"]] as const) {
+      const route = "/" + collection + "/" + id;
+      store.set(documentKey(route), {
+        document: { route, title: "", get body() { return readBody(); } },
+        meta: { collection, id },
+      });
+    }
+    store.set(documentKey("/legacy"), { route: "/legacy", get body() { return readBody(); } });
+    const lists = vi.spyOn(ctx.kv, "list");
+    await save(ctx, item("a", OLD), returning("OLD"));
+    expect(lists.mock.calls).toEqual([["document:"], ["document:"]]);
+    ctx.content.getPublicUrl = async () => { throw new Error("unavailable"); };
+    await save(ctx, item("a", NEW), returning());
+    expect(store.get(findingsKey("/a"))).toMatchObject({ assessment: { reason: "adaptation_failed" } });
+    await handleAfterDelete({ id: "a", collection: "pages", permanent: true }, ctx);
+    expect(store.has(documentKey("/a"))).toBe(false);
+    expect(readBody).not.toHaveBeenCalled();
+    expect(await readAllStoredDocuments(ctx.kv)).toHaveLength(3);
+    expect(readBody).toHaveBeenCalled();
+  });
+
+  it("checks matching bodies before honoring revisions or deleting and retains both legacy identity formats", async () => {
+    const { ctx, store } = host();
+    const bad = { document: { route: "/bad", body: [null] }, meta: { collection: "pages", id: "a", updatedAt: NEW } };
+    store.set(documentKey("/bad"), bad);
+    store.set(documentKey("/old"), { document: { route: "/old" }, meta: { collection: "pages", id: "a" } });
+    store.set(documentKey("/legacy"), { route: "/legacy" });
+    await save(ctx, item("a", OLD), returning("SAVED"));
+    expect(rulesAt(store, "/a")).toEqual(["SAVED"]);
+    expect(store.has(documentKey("/old"))).toBe(false);
+    await handleAfterDelete({ id: "a", collection: "pages", permanent: true }, ctx);
+    expect(store.get(documentKey("/bad"))).toBe(bad);
+    expect(store.has(documentKey("/legacy"))).toBe(true);
+    await handleAfterDelete({ id: "/legacy", collection: "", permanent: true }, ctx);
+    expect(store.has(documentKey("/legacy"))).toBe(false);
+  });
+
+  it("rechecks moved revisions after URL lookup before taking a route", async () => {
+    const { ctx, store } = host();
+    ctx.content.getPublicUrl = async () => {
+      store.set(documentKey("/moved"), { document: { route: "/moved" }, meta: { collection: "pages", id: "a", updatedAt: NEW } });
+      return "https://example.com/a";
+    };
+    const evaluate = vi.fn(returning("STALE"));
+    await save(ctx, item("a", OLD), evaluate);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(store.has(documentKey("/a"))).toBe(false);
+    expect(store.has(documentKey("/moved"))).toBe(true);
+  });
+});
+
 describe("content:afterDelete", () => {
   it("removes the entry and its findings", async () => {
     const { ctx, store } = host();
@@ -828,6 +886,19 @@ describe("content:afterDelete", () => {
 });
 
 describe("custom block mappings", () => {
+  it("avoids enumerating assessment telemetry without an info logger", async () => {
+    const { ctx, store } = host();
+    const enumerate = vi.fn(() => []);
+    const assessments = new Proxy({}, { ownKeys: enumerate });
+    await save(ctx, item("a", OLD), async () => ({ ok: true, findings: [], assessments }));
+    expect(enumerate).not.toHaveBeenCalled();
+    expect(rulesAt(store, "/a")).toEqual([]);
+    ctx.log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    await save(ctx, item("a", NEW), async () => ({ ok: true, findings: [], assessments }));
+    expect(enumerate).toHaveBeenCalledTimes(1);
+    expect(ctx.log.info).toHaveBeenCalledWith("aexeo.preset_coverage", expect.objectContaining({ missing_assessments: 1 }));
+  });
+
   it("emits aggregate coverage without content or identifiers", async () => {
     const content = item("private-id", NEW, "private title");
     content.data.blocks = [{ _type: "unknown", _key: "one", _version: 1, body: "private text" }];
@@ -1500,6 +1571,23 @@ describe("sitewide refresh coverage", () => {
     expect(store.get(findingsKey("*"))).toMatchObject({ findings: [], assessment: { reason: "inventory_incomplete" } });
     expect(rulesAt(store, "/old")).toBeUndefined();
   });
+  it("skips repeat prefix scans on partial inventory but still protects each changed route", async () => {
+    const { ctx, store } = host();
+    const rows = [item("a", OLD), item("b", OLD)];
+    ctx.content.list = async () => ({ items: rows, hasMore: true });
+    const lists = vi.spyOn(ctx.kv, "list");
+    const result = await sweep(ctx, async () => {
+      store.set(documentKey("/a"), { document: { route: "/a", title: "Newer" }, meta: { collection: "pages", id: "a", updatedAt: NEW } });
+      store.set(findingsKey("/a"), { findings: [finding("/a", "NEWER")] });
+      return { ok: true, findings: [globalFinding, finding("/a", "OLD"), finding("/b", "LOCAL")] };
+    });
+    expect(lists.mock.calls).toEqual([["document:"], ["findings:"]]);
+    expect(result.errors).toHaveLength(1);
+    expect(rulesAt(store, "/a")).toEqual(["NEWER"]);
+    expect(rulesAt(store, "/b")).toEqual(["LOCAL"]);
+    expect(store.get(findingsKey("*"))).toMatchObject({ findings: [], assessment: { reason: "inventory_incomplete" } });
+  });
+
   it("emits aggregate sitewide coverage without document identifiers", async () => {
     const { ctx } = host([item("private-route", OLD)]);
     const events: Array<[string, unknown]> = [];

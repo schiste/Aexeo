@@ -4,7 +4,7 @@ import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
 import { parseJson, isObject } from "./json.js";
 import { assertMetadataFields, isBlockMappings, isFieldSelection } from "./settings-schema.js";
-import { readStoredFindings, toStoredDocument } from "./stored-records.js";
+import { listOwnedDocuments, readStoredFindings, toStoredDocument } from "./stored-records.js";
 import { sandboxListCoverage, SETTINGS_LIST_STRUCTURE_KEY } from "./sandbox-list-coverage.js";
 import { cmsBodyCoverage, cmsMetadataCoverage, hasCompleteBody, isCmsObservableFinding, isLegacyCmsObservableFinding } from "./cms-coverage.js";
 import { isDescriptionField, type CustomBlockMappings, type DescriptionField, type MetadataFields } from "./adapter.js";
@@ -391,28 +391,42 @@ export interface SandboxCtx {
   };
 }
 
+function logsCoverage(ctx: SandboxCtx): boolean {
+  try {
+    return ctx.log?.info != null;
+  } catch {
+    // Let hostLog isolate and report a throwing logger accessor as usual.
+    return true;
+  }
+}
+
 // Aggregate operational coverage only: never include article text, URLs or IDs.
 function recordContentCoverage(ctx: SandboxCtx, documents: readonly EmdashDocument[]): void {
+  if (!logsCoverage(ctx)) return;
   const counts = { documents: documents.length, complete: 0, partial: 0, unavailable: 0 };
+  const metadata = { documents: documents.length, supplied_fields: 0, coverage_documents: 0, observed_fields: 0, unavailable_fields: 0 };
+  let observed = 0, withValue = 0;
   for (const document of documents) {
     counts[cmsBodyCoverage(document)]++;
+    if (document.description_source_observed === true) {
+      observed++;
+      if (document.description) withValue++;
+    }
+    if (document.meta) metadata.supplied_fields += Object.keys(document.meta).length;
+    const fields = document.observed_metadata_fields;
+    if (fields !== undefined) metadata.coverage_documents++;
+    metadata.observed_fields += fields?.length ?? 0;
+    metadata.unavailable_fields += document.unavailable_metadata_fields?.length ?? 0;
   }
   hostLog(ctx.log, "info", "aexeo.content_coverage", counts);
   hostLog(ctx.log, "info", "aexeo.page_coverage", { documents: documents.length, rendered_page: "not_observed", generated_metadata: "not_observed" });
-  const observed = documents.filter((document) => document.description_source_observed === true).length;
-  const withValue = documents.filter((document) => document.description_source_observed === true && !!document.description).length;
   hostLog(ctx.log, "info", "aexeo.description_coverage", { documents: documents.length, observed, with_value: withValue, unverified: documents.length - observed });
-  hostLog(ctx.log, "info", "aexeo.metadata_projection", {
-    documents: documents.length,
-    supplied_fields: documents.reduce((n, document) => n + Object.keys(document.meta ?? {}).length, 0),
-    coverage_documents: documents.filter((document) => document.observed_metadata_fields !== undefined).length,
-    observed_fields: documents.reduce((n, document) => n + (document.observed_metadata_fields?.length ?? 0), 0),
-    unavailable_fields: documents.reduce((n, document) => n + (document.unavailable_metadata_fields?.length ?? 0), 0),
-  });
+  hostLog(ctx.log, "info", "aexeo.metadata_projection", metadata);
 }
 
 // Aggregate counts only; never log routes, gate identifiers, source text or reasons.
 function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, documents: readonly EmdashDocument[]): void {
+  if (!logsCoverage(ctx)) return;
   let passed = 0, failed = 0, notChecked = 0, mappingReports = 0, mappingEligible = 0, mappingMapped = 0, mappingUnmapped = 0;
   if (result.ok) for (const assessment of Object.values(result.assessments ?? {})) {
     if (assessment.status !== "evaluated") continue;
@@ -431,31 +445,29 @@ function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, do
   // Count only the supplied documents; extra or sitewide assessments are not
   // evidence that a particular CMS record received a preset assessment.
   let assessedDocuments = 0, missingDocuments = 0, errorDocuments = 0;
+  const completeByRoute = new Map<string, boolean>();
   if (result.ok) for (const document of documents) {
+    completeByRoute.set(document.route, hasCompleteBody(document));
     const assessment = result.assessments?.[document.route];
     if (assessment === undefined) missingDocuments++;
     else if (assessment.status === "error") errorDocuments++;
     else if (assessment.status === "evaluated") assessedDocuments++;
     else missingDocuments++;
   }
-  const collidingFindings = result.ok ? result.findings.filter((finding) => finding.aexeo_origin === "content_preset" &&
-    (SITE_GRAPH_RULE_IDS.has(finding.rule_id) || !isLegacyCmsObservableFinding(finding))).length : 0;
+  // Preset collisions and withheld legacy findings are disjoint counters.
+  let collidingFindings = 0, withheld = 0, incompleteBodyWithheld = 0;
+  if (result.ok) for (const finding of result.findings) {
+    if (finding.aexeo_origin === "content_preset") {
+      if (SITE_GRAPH_RULE_IDS.has(finding.rule_id) || !isLegacyCmsObservableFinding(finding)) collidingFindings++;
+    } else if (!isLegacyCmsObservableFinding(finding)) withheld++;
+    else if (!completeByRoute.get(finding.path) && !isLegacyCmsObservableFinding(finding, false)) incompleteBodyWithheld++;
+  }
   if (result.ok && result.fragments) {
     const totals = { evaluated: 0, not_checked: 0 };
     for (const fragments of Object.values(result.fragments)) for (const fragment of fragments) totals[fragment.status]++;
     hostLog(ctx.log, "info", "aexeo.fragment_coverage", totals);
   }
   hostLog(ctx.log, "info", "aexeo.preset_coverage", { status: result.ok ? "evaluated" : "error", documents: documents.length, assessed_documents: assessedDocuments, missing_assessments: missingDocuments, assessment_errors: errorDocuments, passed, failed, not_checked: notChecked, colliding_findings: collidingFindings, mapping_reports: mappingReports, mapping_eligible: mappingEligible, mapping_mapped: mappingMapped, mapping_unmapped: mappingUnmapped });
-  // Keep the existing counter's semantics, and separately account for body
-  // findings withheld because the corresponding document was incomplete or
-  // absent from this evaluation. These counters contain no routes or rule IDs.
-  const completeByRoute = new Map(documents.map((document) => [document.route, hasCompleteBody(document)]));
-  let withheld = 0, incompleteBodyWithheld = 0;
-  if (result.ok) for (const finding of result.findings) {
-    if (finding.aexeo_origin === "content_preset") continue;
-    if (!isLegacyCmsObservableFinding(finding)) withheld++;
-    else if (!isLegacyCmsObservableFinding(finding, completeByRoute.get(finding.path) ?? false)) incompleteBodyWithheld++;
-  }
   hostLog(ctx.log, "info", "aexeo.cms_finding_coverage", { status: result.ok ? "evaluated" : "error", rendered_findings_withheld: withheld, incomplete_body_findings_withheld: incompleteBodyWithheld });
 }
 
@@ -485,16 +497,9 @@ export async function handleAfterDelete(
   const { id, collection } = event;
   cancelSave(ctx.kv, collection, id);
   return withKvWrite(ctx.kv, async () => {
-    for (const entry of await ctx.kv.list<unknown>("document:")) {
-      const stored = toStoredDocument(entry.value);
-      if (
-        stored !== null &&
-        stored.meta.id === id &&
-        stored.meta.collection === collection
-      ) {
-        // oxlint-disable-next-line no-await-in-loop -- Finish each guarded deletion before mutating another record for this identity.
-        await deleteOwnedDocumentLocked(ctx.kv, entry.key, stored.document.route);
-      }
+    for (const { key, value } of await listOwnedDocuments(ctx.kv, collection, id)) {
+      // oxlint-disable-next-line no-await-in-loop -- Finish each guarded deletion before mutating another record for this identity.
+      await deleteOwnedDocumentLocked(ctx.kv, key, value.document.route);
     }
   });
 }
@@ -680,10 +685,8 @@ export async function handleAfterSaveConfigured(
   return withSaveTurn(ctx.kv, content, async current => {
     // Capture the prior identity before host calls: a later save or delete must
     // not be overwritten if adaptation fails while it is in progress.
-    const prior = (await readAllStoredDocuments(ctx.kv)).filter((stored) =>
-      stored.meta.id === event.content.id && stored.meta.collection === event.content.type,
-    );
-    if (prior.some(previous => isOlderRevision(content.updatedAt, previous.meta.updatedAt))) {
+    const prior = await listOwnedDocuments(ctx.kv, content.type, content.id);
+    if (prior.some(({ value }) => isOlderRevision(content.updatedAt, value.meta.updatedAt))) {
       hostLog(ctx.log, "info", "Aexeo afterSave skipped: a newer save exists");
       return;
     }
@@ -703,7 +706,7 @@ export async function handleAfterSaveConfigured(
       // No reliable route exists for a new item or an ambiguous prior identity.
       hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 });
       hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
-      const previous = prior.length === 1 ? prior[0] : undefined;
+      const previous = prior.length === 1 ? prior[0]?.value : undefined;
       if (previous !== undefined) await withKvWrite(ctx.kv, async () => {
         if (current()) await markAdaptationUnavailableLocked(ctx, content, previous);
       });
@@ -753,13 +756,15 @@ export async function handleAfterSaveConfigured(
 
       // Page-scoped findings replace this route's stored set; site-graph,
       // sitewide and template-scoped findings are left for the next Refresh.
-      const storedGraphFindings = (await readFindings(kv, document.route)).filter(
-        (finding) => isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
+      const previousFindings = await readFindings(kv, document.route);
+      const complete = hasCompleteBody(document);
+      const storedGraphFindings = previousFindings.filter(
+        (finding) => isSiteGraphFinding(finding) && isCmsObservableFinding(finding, complete),
       );
       const pageFindings = [
         ...result.findings.filter(
           (finding) =>
-            finding.scope === "page" && !isSiteGraphFinding(finding) && isCmsObservableFinding(finding, hasCompleteBody(document)),
+            finding.scope === "page" && !isSiteGraphFinding(finding) && isCmsObservableFinding(finding, complete),
         ).map((finding) => withCmsSourceLocation(finding, stored)),
         ...storedGraphFindings,
       ];
@@ -776,12 +781,14 @@ export async function handleAfterSaveConfigured(
             );
       // Another client can still change this namespace while reading graph findings.
       if (!current() || await isSuperseded(kv, stored)) return;
-      const cmsLocationCounts = { eligible: 0, mapped: 0 };
-      countCmsLocations(cmsLocationCounts, filtered);
-      recordCmsLocationCoverage(ctx, cmsLocationCounts);
-      const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
-      countCmsProjection(projectionCounts, document);
-      recordCmsProjectionCoverage(ctx, projectionCounts);
+      if (logsCoverage(ctx)) {
+        const cmsLocationCounts = { eligible: 0, mapped: 0 };
+        countCmsLocations(cmsLocationCounts, filtered);
+        recordCmsLocationCoverage(ctx, cmsLocationCounts);
+        const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
+        countCmsProjection(projectionCounts, document);
+        recordCmsProjectionCoverage(ctx, projectionCounts);
+      }
       await kv.set(findingsKey(document.route), {
         route: document.route,
         findings: filtered,
@@ -1194,11 +1201,17 @@ export async function evaluateAndPersistAll(
     for (const route of documentRoutes) {
       findingsByRoute.set(route, []);
     }
-    const completeByRoute = new Map(documents.map((document) => [document.route, hasCompleteBody(document)]));
-    const allBodiesComplete = documents.every(hasCompleteBody);
+    const completeByRoute = new Map<string, boolean>();
+    let allBodiesComplete = true;
+    for (const document of documents) {
+      const complete = hasCompleteBody(document);
+      completeByRoute.set(document.route, complete);
+      if (!complete) allBodiesComplete = false;
+    }
     // Compare after evaluation: saves, deletions, and creations can invalidate
     // every cross-document conclusion, even if their own page writes are guarded.
-    const changed = await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
+    // An incomplete inventory already withholds these findings and stale cleanup.
+    const changed = inventoryComplete && await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
     const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
     const globalCoverageComplete = coverageStatus === "complete";
     hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus });
@@ -1207,7 +1220,7 @@ export async function evaluateAndPersistAll(
       reason: coverageStatus,
       detail: coverageStatus === "changed_during_refresh" ? "Sitewide and cross-document checks are unavailable because content changed during refresh." : "Sitewide and cross-document checks are unavailable because the CMS input is incomplete.",
     };
-    if (changed && inventoryComplete) {
+    if (changed) {
       summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
     } else if (!allBodiesComplete && inventoryComplete) {
       summary.errors.push("Sitewide checks unavailable: one or more document bodies are incomplete.");
@@ -1238,6 +1251,7 @@ export async function evaluateAndPersistAll(
     //    collection/status selectors on those rules are no-ops, by
     //    design (sitewide findings are inherently cross-document).
     let totalAfterSuppression = 0;
+    const logCoverage = logsCoverage(ctx);
     const cmsLocationCounts = { eligible: 0, mapped: 0 };
     const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
     for (const [route, findings] of findingsByRoute) {
@@ -1260,8 +1274,10 @@ export async function evaluateAndPersistAll(
         suppressionFilter === undefined
           ? findings
           : suppressionFilter.apply(context, findings);
-      countCmsLocations(cmsLocationCounts, filtered);
-      if (stored) countCmsProjection(projectionCounts, stored.document);
+      if (logCoverage) {
+        countCmsLocations(cmsLocationCounts, filtered);
+        if (stored) countCmsProjection(projectionCounts, stored.document);
+      }
       // oxlint-disable-next-line no-await-in-loop -- Commit the checked findings before counting them or checking another owner.
       await kv.set(findingsKey(route), {
         route, findings: filtered,
@@ -1275,8 +1291,10 @@ export async function evaluateAndPersistAll(
       summary.routesUpdated += 1;
       totalAfterSuppression += filtered.length;
     }
-    recordCmsLocationCoverage(ctx, cmsLocationCounts);
-    recordCmsProjectionCoverage(ctx, projectionCounts);
+    if (logCoverage) {
+      recordCmsLocationCoverage(ctx, cmsLocationCounts);
+      recordCmsProjectionCoverage(ctx, projectionCounts);
+    }
     summary.totalFindings = totalAfterSuppression;
     if (inventoryComplete && !changed) {
       await removeStaleDocumentsLocked(ctx, scannedCollections, documentRoutes, initialByRoute, collisionsAtStart);
@@ -1356,16 +1374,9 @@ type SaveOutcome =
 // Recheck revisions after adaptation, before evaluating any claim on a route.
 async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): Promise<SaveOutcome> {
   const route = stored.document.route;
-  const sameEntry = (await ctx.kv.list<unknown>("document:")).flatMap((entry) => {
-    const previous = toStoredDocument(entry.value);
-    return previous !== null &&
-      previous.meta.id === stored.meta.id &&
-      previous.meta.collection === stored.meta.collection
-      ? [{ key: entry.key, previous }]
-      : [];
-  });
+  const sameEntry = await listOwnedDocuments(ctx.kv, stored.meta.collection, stored.meta.id);
   if (
-    sameEntry.some(({ previous }) =>
+    sameEntry.some(({ value: previous }) =>
       isOlderRevision(stored.meta.updatedAt, previous.meta.updatedAt),
     )
   ) {
@@ -1376,7 +1387,7 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
     const owners = existing ? [existing.meta.collection, stored.meta.collection] : [stored.meta.collection];
     return { status: "collision", existing, owners };
   }
-  for (const { key, previous } of sameEntry) {
+  for (const { key, value: previous } of sameEntry) {
     if (previous.document.route === route) continue;
     // oxlint-disable-next-line no-await-in-loop -- Finish each guarded removal of the old identity before claiming its new route.
     await deleteOwnedDocumentLocked(ctx.kv, key, previous.document.route);
