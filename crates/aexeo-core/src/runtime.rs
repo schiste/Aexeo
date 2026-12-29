@@ -2221,10 +2221,17 @@ fn materialize_runtime_site(
         );
     }
 
-    let (optional_fetch_us, optional_artifact_warnings) =
-        snapshot.capture_optional_artifacts(planner.normalized_base(), &http, planner.robots());
-    performance.record(Phase::OptionalArtifactFetch, optional_fetch_us);
-    crawl_findings.extend(optional_artifact_warnings);
+    // All post-crawl requests use the same HTTP budget, including after a
+    // browser crawl. With a configured delay, keep the old serial schedule.
+    let workers = artifact_probe::artifact_workers(runtime.max_workers, config.crawl_delay_ms);
+    let downloads = snapshot.capture_optional_artifacts(
+        planner.normalized_base(),
+        &http,
+        planner.robots(),
+        workers,
+    );
+    performance.record(Phase::OptionalArtifactFetch, downloads.optional_fetch_us);
+    crawl_findings.extend(downloads.warnings);
     // Probe well-known machine-readable artifact paths (manifest-
     // listed + canonical fallbacks). The crawler skipped non-HTML
     // responses, so without this step facts.json / llms-full.txt /
@@ -2235,6 +2242,8 @@ fn materialize_runtime_site(
             planner.normalized_base(),
             &http,
             planner.robots(),
+            workers,
+            downloads.manifest,
         );
     crawl_findings.extend(artifact_probe_findings);
     let snapshot_started_at = Instant::now();

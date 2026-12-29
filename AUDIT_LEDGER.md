@@ -981,3 +981,7 @@ Preserved cumulative byte limits and serial provider calls. Extended the real wo
 ### Phase C · CMS refresh
 
 Four ordered row workers with two reads each share URL promises for one page. A 100 + 1 row test measured eight host calls in flight, one shared resolution per page and no leaked slots on rejection. Three routes use point reads, 35 use one fresh value-bearing prefix read instead of 35 preflight calls. Reviewed both hosts, ordered errors, draft snapshots and unchanged final per-owner checks. Both typechecks, 148 focused tests and scoped gates passed.
+
+### Phase C · Optional HTTP artifacts
+
+One bounded pool now fetches llms.txt, sitemap and manifest. HEAD probes share exact trimmed targets only after robots checks. Delay mode stays serial. Tests observed three concurrent GETs and 60 unique HEADs under the 64-candidate cap with aliases and denials. Reviewed refusal order, fallback paths, timing and worker creation failure. All 139 combined runtime tests, Clippy, quality and I/O checks passed.

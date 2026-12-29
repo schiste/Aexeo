@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use super::artifact_probe::{PER_PROBE_TIMEOUT, fetch_ordered};
 use super::fetcher::fetch_error_summary;
 use super::graph::response_report_path;
-use super::http::HttpFetcher;
+use super::http::{FetchResult, HttpFetcher};
 use super::robots::RobotsPolicy;
 use crate::site::{
     CrawlMeta, DeploymentModel, Site, SiteArtifacts, SiteBuildInput, build_page_from_source,
@@ -49,6 +50,13 @@ pub(crate) struct RuntimeSnapshotBuilder {
     sitemap_text: Option<String>,
     failed_responses: Vec<aexeo_contracts::CrawlResponseProvenance>,
     robots_skipped_urls: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct ArtifactDownloads {
+    pub optional_fetch_us: u64,
+    pub warnings: Vec<Finding>,
+    pub manifest: Option<(String, Result<FetchResult>)>,
 }
 
 impl RuntimeSnapshotBuilder {
@@ -127,23 +135,43 @@ impl RuntimeSnapshotBuilder {
 
     /// Fetch the optional site artifacts. They are optional: one that cannot be
     /// fetched is reported as a warning and must not discard the finished crawl.
-    pub(crate) fn capture_optional_artifacts(
+    pub(super) fn capture_optional_artifacts(
         &mut self,
         base_url: &str,
         http: &HttpFetcher,
         robots: &RobotsPolicy,
-    ) -> (u64, Vec<Finding>) {
+        workers: usize,
+    ) -> ArtifactDownloads {
         let started_at = Instant::now();
-        let mut warnings = Vec::new();
-        for artifact in ["llms.txt", "sitemap.xml"] {
-            let artifact_url = format!("{}{}", base_url, artifact);
-            if !robots.allows_url(&artifact_url) {
+        let requests: Vec<_> = ["llms.txt", "sitemap.xml", "manifest.json"]
+            .into_iter()
+            .map(|name| (name, format!("{base_url}{name}")))
+            .filter(|(_, url)| robots.allows_url(url))
+            .collect();
+        let mut downloads = ArtifactDownloads {
+            optional_fetch_us: started_at.elapsed().as_micros() as u64,
+            ..Default::default()
+        };
+        let results = fetch_ordered(&requests, workers, |(name, url)| {
+            let response = if *name == "manifest.json" {
+                http.fetch_with_timeout(url, PER_PROBE_TIMEOUT)
+            } else {
+                http.fetch(url)
+            };
+            (response, started_at.elapsed().as_micros() as u64)
+        });
+        for ((artifact, url), (response, elapsed_us)) in requests.into_iter().zip(results) {
+            if artifact == "manifest.json" {
+                downloads.manifest = Some((url, response));
                 continue;
             }
-            let fetched = match http.fetch(&artifact_url) {
+            // Count wall time through the last snapshot GET, excluding
+            // any additional wait for discovery's manifest.
+            downloads.optional_fetch_us = downloads.optional_fetch_us.max(elapsed_us);
+            let fetched = match response {
                 Ok(fetched) => fetched,
                 Err(error) => {
-                    warnings.push(Finding {
+                    downloads.warnings.push(Finding {
                         rule_id: "CRW002".to_string(),
                         message: format!("could not fetch {artifact}: {}", fetch_error_summary(&error)),
                         path: format!("crawl/{artifact}"),
@@ -172,7 +200,7 @@ impl RuntimeSnapshotBuilder {
                 _ => {}
             }
         }
-        (started_at.elapsed().as_micros() as u64, warnings)
+        downloads
     }
 
     pub(crate) fn finalize(
@@ -366,7 +394,103 @@ fn relative_html_path(route: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{RuntimeSnapshotBuilder, RuntimeSnapshotState};
+    use crate::config::Config;
+    use crate::runtime::artifact_probe::probe_well_known_artifacts;
+    use crate::runtime::egress::CrawlEgress;
+    use crate::runtime::http::HttpFetcher;
+    use crate::runtime::robots::RobotsPolicy;
     use crate::site::DeploymentModel;
+
+    #[test]
+    fn optional_gets_and_manifest_are_in_flight_together() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let http =
+            HttpFetcher::new(&Config::default().runtime(), &CrawlEgress::new(&base, true)).unwrap();
+        let server = thread::spawn(move || {
+            // No response until all three GETs have arrived. Bound the
+            // fixture lifetime even if a regression omits a request.
+            listener.set_nonblocking(true).unwrap();
+            let mut pending = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while pending.len() < 3 {
+                assert!(Instant::now() < deadline, "missing concurrent GET");
+                let stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(e) => panic!("accept: {e}"),
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                let line = lines.next().unwrap().unwrap();
+                assert!(line.starts_with("GET /"));
+                while !lines.next().unwrap().unwrap().is_empty() {}
+                let body = line.split_whitespace().nth(1).unwrap().to_owned();
+                pending.push((stream, body));
+            }
+            for (mut stream, body) in pending {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let mut builder = RuntimeSnapshotBuilder::new();
+        let downloads =
+            builder.capture_optional_artifacts(&base, &http, &RobotsPolicy::default(), 3);
+        server.join().unwrap();
+        assert!(downloads.warnings.is_empty());
+        assert_eq!(builder.llms_text.as_deref(), Some("/llms.txt"));
+        assert_eq!(builder.sitemap_text.as_deref(), Some("/sitemap.xml"));
+        let (_, manifest) = downloads.manifest.unwrap();
+        assert_eq!(manifest.unwrap().body.as_deref(), Some("/manifest.json"));
+    }
+
+    #[test]
+    fn robots_precedes_downloads_and_policy_warnings_stay_in_order() {
+        let base = "http://127.0.0.1/";
+        let egress = CrawlEgress::new("https://example.test/", false);
+        let http = HttpFetcher::new(&Config::default().runtime(), &egress).unwrap();
+        let mut builder = RuntimeSnapshotBuilder::new();
+        let denied = builder.capture_optional_artifacts(base, &http, &RobotsPolicy::DenyAll, 3);
+        assert!(denied.warnings.is_empty());
+        assert!(denied.manifest.is_none());
+
+        let robots = RobotsPolicy::default();
+        let downloads = builder.capture_optional_artifacts(base, &http, &robots, 3);
+        let warnings: Vec<_> = downloads
+            .warnings
+            .iter()
+            .map(|f| (f.rule_id.as_str(), f.path.as_str()))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                ("CRW002", "crawl/llms.txt"),
+                ("CRW002", "crawl/sitemap.xml")
+            ]
+        );
+        let (paths, refused) =
+            probe_well_known_artifacts(base, &http, &robots, 3, downloads.manifest);
+        assert!(paths.is_empty());
+        assert_eq!(refused.len(), 7);
+        assert!(refused.iter().all(|f| f.rule_id == "CRW001"));
+        assert!(refused[0].message.contains("/manifest.json"));
+        assert!(refused[1].message.contains("/facts.json"));
+    }
 
     #[test]
     fn snapshot_builder_rewrites_runtime_paths() {
