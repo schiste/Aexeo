@@ -277,13 +277,20 @@ describe("external gate service binding", () => {
     try {
       await harness.listen();
       const worker = harness.getWorker("aexeo-test");
-      const request = { documents: [{ route: "/page", title: "Page", body: [{ children: [{ _type: "span", text: "Short draft" }] }] }], collections: ["pages"] };
+      const request = {
+        documents: ["/page", "/second"].map(route => ({
+          route, title: "Page", body: [{ children: [{ _type: "span", text: "Short draft" }] }],
+        })),
+        collections: ["pages", "pages"],
+      };
       const legacy = await post(worker, JSON.stringify(request));
       await assertJsonError(legacy, 500, /^evaluation failed$/);
       const modern = await post(worker, JSON.stringify({ ...request, responseFormat: 2 }));
       assert.equal(modern.status, 200, await modern.clone().text());
       const payload = await modern.json();
       assert.ok(payload.findings.some((finding) => finding.rule_id === "words"));
+      assert.deepEqual(Object.keys(payload.assessments), ["/page", "/second"]);
+      assert.deepEqual(payload.assessments["/second"].gates, payload.assessments["/page"].gates);
       assert.deepEqual(payload.assessments["/page"].gates.find((gate) => gate.gate_id === "external"), {
         gate_id: "external", status: "not_checked", blocking: true, scope: "document", required_capability: "extension", reason: "external gate provider failed",
       });

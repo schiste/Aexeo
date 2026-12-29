@@ -973,3 +973,7 @@ Refresh now starts four mapping reads together. The test measured one in flight 
 ### Phase C · Provider order and inventory
 
 Isolated the per-document capability chain. A new failure test verifies the next private draft stays unevaluated. Kept cursor reads, bounded URL and classification pools, and fragment callbacks ordered with local reasons. Reviewed excluded documents, redacted failure details and selection telemetry. All 69 focused tests, typechecks and focused loop and typed lint passed.
+
+### Phase C · Worker streams and external gates
+
+Preserved cumulative byte limits and serial provider calls. Extended the real workerd failure case to two drafts. Legacy clients receive a sanitized error. V2 clients keep both local assessments in input order. Typecheck, lint, 47 Worker tests and the configured plugin test passed. Reviewed stream cancellation and failure reporting.

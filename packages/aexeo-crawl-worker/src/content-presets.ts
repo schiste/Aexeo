@@ -140,6 +140,7 @@ export async function contentPresetFindings(
         let status = "error";
         try {
           if (!project) throw new Error("content gate projection is unavailable");
+          // oxlint-disable-next-line no-await-in-loop -- A legacy provider failure must prevent sending any later private draft.
           const extensionsJson = await providerResults(env.CONTENT_GATE_PROVIDER, parseJson(project(documentJson, evidenceJson)), name, collection);
           report = checkedReport(parseJson(evaluate(documentJson, name, sourcesJson, evidenceJson, extensionsJson)));
           status = "success";

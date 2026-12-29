@@ -100,6 +100,7 @@ async function readBody(request: Request): Promise<string | null> {
   const reader = request.body.getReader();
   try {
     for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- Apply the request size limit before pulling the next stream chunk.
       const { done, value } = await reader.read();
       if (done) {
         return text + decoder.decode();
