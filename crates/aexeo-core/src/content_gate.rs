@@ -1621,38 +1621,44 @@ pub fn heading_hierarchy_indices(
 
 pub fn heading_finding_indices(gate: &ContentGate, headings: &[String]) -> Option<Vec<usize>> {
     match gate {
-        ContentGate::HeadingLength { max_chars, .. } => Some(
-            headings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, heading)| {
-                    (heading.trim().chars().count() > *max_chars).then_some(index)
-                })
-                .collect(),
-        ),
+        ContentGate::HeadingLength { max_chars, .. } => {
+            Some(long_heading_indices(headings, *max_chars))
+        }
         ContentGate::DuplicateHeadings { case_sensitive, .. } => {
-            let mut seen = std::collections::HashSet::new();
-            Some(
-                headings
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, heading)| {
-                        let trimmed = heading.trim();
-                        if trimmed.is_empty() {
-                            return None;
-                        }
-                        let key = if *case_sensitive {
-                            trimmed.to_owned()
-                        } else {
-                            trimmed.to_lowercase()
-                        };
-                        (!seen.insert(key)).then_some(index)
-                    })
-                    .collect(),
-            )
+            Some(duplicate_heading_indices(headings, *case_sensitive))
         }
         _ => None,
     }
+}
+
+fn long_heading_indices(headings: &[String], max_chars: usize) -> Vec<usize> {
+    headings
+        .iter()
+        .enumerate()
+        .filter_map(|(index, heading)| {
+            (heading.trim().chars().count() > max_chars).then_some(index)
+        })
+        .collect()
+}
+
+fn duplicate_heading_indices(headings: &[String], case_sensitive: bool) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    headings
+        .iter()
+        .enumerate()
+        .filter_map(|(index, heading)| {
+            let trimmed = heading.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let key = if case_sensitive {
+                trimmed.to_owned()
+            } else {
+                trimmed.to_lowercase()
+            };
+            (!seen.insert(key)).then_some(index)
+        })
+        .collect()
 }
 
 // URL parsers may repair backslashes or preserve malformed percent escapes.
@@ -4016,13 +4022,19 @@ impl ContentPreset {
                                         uncertain += 1;
                                         return;
                                     }
-                                    lengths.push_back(segment.split_whitespace().count());
+                                    let words = segment.split_whitespace().count();
+                                    lengths.push_back(words);
                                     if lengths.len() > *run_length {
                                         lengths.pop_front();
                                     }
                                     if lengths.len() == *run_length {
-                                        let min = lengths.iter().copied().min().unwrap_or(0);
-                                        let max = lengths.iter().copied().max().unwrap_or(0);
+                                        // The newest nonempty sentence always belongs to the window.
+                                        let (min, max) = lengths.iter().fold(
+                                            (words, words),
+                                            |(min, max), &length| {
+                                                (min.min(length), max.max(length))
+                                            },
+                                        );
                                         pairs_assessed += 1;
                                         let similar = match (
                                             range_min_words,
@@ -4031,9 +4043,8 @@ impl ContentPreset {
                                         ) {
                                             (Some(lo), Some(hi), _) => min >= *lo && max <= *hi,
                                             (_, _, Some(percent)) => {
-                                                max > 0
-                                                    && ((max - min) as u128) * 100
-                                                        < (*percent as u128) * (max as u128)
+                                                ((max - min) as u128) * 100
+                                                    < (*percent as u128) * (max as u128)
                                             }
                                             _ => max - min <= *tolerance_words,
                                         };
@@ -5062,8 +5073,7 @@ impl ContentPreset {
                     measurements.insert("max_chars".into(), *max_chars);
                     match &input.headings {
                         Some(headings) => {
-                            let indices =
-                                heading_finding_indices(gate, headings).unwrap_or_default();
+                            let indices = long_heading_indices(headings, *max_chars);
                             measurements.insert("heading_count".into(), headings.len());
                             measurements.insert(
                                 "longest_heading_chars".into(),
@@ -5089,9 +5099,9 @@ impl ContentPreset {
                         None => reason = Some("headings are unavailable from this adapter".into()),
                     }
                 }
-                ContentGate::DuplicateHeadings { .. } => match &input.headings {
+                ContentGate::DuplicateHeadings { case_sensitive, .. } => match &input.headings {
                     Some(headings) => {
-                        let indices = heading_finding_indices(gate, headings).unwrap_or_default();
+                        let indices = duplicate_heading_indices(headings, *case_sensitive);
                         measurements.insert("heading_count".into(), headings.len());
                         measurements.insert("duplicate_headings".into(), indices.len());
                         for index in indices {
@@ -7439,6 +7449,26 @@ field = "slug"
     }
 
     #[test]
+    fn heading_indices_distinguish_unsupported_gates_from_empty_results() {
+        let preset = ContentPreset::from_toml(
+            "version=1\nname='headings'\n[[gates]]\nid='length'\nkind='heading_length'\nmax_chars=3\n\
+             [[gates]]\nid='unique'\nkind='duplicate_headings'\ncase_sensitive=false\n\
+             [[gates]]\nid='other'\nkind='forbidden_terms'\nterms=['word']\n",
+        ).unwrap();
+        let headings = vec!["One".into(), " one ".into(), "Long".into()];
+        assert_eq!(
+            heading_finding_indices(&preset.gates[0], &headings),
+            Some(vec![2])
+        );
+        assert_eq!(
+            heading_finding_indices(&preset.gates[1], &headings),
+            Some(vec![1])
+        );
+        assert_eq!(heading_finding_indices(&preset.gates[1], &[]), Some(vec![]));
+        assert_eq!(heading_finding_indices(&preset.gates[2], &headings), None);
+    }
+
+    #[test]
     fn heading_length_counts_unicode_scalars_and_requires_headings() {
         let preset = ContentPreset::from_toml("version=1\nname='headings'\n[[gates]]\nid='length'\nkind='heading_length'\nmax_chars=3\nblocking=false\n").unwrap();
         let input = ContentInput {
@@ -9437,6 +9467,13 @@ terms = ["bad"]
             .unwrap();
         assert_eq!(report.gates[0].status, GateStatus::Failed);
         assert!(!report.gates[0].blocking);
+        assert_eq!(report.gates[0].measurements["similar_runs"], 1);
+        // A long sentence only affects windows that still contain it.
+        context.paragraphs.as_mut().unwrap()[0].text =
+            "One two three four five. Six seven. Eight nine. Ten eleven.".into();
+        let report = preset
+            .evaluate_with_context(&input, None, None, Some(&context))
+            .unwrap();
         assert_eq!(report.gates[0].measurements["similar_runs"], 1);
         context.paragraphs.as_mut().unwrap()[0].text = "你好世界。".into();
         assert_eq!(

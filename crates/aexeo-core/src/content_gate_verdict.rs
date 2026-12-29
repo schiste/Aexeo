@@ -3579,10 +3579,11 @@ fn evaluate_change_internal<P: ConfinedContentFiles>(
             paragraph_list_items.as_deref(),
             literal_projection.as_deref(),
         )?;
-        let identity_projection = entry.media_type != crate::content_adapter::MEDIA_TYPE
-            && input.text.as_deref().is_some()
-            && input.text.as_deref() == input.source_text.as_deref();
-        let html_map = if entry.media_type == "text/html" && !identity_projection {
+        let identity_text = input.text.as_deref().filter(|text| {
+            entry.media_type != crate::content_adapter::MEDIA_TYPE
+                && input.source_text.as_deref() == Some(*text)
+        });
+        let html_map = if entry.media_type == "text/html" && identity_text.is_none() {
             input
                 .source_text
                 .as_deref()
@@ -3595,16 +3596,17 @@ fn evaluate_change_internal<P: ConfinedContentFiles>(
         } else {
             None
         };
-        let needs_plain_index = identity_projection
-            && item_preset
-                .gates
-                .iter()
-                .zip(&report.gates)
-                .any(|(definition, gate)| {
-                    prose_gate_has_positions(definition) && !gate.findings.is_empty()
-                });
-        let plain_index = needs_plain_index
-            .then(|| crate::text_index::LineIndex::new(input.text.as_deref().unwrap_or_default()));
+        let plain_projection = identity_text
+            .filter(|_| {
+                item_preset
+                    .gates
+                    .iter()
+                    .zip(&report.gates)
+                    .any(|(definition, gate)| {
+                        prose_gate_has_positions(definition) && !gate.findings.is_empty()
+                    })
+            })
+            .map(|text| (text, crate::text_index::LineIndex::new(text)));
         let native_coverage_index = if let (Some(capture), Some(source_sha256)) =
             (native_capture.as_deref_mut(), native_source_digest)
         {
@@ -3694,11 +3696,9 @@ fn evaluate_change_internal<P: ConfinedContentFiles>(
                             )
                         })
                         .or_else(|| {
+                            let (text, index) = plain_projection.as_ref()?;
                             crate::plain_text_adapter::gate_source_positions(
-                                plain_index.as_ref()?,
-                                input.text.as_deref()?,
-                                definition,
-                                &gate,
+                                index, text, definition, &gate,
                             )
                         })
                 });

@@ -418,3 +418,7 @@ Carry validated severity and layers into the route, badges and pillar view. Keep
 ### Phase C · Projected content and telemetry
 
 Validate custom field kinds at the host boundary, including the heading range and nested row constraints. Track mapped spans as they are found. Keep optional legacy marks. Use checked measurement values directly and preserve absent coverage for incomplete triples. Reviewed row order, recursion bounds, source path identity and omission behavior. Typed gate, regular lint, both compiler checks and 239 tests across both display and content batches passed.
+
+### Phase C · Content gate invariants
+
+Use total private helpers for known heading checks and retain the optional public dispatcher. Seed the sliding window from the current nonempty sentence. Pair a verified identity projection with its lazily created text index. Checked absent and mismatched text, HTML mapping and heading order. All 1,986 workspace tests, rustfmt, both Clippy checks, both WASM builds and eight smoke tests passed.
