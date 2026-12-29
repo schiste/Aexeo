@@ -627,3 +627,7 @@ Server errors use HTTP status only. Partial refresh retains its payload with a w
 ### Phase C · Admin pages
 
 All seven registry routes now have a retryable React error boundary. Diagnostic output uses only a fixed event and area. Verified retry and rendering with lifecycle and component tree tests, 42 checks passing. Reviewed the exact registry keys, both typechecks and unchanged declarations.
+
+### Phase C · Independent panels
+
+Isolated manifest, presence and reviews from sibling panels. A failing isolation case now passes along with 30 other checks. Both typechecks, budgets and declarations passed. Reviewed component boundaries in tests without browser rendering.
