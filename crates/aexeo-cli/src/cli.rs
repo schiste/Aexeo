@@ -1,6 +1,12 @@
+mod shared_args;
+
 use aexeo_core::intelligence::presence::{DEFAULT_WIKIPEDIA_LANGUAGE, is_wikipedia_language};
 use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, Command, value_parser};
+use shared_args::{
+    checkpoint_args, crawl_scope_args, engine, indexnow_batch_args, max_pages, progress,
+    retry_budget, seed, snapshot_args,
+};
 
 pub fn build_cli() -> Command {
     Command::new("aexeo-cli")
@@ -226,94 +232,22 @@ pub fn build_cli() -> Command {
             Command::new("crawl")
                 .about("Run runtime checks against a served website")
                 .arg(Arg::new("url").required(true))
-                .arg(
-                    Arg::new("seed")
-                        .long("seed")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
+                .arg(seed())
                 .arg(Arg::new("seed-file").long("seed-file").num_args(1).help("Seed every page URL on the target's origin from a link inventory JSON file and record a crawl attestation in the audit artifact"))
                 .arg(Arg::new("release-header").long("release-header").num_args(1).help("Record each HTML page's release marker from this response header and attest it in the audit artifact; takes precedence over --release-meta"))
                 .arg(Arg::new("release-meta").long("release-meta").num_args(1).help("Record each HTML page's release marker from the content of <meta name=NAME> and attest it in the audit artifact"))
-                .arg(
-                    Arg::new("include-pattern")
-                        .long("include-pattern")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
-                .arg(
-                    Arg::new("exclude-pattern")
-                        .long("exclude-pattern")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
-                .arg(
-                    Arg::new("no-sitemap-seed")
-                        .long("no-sitemap-seed")
-                        .action(ArgAction::SetTrue),
-                )
-                .arg(
-                    Arg::new("ignore-robots")
-                        .long("ignore-robots")
-                        .action(ArgAction::SetTrue)
-                        .help("Crawl URLs that robots.txt disallows; only for auditing a site you own"),
-                )
-                .arg(
-                    Arg::new("max-pages")
-                        .long("max-pages")
-                        .value_parser(value_parser!(usize))
-                        .default_value("200"),
-                )
+                .args(crawl_scope_args())
+                .arg(max_pages("200"))
                 .arg(Arg::new("link-graph-output").long("link-graph-output").num_args(1).help("Write an observational link graph report to this JSON file"))
                 .arg(Arg::new("link-graph-context").long("link-graph-context").requires("link-graph-output").num_args(1).help("Compare the link graph report with this audit link context file instead of the --seed-file inventory"))
                 .arg(Arg::new("link-graph-summary").long("link-graph-summary").requires("link-graph-output").action(ArgAction::SetTrue).help("Include an observational link graph coverage summary in the crawl output"))
                 .arg(Arg::new("link-graph-source-locations").long("link-graph-source-locations").requires("link-graph-output").action(ArgAction::SetTrue).help("Map link positions in the observed HTML when unambiguous (additional parsing)"))
                 .arg(Arg::new("link-graph-compact").long("link-graph-compact").action(ArgAction::SetTrue).requires("link-graph-output").help("Write compact link graph JSON without omitting evidence"))
                 .arg(Arg::new("link-graph-telemetry").long("link-graph-telemetry").requires("link-graph-output").action(ArgAction::SetTrue).help("Emit aggregate link graph timing and counts to stderr"))
-                .arg(Arg::new("checkpoint").long("checkpoint").num_args(1))
-                .arg(Arg::new("resume").long("resume").num_args(1))
-                .arg(
-                    Arg::new("checkpoint-every")
-                        .long("checkpoint-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("25"),
-                )
-                .arg(
-                    Arg::new("artifact-every")
-                        .long("artifact-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("25"),
-                )
-                .arg(
-                    Arg::new("artifact-min-interval-ms")
-                        .long("artifact-min-interval-ms")
-                        .value_parser(value_parser!(u64))
-                        .default_value("15000"),
-                )
-                .arg(
-                    Arg::new("partial-audit-every")
-                        .long("partial-audit-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("100"),
-                )
-                .arg(
-                    Arg::new("partial-audit-min-interval-ms")
-                        .long("partial-audit-min-interval-ms")
-                        .value_parser(value_parser!(u64))
-                        .default_value("60000"),
-                )
-                .arg(
-                    Arg::new("retry-budget")
-                        .long("retry-budget")
-                        .value_parser(value_parser!(usize))
-                        .default_value("2"),
-                )
-                .arg(
-                    Arg::new("progress")
-                        .long("progress")
-                        .value_parser(["plain", "json", "off"])
-                        .default_value("plain"),
-                )
+                .args(checkpoint_args())
+                .args(snapshot_args())
+                .arg(retry_budget())
+                .arg(progress())
                 .arg(Arg::new("config").long("config").num_args(1))
                 .arg(
                     Arg::new("perf-budget")
@@ -327,11 +261,7 @@ pub fn build_cli() -> Command {
                         .long("regressions-only")
                         .action(ArgAction::SetTrue),
                 )
-                .arg(
-                    Arg::new("engine")
-                        .long("engine")
-                        .value_parser(["auto", "http", "playwright"]),
-                )
+                .arg(engine())
                 .arg(
                     Arg::new("format")
                         .long("format")
@@ -657,42 +587,12 @@ pub fn build_cli() -> Command {
                 .subcommand(
                     Command::new("plan")
                         .about("Dry-run an IndexNow payload and validate submit readiness")
-                        .arg(Arg::new("endpoint").required(true))
-                        .arg(Arg::new("site_url").required(true))
-                        .arg(Arg::new("key").required(true))
-                        .arg(Arg::new("path").long("path").num_args(1))
-                        .arg(
-                            Arg::new("url")
-                                .required(true)
-                                .num_args(1..)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("format")
-                                .long("format")
-                                .value_parser(["text", "json"])
-                                .default_value("text"),
-                        ),
+                        .args(indexnow_batch_args()),
                 )
                 .subcommand(
                     Command::new("submit")
                         .about("Submit changed URLs to an IndexNow endpoint")
-                        .arg(Arg::new("endpoint").required(true))
-                        .arg(Arg::new("site_url").required(true))
-                        .arg(Arg::new("key").required(true))
-                        .arg(Arg::new("path").long("path").num_args(1))
-                        .arg(
-                            Arg::new("url")
-                                .required(true)
-                                .num_args(1..)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("format")
-                                .long("format")
-                                .value_parser(["text", "json"])
-                                .default_value("text"),
-                        ),
+                        .args(indexnow_batch_args()),
                 )
                 .subcommand(
                     Command::new("ledger")
@@ -863,35 +763,8 @@ pub fn build_cli() -> Command {
             Command::new("verify")
                 .about("Run post-deploy verification and compare to a baseline")
                 .arg(Arg::new("url").required(true))
-                .arg(
-                    Arg::new("seed")
-                        .long("seed")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
-                .arg(
-                    Arg::new("include-pattern")
-                        .long("include-pattern")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
-                .arg(
-                    Arg::new("exclude-pattern")
-                        .long("exclude-pattern")
-                        .num_args(1)
-                        .action(ArgAction::Append),
-                )
-                .arg(
-                    Arg::new("no-sitemap-seed")
-                        .long("no-sitemap-seed")
-                        .action(ArgAction::SetTrue),
-                )
-                .arg(
-                    Arg::new("ignore-robots")
-                        .long("ignore-robots")
-                        .action(ArgAction::SetTrue)
-                        .help("Crawl URLs that robots.txt disallows; only for auditing a site you own"),
-                )
+                .arg(seed())
+                .args(crawl_scope_args())
                 .arg(Arg::new("config").long("config").num_args(1))
                 .arg(Arg::new("baseline").long("baseline").num_args(1))
                 .arg(
@@ -899,61 +772,12 @@ pub fn build_cli() -> Command {
                         .long("allow-partial-baseline")
                         .action(ArgAction::SetTrue),
                 )
-                .arg(
-                    Arg::new("max-pages")
-                        .long("max-pages")
-                        .value_parser(value_parser!(usize))
-                        .default_value("200"),
-                )
-                .arg(Arg::new("checkpoint").long("checkpoint").num_args(1))
-                .arg(Arg::new("resume").long("resume").num_args(1))
-                .arg(
-                    Arg::new("checkpoint-every")
-                        .long("checkpoint-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("25"),
-                )
-                .arg(
-                    Arg::new("artifact-every")
-                        .long("artifact-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("25"),
-                )
-                .arg(
-                    Arg::new("artifact-min-interval-ms")
-                        .long("artifact-min-interval-ms")
-                        .value_parser(value_parser!(u64))
-                        .default_value("15000"),
-                )
-                .arg(
-                    Arg::new("partial-audit-every")
-                        .long("partial-audit-every")
-                        .value_parser(value_parser!(usize))
-                        .default_value("100"),
-                )
-                .arg(
-                    Arg::new("partial-audit-min-interval-ms")
-                        .long("partial-audit-min-interval-ms")
-                        .value_parser(value_parser!(u64))
-                        .default_value("60000"),
-                )
-                .arg(
-                    Arg::new("retry-budget")
-                        .long("retry-budget")
-                        .value_parser(value_parser!(usize))
-                        .default_value("2"),
-                )
-                .arg(
-                    Arg::new("progress")
-                        .long("progress")
-                        .value_parser(["plain", "json", "off"])
-                        .default_value("plain"),
-                )
-                .arg(
-                    Arg::new("engine")
-                        .long("engine")
-                        .value_parser(["auto", "http", "playwright"]),
-                )
+                .arg(max_pages("200"))
+                .args(checkpoint_args())
+                .args(snapshot_args())
+                .arg(retry_budget())
+                .arg(progress())
+                .arg(engine())
                 .arg(
                     Arg::new("format")
                         .long("format")
@@ -968,35 +792,8 @@ pub fn build_cli() -> Command {
                     Command::new("runtime")
                         .about("Profile runtime crawl phases and rule-group costs")
                         .arg(Arg::new("url").required(true))
-                        .arg(
-                            Arg::new("seed")
-                                .long("seed")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("include-pattern")
-                                .long("include-pattern")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("exclude-pattern")
-                                .long("exclude-pattern")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("no-sitemap-seed")
-                                .long("no-sitemap-seed")
-                                .action(ArgAction::SetTrue),
-                        )
-                        .arg(
-                            Arg::new("ignore-robots")
-                                .long("ignore-robots")
-                                .action(ArgAction::SetTrue)
-                                .help("Crawl URLs that robots.txt disallows; only for auditing a site you own"),
-                        )
+                        .arg(seed())
+                        .args(crawl_scope_args())
                         .arg(Arg::new("config").long("config").num_args(1))
                         .arg(
                             Arg::new("perf-budget")
@@ -1004,47 +801,10 @@ pub fn build_cli() -> Command {
                                 .num_args(1)
                                 .help("Fail the profile command when a JSON performance budget is exceeded"),
                         )
-                        .arg(
-                            Arg::new("max-pages")
-                                .long("max-pages")
-                                .value_parser(value_parser!(usize))
-                                .default_value("20"),
-                        )
-                        .arg(
-                            Arg::new("artifact-every")
-                                .long("artifact-every")
-                                .value_parser(value_parser!(usize))
-                                .default_value("25"),
-                        )
-                        .arg(
-                            Arg::new("artifact-min-interval-ms")
-                                .long("artifact-min-interval-ms")
-                                .value_parser(value_parser!(u64))
-                                .default_value("15000"),
-                        )
-                        .arg(
-                            Arg::new("partial-audit-every")
-                                .long("partial-audit-every")
-                                .value_parser(value_parser!(usize))
-                                .default_value("100"),
-                        )
-                        .arg(
-                            Arg::new("partial-audit-min-interval-ms")
-                                .long("partial-audit-min-interval-ms")
-                                .value_parser(value_parser!(u64))
-                                .default_value("60000"),
-                        )
-                        .arg(
-                            Arg::new("retry-budget")
-                                .long("retry-budget")
-                                .value_parser(value_parser!(usize))
-                                .default_value("2"),
-                        )
-                        .arg(Arg::new("engine").long("engine").value_parser([
-                            "auto",
-                            "http",
-                            "playwright",
-                        ]))
+                        .arg(max_pages("20"))
+                        .args(snapshot_args())
+                        .arg(retry_budget())
+                        .arg(engine())
                         .arg(
                             Arg::new("format")
                                 .long("format")
@@ -1067,35 +827,8 @@ pub fn build_cli() -> Command {
                                 .default_value("runtime")
                                 .help("Stable baseline name used for .aexeo-reports artifacts"),
                         )
-                        .arg(
-                            Arg::new("seed")
-                                .long("seed")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("include-pattern")
-                                .long("include-pattern")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("exclude-pattern")
-                                .long("exclude-pattern")
-                                .num_args(1)
-                                .action(ArgAction::Append),
-                        )
-                        .arg(
-                            Arg::new("no-sitemap-seed")
-                                .long("no-sitemap-seed")
-                                .action(ArgAction::SetTrue),
-                        )
-                        .arg(
-                            Arg::new("ignore-robots")
-                                .long("ignore-robots")
-                                .action(ArgAction::SetTrue)
-                                .help("Crawl URLs that robots.txt disallows; only for auditing a site you own"),
-                        )
+                        .arg(seed())
+                        .args(crawl_scope_args())
                         .arg(Arg::new("config").long("config").num_args(1))
                         .arg(
                             Arg::new("perf-budget")
@@ -1115,23 +848,9 @@ pub fn build_cli() -> Command {
                                 .action(ArgAction::SetTrue)
                                 .help("Update the named latest baseline even when budget or diff gates fail"),
                         )
-                        .arg(
-                            Arg::new("max-pages")
-                                .long("max-pages")
-                                .value_parser(value_parser!(usize))
-                                .default_value("200"),
-                        )
-                        .arg(
-                            Arg::new("retry-budget")
-                                .long("retry-budget")
-                                .value_parser(value_parser!(usize))
-                                .default_value("2"),
-                        )
-                        .arg(Arg::new("engine").long("engine").value_parser([
-                            "auto",
-                            "http",
-                            "playwright",
-                        ]))
+                        .arg(max_pages("200"))
+                        .arg(retry_budget())
+                        .arg(engine())
                         .arg(
                             Arg::new("regression-threshold-pct")
                                 .long("regression-threshold-pct")
