@@ -15,7 +15,7 @@ import urllib.request
 
 from batch import matches_checkpoint, run_cases
 from support_policy import is_probability, require_threshold
-from review import (NoRedirect, add_source_assessment, add_source_assessment_arguments,
+from review import (request_json, add_source_assessment, add_source_assessment_arguments,
                     request_body, review_from_response, validate_source_assessment)
 
 ENDPOINT = "https://api.wikimedia.org/service/lw/inference/v1/models/llm-clef-flash:predict"
@@ -30,8 +30,7 @@ def fetch_review(claim, source, model, reliability, threshold, _key):
     data = json.dumps(request_body(claim, source, model)).encode("utf-8")
     request = urllib.request.Request(ENDPOINT, data=data, headers={
         "Content-Type": "application/json", "User-Agent": USER_AGENT}, method="POST")
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-        result = strict_json(response.read())
+    result = request_json(request)
     if result["model"] != MODEL:
         raise ValueError("unexpected model")
     return review_from_response(claim, source, reliability, threshold, result, provider="clef")
@@ -77,16 +76,17 @@ def read_checkpoint(path, cases, threshold):
 
 
 def write_checkpoint(path, reviews):
-    fd, name = tempfile.mkstemp(prefix=".aexeo-clef-", dir=path.parent)
+    temporary = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix=".aexeo-clef-", dir=path.parent, delete=False)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with temporary as handle:
             json.dump(reviews, handle, ensure_ascii=False)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
+        os.replace(temporary.name, path)
+    except BaseException:
+        Path(temporary.name).unlink(missing_ok=True)
+        raise
 
 
 def main():

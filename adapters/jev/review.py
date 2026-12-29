@@ -57,13 +57,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def request_json(request):
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+            return strict_json(response.read())
+    except urllib.error.HTTPError as error:
+        # HTTP failures own a response too, but never enter the with block.
+        try:
+            error.close()
+        except OSError as cleanup_error:
+            raise error from cleanup_error
+        raise
+
+
 def fetch_review(claim, source, model, reliability, threshold, key):
     require_threshold(threshold)
     payload = json.dumps(request_body(claim, source, model)).encode("utf-8")
     request = urllib.request.Request(ENDPOINT, data=payload,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, method="POST")
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-        result = strict_json(response.read())
+    result = request_json(request)
     if result["model"] != model:
         raise ValueError("unexpected model")
     return review_from_response(claim, source, reliability, threshold, result)

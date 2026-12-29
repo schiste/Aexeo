@@ -893,3 +893,7 @@ Excluded managed WASM singletons, JSX handlers, request slots with abort and sta
 ### Phase B · Resource gates
 
 The AST scan rejected both live reader leaks in 0.28 s and synthetic raw pipes, mismatched listener capture and identity, missing observer, interval, socket and Blob cleanup. Python checks found three unmanaged HTTP error or response paths, two unguarded page listeners and the header-only deadline in 0.06 s. An omitted hook dependency failed a synthetic lint at the expected line. Existing Oxlint plugins remain enabled. The React plugin also flagged a synchronous error reset at E/src/admin/Facts.tsx:62,78 when mounting a request. Separate manual retries from automatic loading. Reviewed scopes and ran Knip, lint and diff checks.
+
+### Phase C · Jev transport and checkpoints
+
+Reproduced open bodies on a live loopback redirect and a mocked provider failure. Both paths close before rethrow. The managed temporary file retains atomic replacement, flush and sync. Disk-full injection preserves the old checkpoint with no residual file. Reviewed redirect refusal, private diagnostics, failure identity and lock scope. All 54 Jev tests passed. Python gates and Ruff passed with no remaining Jev resource findings.

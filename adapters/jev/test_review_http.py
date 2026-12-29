@@ -67,7 +67,7 @@ class HttpReviewTests(unittest.TestCase):
             with LocalServer(Redirect) as endpoint, patch.object(review, "ENDPOINT", endpoint + "/v1/systemone"):
                 with self.assertRaises(HTTPError) as redirect:
                     review.fetch_review("claim", "source", "jev-pinned", "uncertain", 0.9, "fake-key")
-                redirect.exception.close()
+                self.assertTrue(redirect.exception.closed)
         self.assertEqual(destination_requests, [])
 
 
