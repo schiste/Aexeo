@@ -1239,3 +1239,7 @@ Before changing a document projection or saving facts, withdraw cached validatio
 ### Phase C · Save and read back
 
 After saving, reload findings and presence without triggering a probe. Keep the editor mounted across invalidation and readback failure. Three cases reproduced stale panels before the fix. All 22 focused tests passed, including a late result, a rejected save and editing the next draft during readback. Reviewed request ownership and failure visibility. Both typechecks, static checks, five bundle limits, WASM checks and all five public declaration comparisons passed.
+
+### Phase C · Link evidence retention
+
+One source index owns evidence. Recount destinations from borrowed slices and populate each report in input order. Reject over-budget incremental snapshots before copying amplified evidence. The 64 MiB logical budget charges reused pages, coordinate checks and space for report evidence. Parser and allocator overhead remain separate. All 186 link cases, including amplified anchor text and changed inputs, passed twice. Reviewed reordering, exact output parity, public entry points and error propagation. Full workspace tests and both Clippy runs passed.

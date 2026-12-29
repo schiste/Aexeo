@@ -2,7 +2,6 @@
 #[path = "link_evidence_positions.rs"]
 mod positions;
 mod source_locations;
-pub use source_locations::extract_document_with_source_locations;
 
 use crate::site::markup::{style_hides_content, tag_breaks_text};
 use html5ever::{
@@ -91,10 +90,11 @@ pub struct HtmlLinkMetadata {
 #[derive(Clone)]
 struct Scope {
     context: LinkContext,
-    component: Option<String>,
-    // Shared through the traversal; only emitted links need an owned copy.
+    // A wide element can have many siblings waiting on the traversal stack.
+    // Share inherited text until an emitted link needs an owned copy.
+    component: Option<Rc<str>>,
     paragraph: Option<Rc<str>>,
-    locale: Option<String>,
+    locale: Option<Rc<str>>,
     explicit: bool,
     /// Inside an `aside` or `header`, which `article` and `main` cannot promote to body.
     non_body_landmark: bool,
@@ -240,6 +240,47 @@ pub fn extract_document(
     site_origin: &str,
     snapshot_date: Option<&str>,
 ) -> (Vec<LinkEvidence>, HtmlLinkMetadata) {
+    extract_unlimited(html, source_url, site_origin, snapshot_date, false)
+}
+
+/// Extract links with opt-in, conservative coordinates in the supplied HTML.
+/// Unsupported or ambiguous markup retains unknown coordinates. This performs
+/// additional parsing and does not locate the CMS or template source.
+pub fn extract_document_with_source_locations(
+    html: &str,
+    source_url: &str,
+    site_origin: &str,
+    snapshot_date: Option<&str>,
+) -> (Vec<LinkEvidence>, HtmlLinkMetadata) {
+    extract_unlimited(html, source_url, site_origin, snapshot_date, true)
+}
+
+fn extract_unlimited(
+    html: &str,
+    source_url: &str,
+    site_origin: &str,
+    snapshot_date: Option<&str>,
+    source_locations: bool,
+) -> (Vec<LinkEvidence>, HtmlLinkMetadata) {
+    let Ok(document) = extract_document_checked(
+        html,
+        source_url,
+        site_origin,
+        snapshot_date,
+        source_locations,
+        |_| Ok::<_, std::convert::Infallible>(()),
+    );
+    document
+}
+
+pub(crate) fn extract_document_checked<E>(
+    html: &str,
+    source_url: &str,
+    site_origin: &str,
+    snapshot_date: Option<&str>,
+    source_locations: bool,
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+) -> Result<(Vec<LinkEvidence>, HtmlLinkMetadata), E> {
     let opts = ParseOpts {
         tree_builder: TreeBuilderOpts {
             scripting_enabled: false,
@@ -248,10 +289,30 @@ pub fn extract_document(
         ..Default::default()
     };
     let dom = parse_document(RcDom::default(), opts).one(html);
-    extract_from_dom(&dom, source_url, site_origin, snapshot_date, None)
+    let document = extract_from_dom(
+        &dom,
+        source_url,
+        site_origin,
+        snapshot_date,
+        None,
+        &mut charge,
+    )?;
+    drop(dom);
+    if source_locations && !document.0.is_empty() {
+        source_locations::locate(
+            html,
+            source_url,
+            site_origin,
+            snapshot_date,
+            document,
+            charge,
+        )
+    } else {
+        Ok(document)
+    }
 }
 
-fn extract_from_dom(
+fn extract_from_dom<E>(
     dom: &RcDom,
     source_url: &str,
     site_origin: &str,
@@ -260,7 +321,8 @@ fn extract_from_dom(
         &str,
         &std::collections::HashMap<*const markup5ever_rcdom::Node, usize>,
     )>,
-) -> (Vec<LinkEvidence>, HtmlLinkMetadata) {
+    charge: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<(Vec<LinkEvidence>, HtmlLinkMetadata), E> {
     let source_index = offsets.map(|(source, _)| crate::text_index::LineIndex::new(source));
     let mut base = None;
     let mut metadata = HtmlLinkMetadata::default();
@@ -269,9 +331,15 @@ fn extract_from_dom(
         if is_element(&node, "html") {
             metadata.document_language =
                 attribute(&node, "lang").filter(|lang| !lang.trim().is_empty());
+            if let Some(lang) = &metadata.document_language {
+                charge(lang.len())?;
+            }
         }
         if base.is_none() && is_element(&node, "base") {
             base = attribute(&node, "href");
+            if let Some(href) = &base {
+                charge(href.len())?;
+            }
         }
         let robots_content = if is_element(&node, "meta")
             && attribute(&node, "name").is_some_and(|name| {
@@ -282,6 +350,8 @@ fn extract_from_dom(
             None
         };
         if let Some(content) = robots_content {
+            charge(size_of::<String>())?;
+            charge(content.len())?;
             metadata.robots_directives.push(content);
         }
         let canonical = if is_element(&node, "link")
@@ -294,6 +364,8 @@ fn extract_from_dom(
             None
         };
         if let Some(href) = canonical {
+            charge(size_of::<String>())?;
+            charge(href.len())?;
             metadata.canonical_hrefs.push(href);
         }
         if !is_element(&node, "noscript") {
@@ -341,12 +413,12 @@ fn extract_from_dom(
             {
                 scope.conditional_markup = true;
                 scope.context = LinkContext::Unknown;
-                scope.component = Some(tag.to_string());
+                scope.component = Some(Rc::from(tag));
                 scope.paragraph = None;
             }
             if let Some(lang) = attribute(&node, "lang") {
                 // An explicitly empty language means unknown, not inherited.
-                scope.locale = (!lang.trim().is_empty()).then_some(lang);
+                scope.locale = (!lang.trim().is_empty()).then(|| Rc::from(lang));
             }
             let explicit = (!scope.conditional_markup)
                 .then(|| attribute(&node, "data-aexeo-link-context"))
@@ -394,10 +466,10 @@ fn extract_from_dom(
             }
             if let Some(context) = explicit.as_deref().map(explicit_context).or(semantic) {
                 scope.context = context;
-                scope.component = Some(match attribute(&node, "id") {
+                scope.component = Some(Rc::from(match attribute(&node, "id") {
                     Some(id) if !id.is_empty() => format!("{tag}#{id}"),
                     _ => tag.to_string(),
-                });
+                }));
             }
             if html_element && tag == "p" {
                 scope.paragraph = Some(Rc::from(text_content(&node)));
@@ -415,20 +487,47 @@ fn extract_from_dom(
                         .get(&Rc::as_ptr(&node))
                         .and_then(|offset| source_index.as_ref()?.position(source, *offset))
                 });
+                let rel = crawl_rel_tokens(attribute(&node, "rel"));
+                // Reserve the owned evidence before copying inherited text, in
+                // particular the same paragraph for many sibling anchors.
+                let resolved = match &resolution {
+                    LinkResolution::Internal { url }
+                    | LinkResolution::External { url }
+                    | LinkResolution::SameDocument { url } => url,
+                    LinkResolution::Unsupported { scheme } => scheme,
+                    LinkResolution::Indeterminate { reason } => reason,
+                };
+                for bytes in [
+                    size_of::<LinkEvidence>(),
+                    source_url.len(),
+                    href.len(),
+                    anchor.len(),
+                    scope.locale.as_deref().map_or(0, str::len),
+                    snapshot_date.map_or(0, str::len),
+                    scope.component.as_deref().map_or(0, str::len),
+                    scope.paragraph.as_deref().map_or(0, str::len),
+                    resolved.len(),
+                    size_of_val(rel.as_slice()),
+                ] {
+                    charge(bytes)?;
+                }
+                for token in &rel {
+                    charge(token.len())?;
+                }
                 links.push(LinkEvidence {
                     source: source_url.to_string(),
                     href,
                     anchor,
-                    locale: scope.locale.clone(),
+                    locale: scope.locale.as_deref().map(str::to_owned),
                     snapshot_date: snapshot_date.map(str::to_string),
                     context: scope.context,
-                    component: scope.component.clone(),
+                    component: scope.component.as_deref().map(str::to_owned),
                     paragraph: scope.paragraph.as_deref().map(str::to_owned),
                     conditional_markup: Some(scope.conditional_markup || scope.inert_attribute),
                     hidden_attribute: Some(scope.hidden_attribute),
                     hidden_inline_style: Some(scope.hidden_inline_style),
                     collapsed_details: Some(scope.collapsed_details),
-                    rel: crawl_rel_tokens(attribute(&node, "rel")),
+                    rel,
                     rel_observed: Some(true),
                     line: position.map(|(line, _)| line),
                     column: position.map(|(_, column)| column),
@@ -463,7 +562,7 @@ fn extract_from_dom(
         );
     }
     metadata.base_href = base;
-    (links, metadata)
+    Ok((links, metadata))
 }
 
 /// One `<a href>` of a crawled document, resolved against its observed URL.
