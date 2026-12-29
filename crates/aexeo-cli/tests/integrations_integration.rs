@@ -337,6 +337,51 @@ fn publish_hook_run_json_contract_reports_changed_routes() {
             .unwrap()
             .ends_with("publish-hook-search-console.csv")
     );
+    // One changed page covers this entire site. The standalone command
+    // appends a newline to the same serialized CSV that the hook stores.
+    let csv = std::fs::read_to_string(
+        payload["result"]["search_console_export_path"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let result = &payload["result"];
+    let rows = result["search_console_rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["route"], "");
+    assert_eq!(rows[0]["url"], "https://example.com/");
+    assert_eq!(rows[0]["findings"], result["finding_count"]);
+    assert_eq!(result["findings_by_route"][""], result["finding_count"]);
+    assert_eq!(csv.lines().count(), 2);
+    assert!(!csv.contains(&*temp_dir.path().to_string_lossy()));
+    let artifact = parse_json(&std::fs::read(result["audit_path"].as_str().unwrap()).unwrap());
+    assert!(
+        artifact["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                let path = std::path::Path::new(finding["path"].as_str().unwrap());
+                path.is_absolute() && path.ends_with("index.html")
+            })
+    );
+    let standalone = Command::new(bin())
+        .args([
+            "search-console",
+            "export",
+            payload["result"]["audit_path"].as_str().unwrap(),
+            "--site-url",
+            "https://example.com",
+            "--format",
+            "csv",
+        ])
+        .output()
+        .unwrap();
+    assert!(standalone.status.success());
+    assert_eq!(
+        String::from_utf8(standalone.stdout).unwrap(),
+        format!("{csv}\n")
+    );
     assert!(payload["warnings"].is_array());
 }
 
