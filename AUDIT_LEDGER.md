@@ -293,3 +293,7 @@ Synthetic explicit any, suppression comments and raw Python JSON reads were reje
 ### Phase C · Presence providers
 
 Four malformed provider records reached incorrect outcomes before the change. All 29 presence tests and both typechecks now pass. Centralized parsing to unknown, narrowed provider and cached shapes, retained the distinction between absent and unreachable, and verified the source ordering and 404 paths. Oxlint passed the changed modules.
+
+### Phase C · Bounded CLI input
+
+The CLI accepted duplicate metadata with exit 0. It now rejects duplicate object members, including nested collection fields, with the original user error status. The CLI and external results share the strict decoder. All 51 affected tests and formatting passed. Reviewed byte limits, v1 compatibility and error classification.
