@@ -698,3 +698,7 @@ The TypeScript AST gate caught 25 real unguarded sites in 0.54 s. File checks fo
 ### Phase C · Settings rotation
 
 A weakly keyed FIFO owns sidecar config reads and writes on a shared namespace. Blank-token edits resolve inside the queue. Unpublish the old URL and verify removal before changing hosts. Republish only after confirmation, including after rejected writes. Five red cases now pass, covering ten interleaved writes and reads, acknowledged and ambiguous failures, blank edits and retry. Both typechecks, 61 focused cases, lint, configuration and diff checks passed. Reviewed KV keys, encrypted settings, unconfirmed errors and release in finally.
+
+### Phase C · CLEF checkpoint ownership
+
+A competing subprocess now exits before a second provider call. The sibling advisory lock survives checkpoint replacement and releases on errors. All 47 Jev tests with the real CLI passed on Linux, including contention before and after replacement. Reviewed exit handling, lock lifetime and the Windows msvcrt branch, which was not runtime-tested here.

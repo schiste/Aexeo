@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Create optional evidence reviews with Wikimedia Lift Wing CLEF-Flash."""
 import argparse
+from contextlib import contextmanager
+import errno
 import json
 from json_input import loads as strict_json
 import math
@@ -33,6 +35,34 @@ def fetch_review(claim, source, model, reliability, threshold, _key):
     if result["model"] != MODEL:
         raise ValueError("unexpected model")
     return review_from_response(claim, source, reliability, threshold, result, provider="clef")
+
+
+class CheckpointBusy(OSError):
+    """Another local batch owns the checkpoint."""
+
+
+@contextmanager
+def checkpoint_lock(path):
+    if path is None:
+        yield
+        return
+    # The checkpoint itself is replaced after every review. Lock a stable
+    # sibling instead, and leave it in place so every process locks the same
+    # file. Closing the descriptor releases the advisory lock on all exits.
+    with path.with_name("." + path.name + ".lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK):
+                raise CheckpointBusy from error
+            raise
+        yield
 
 
 def read_checkpoint(path, cases, threshold):
@@ -88,15 +118,19 @@ def main():
     try:
         if args.cases:
             cases = strict_json(args.cases.read_text(encoding="utf-8"))
-            saved = read_checkpoint(args.checkpoint, cases, args.minimum_probability) if args.checkpoint else []
-            save = (lambda reviews: write_checkpoint(args.checkpoint, reviews)) if args.checkpoint else None
-            result = run_cases(cases, MODEL, args.minimum_probability, args.max_cases, "", fetch=fetch_review,
-                               existing=saved, on_review=save, require_labels=not args.unlabeled, provider="clef")
+            with checkpoint_lock(args.checkpoint):
+                saved = read_checkpoint(args.checkpoint, cases, args.minimum_probability) if args.checkpoint else []
+                save = (lambda reviews: write_checkpoint(args.checkpoint, reviews)) if args.checkpoint else None
+                result = run_cases(cases, MODEL, args.minimum_probability, args.max_cases, "", fetch=fetch_review,
+                                   existing=saved, on_review=save, require_labels=not args.unlabeled, provider="clef")
         else:
             with args.source.open(encoding="utf-8", newline="") as source:
                 result = fetch_review(args.claim, source.read(), MODEL, args.source_reliability, args.minimum_probability, "")
             add_source_assessment(result, args)
         print(json.dumps(result, ensure_ascii=False))
+    except CheckpointBusy:
+        print("review failed: checkpoint already in use", file=sys.stderr)
+        return 2
     except urllib.error.HTTPError as error:
         print("review failed: HTTP " + str(error.code), file=sys.stderr)
         error.close()

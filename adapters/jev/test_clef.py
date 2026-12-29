@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -131,6 +133,45 @@ class ClefTests(unittest.TestCase):
                 clef.read_checkpoint(checkpoint, changed, 0.8)
             with self.assertRaises(ValueError):
                 batch.run_cases(changed, clef.MODEL, 0.8, 2, "", fetch=retry, existing=saved, provider="clef")
+
+    def test_competing_cli_cannot_read_or_call_provider_during_checkpoint_updates(self):
+        cases = [{"id": str(i), "claim": "claim" + str(i), "source_text": "source", "label": "supported"} for i in range(2)]
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "cases.json"
+            source.write_text(json.dumps(cases), encoding="utf-8")
+            checkpoint = Path(folder) / "progress.json"
+            args = ["clef.py", "--cases", str(source), "--checkpoint", str(checkpoint),
+                    "--max-cases", "2", "--minimum-probability", "0.8"]
+            contender = """
+import clef
+def unexpected(*args):
+    raise AssertionError("checkpoint or provider accessed before locking")
+clef.fetch_review = clef.read_checkpoint = unexpected
+raise SystemExit(clef.main())
+"""
+            def fetch(claim, text, model, reliability, threshold, key):
+                # Before the first checkpoint and again after its atomic replacement.
+                other = subprocess.run([sys.executable, "-c", contender, *args[1:]], cwd=Path(__file__).parent,
+                                       capture_output=True, text=True, timeout=10)
+                self.assertEqual(other.returncode, 2, other.stderr)
+                self.assertIn("checkpoint already in use", other.stderr)
+                self.assertEqual(other.stdout, "")
+                return review.review_from_response(claim, text, reliability, threshold, self.response(), provider="clef")
+
+            with patch("sys.argv", args), patch("clef.fetch_review", side_effect=fetch) as provider, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(clef.main(), 0)
+                self.assertEqual(clef.main(), 0)
+                self.assertEqual(provider.call_count, 2)
+            self.assertEqual(len(clef.read_checkpoint(checkpoint, cases, 0.8)), 2)
+
+    def test_checkpoint_lock_released_after_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / "progress.json"
+            with self.assertRaises(RuntimeError):
+                with clef.checkpoint_lock(checkpoint):
+                    raise RuntimeError("interrupted")
+            with clef.checkpoint_lock(checkpoint):
+                self.assertFalse(checkpoint.exists())
 
     def test_cli_rejects_checkpoint_as_input_before_network(self):
         with tempfile.TemporaryDirectory() as folder:
