@@ -1223,3 +1223,7 @@ Version the private single-slot record and require the complete projected entity
 ### Phase C · Admin access loss
 
 An active denied response discards the affected mounted subtree, its drafts and pending reads. Reject the error body without exposing its contents. A 403 on a protected facts or presence panel clears management data without hiding readable findings. Pages restored from browser history also require a fresh read. Four old cases reproduced retention or error leakage. All 20 focused cases, both typechecks, static checks and diff review passed. Checked aborted responses, transient errors, listener cleanup and a fresh second user. An unannounced account change with neither unmount nor denial remains a host integration concern.
+
+### Phase C · Review history
+
+Cancel pending history and clear cached submissions before writing. Block fresh reads during the write even after switching away and back. Treat a lost response or unconfirmed result as uncertain, preserve drafts and reset the decision on a different finding or audit. Reviewed request and history versions, unmount behavior and failed submissions. 43 focused cases, both typechecks, lifecycle and concurrency guards, five budgets and public declaration comparisons passed.

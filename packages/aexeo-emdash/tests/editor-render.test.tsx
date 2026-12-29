@@ -97,6 +97,58 @@ it("preserves gate-local keys and drafts across pages without updating the selec
   await edit(selector, "200");
   expect(draft.value).toBe("");
   expect(selector.value).toBe("200");
+  expect(root.querySelectorAll("select")[1]?.value).toBe("retain_with_explanation");
+});
+
+it.each(["unconfirmed", "transport", "switch"])("invalidates history before a %s save outcome", async outcome => {
+  const finding = {
+    rule_id: "r", path: "/", line: 1, column: 1, severity: "warning", suggestion: null, message: "Edit", scope: "page",
+  } as const;
+  vi.mocked(loadRevisionAudit).mockResolvedValueOnce({
+    status: "evaluated", audit_id: "a", revision: "r", revision_status: "draft", preset: "p", limitation: "local",
+    report: { input_id: "id", preset: "p", applied_fixes: [], gates: [{
+      gate_id: "g", scope: "document", required_capability: "text", status: "failed",
+      blocking: false, reason: null, findings: [finding, finding],
+    }] },
+  });
+  const history = {
+    status: "available", completeness: "not_guaranteed",
+    events: [{ event_id: "1", recorded_at: "2026-01-01", decision: "needs_revision", explanation: "old submission",
+      actor: { kind: "unattributed" } } as const],
+  } as const;
+  let finishRead!: () => void;
+  let finishWrite!: () => void;
+  vi.mocked(loadReviewHistory).mockImplementationOnce(() => new Promise(resolve => {
+    finishRead = () => resolve({ ...history, events: [...history.events] });
+  }));
+  vi.mocked(saveReview).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finishWrite = () => outcome === "transport" ? reject(new Error("offline"))
+      : resolve({ status: "unconfirmed", reason: "readback failure" });
+  }));
+  const root = await mount(<RevisionReviews />);
+  await edit(root.querySelectorAll("input")[3]!, "a");
+  await click("Load audit");
+  const select = root.querySelector("select")!;
+  await edit(select, "0");
+  await edit(root.querySelector("textarea")!, "unsaved");
+  await click("Load review history");
+  await click("Save review");
+  expect(vi.mocked(loadReviewHistory).mock.calls.at(-1)?.[2]?.aborted).toBe(true);
+  if (outcome === "switch") {
+    await edit(select, "1");
+    await edit(select, "0");
+    await edit(root.querySelector("textarea")!, "new draft");
+  }
+  const historyButton = Array.from(root.querySelectorAll("button")).find(button => button.textContent === "Load review history");
+  expect(historyButton?.disabled).toBe(true);
+  await act(async () => { finishRead(); finishWrite(); });
+  expect(root.textContent).not.toContain("old submission");
+  expect(historyButton?.disabled).toBe(false);
+  expect(root.querySelector("textarea")?.value).toBe(outcome === "switch" ? "new draft" : "unsaved");
+  if (outcome !== "switch") expect(root.textContent).toContain("Could not confirm the save");
+  vi.mocked(loadReviewHistory).mockResolvedValueOnce({ ...history, events: [...history.events] });
+  await click("Load review history");
+  expect(root.textContent).toContain("old submission");
 });
 
 it("partitions validation once, pages all four lists independently and discards results on edit", async () => {

@@ -121,12 +121,13 @@ export function RevisionReviews(): React.JSX.Element {
     clearHistory();
     setMessage("");
     setSelected(value);
+    setDecision("retain_with_explanation");
     setExplanation("");
   }, [invalidateAudit, clearHistory]);
   const choices = audit?.choices ?? [];
   const choice = selected === "" ? undefined : choices[Number(selected)];
   const show = (result: AuditResponse) => {
-    clearHistory(); setSelected(""); setExplanation("");
+    clearHistory(); setSelected(""); setExplanation(""); setDecision("retain_with_explanation");
     if (result.status === "evaluated") { setAudit(reviewView(result)); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
@@ -154,10 +155,15 @@ export function RevisionReviews(): React.JSX.Element {
   };
   const showReview = (result: Awaited<ReturnType<typeof loadReview>>, saved: boolean, draftChanged = false) => {
     if (result.status !== "recorded") {
-      setMessage(`Review not recorded${result.reason ? `: ${result.reason}` : "."}`);
+      if (result.status === "unconfirmed") {
+        setMessage("Could not confirm the save. Reload the review or its history before submitting again.");
+      } else if (result.status === "not_available") {
+        setMessage(`Review unavailable. ${result.reason}`);
+      } else {
+        setMessage(`Review not recorded. ${result.reason ?? ""}`.trim());
+      }
       return;
     }
-    if (saved) clearHistory();
     if (draftChanged) {
       setMessage("Submitted review saved. Your latest edits are unsaved.");
       return;
@@ -174,7 +180,9 @@ export function RevisionReviews(): React.JSX.Element {
   const submitReview = () => runExclusive(commands, async signal => {
     if (!audit || !choice || !explanation.trim()) return;
     invalidateAudit();
-    cancelRequest(reviewReads);
+    // History can persist even when the save response never arrives.
+    // Discard both completed and in-flight reads before sending the write.
+    clearHistory();
     const version = selectionVersion.current;
     const edit = editVersion.current;
     setPending("save");
@@ -183,13 +191,15 @@ export function RevisionReviews(): React.JSX.Element {
       if (signal.aborted || version !== selectionVersion.current) return;
       showReview(result, true, edit !== editVersion.current);
     } catch (error) {
-      if (!signal.aborted && version === selectionVersion.current) setMessage(String(error));
+      if (!signal.aborted && version === selectionVersion.current) {
+        setMessage(`Could not confirm the save. Reload the review or its history before submitting again. ${String(error)}`);
+      }
     } finally {
       if (!signal.aborted) setPending(null);
     }
   });
   const loadHistory = () => {
-    if (!audit || !choice) return;
+    if (!audit || !choice || commands.current) return;
     const version = ++historyVersion.current;
     dispatchHistory({ type: "load", version });
     void readLatest(historyReads, signal => loadReviewHistory(audit.audit_id, choice, signal), result => {
@@ -225,7 +235,7 @@ export function RevisionReviews(): React.JSX.Element {
           <label>Explanation <textarea value={explanation} maxLength={EXPLANATION_LIMIT} onChange={e => { editReview(); setExplanation(e.target.value); }} /></label>
           <button type="button" disabled={pending !== null} onClick={readReview}>Load review</button>
           <button type="button" disabled={pending !== null || !explanation.trim()} onClick={() => void submitReview()}>{pending === "save" ? "Saving…" : "Save review"}</button>
-          <button type="button" onClick={loadHistory}>Load review history</button>
+          <button type="button" disabled={pending !== null} onClick={loadHistory}>Load review history</button>
           <HistoryPanel history={history} />
         </div>}
       </div>}
