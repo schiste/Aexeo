@@ -567,3 +567,7 @@ The presence view now keeps a successful payload during refresh, reports failure
 ### Phase C · Manifest editor
 
 Only an approved report for the current draft can start a save. Editing during validation or save clears the report immediately and preserves the new draft when the old operation finishes. Reviewed initial hydration, retry after failure, copy prompt and empty-draft behavior. All 28 focused tests, declarations, typechecks, lint and budgets passed.
+
+### Phase C · EmDash route transitions
+
+Reproduced ten baseline failures and added two reverse-order cases. Older revisions are compared by CMS identity before route ownership. Unresolved collisions survive adaptation failure and stale completions. A complete covering refresh can replace only the collision it observed. All 96 focused tests and both compilers passed. Reviewed unchanged KV keys and failure markers. Host KV lacks compare-and-set. The residual gap between a final read and write, including identical replays, is tracked for #8.

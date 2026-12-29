@@ -199,6 +199,80 @@ describe("concurrent saves", () => {
 });
 
 describe("CMS route collisions", () => {
+  it("ignores an obsolete route claim before changing another owner's findings", async () => {
+    const { ctx, store } = host();
+    await save(ctx, item("a", NEW), returning("MOVED"));
+    await save(ctx, item("b", NEW), returning("OWNER"));
+    ctx.content.getPublicUrl = async () => "https://example.com/b";
+    await save(ctx, item("a", OLD), returning("OBSOLETE"));
+    expect(rulesAt(store, "/a")).toEqual(["MOVED"]);
+    expect(rulesAt(store, "/b")).toEqual(["OWNER"]);
+  });
+
+  it.each(["save", "refresh"])("retains a collision when owner adaptation fails on %s", async (operation) => {
+    const { ctx, store } = host([item("a", NEW)]);
+    ctx.content.getPublicUrl = async () => "https://example.com/shared";
+    await save(ctx, item("a", OLD), returning("FIRST"));
+    await save(ctx, { ...item("b", NEW), type: "posts" }, returning());
+    const collision = store.get(findingsKey("/shared"));
+    ctx.content.getPublicUrl = async () => { throw new Error("unavailable"); };
+    if (operation === "save") await save(ctx, item("a", NEW), returning());
+    else await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning() });
+    expect(store.get(findingsKey("/shared"))).toEqual(collision);
+    ctx.content.getPublicUrl = async () => "https://example.com/shared";
+    await save(ctx, item("a", NEW), returning("UNPROVEN"));
+    expect(store.get(findingsKey("/shared"))).toEqual(collision);
+  });
+
+  it.each(["save", "refresh"].flatMap(operation => ["resolved", "rejected"].map(outcome => ({ operation, outcome }))))(
+    "keeps a collision recorded during a $operation even if its evaluator $outcome",
+    async ({ operation, outcome }) => {
+      const current = item("a", OLD);
+      current.data.content = [];
+      const { ctx, store } = host([current]);
+      ctx.content.getPublicUrl = async () => "https://example.com/shared";
+      const evaluator: EvaluatorFn = async (documents) => {
+        await save(ctx, item("b", NEW), returning());
+        if (outcome === "rejected") throw new Error("unavailable");
+        return returning("OBSOLETE")(documents);
+      };
+      if (operation === "save") await save(ctx, current, evaluator);
+      else await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+      expect(store.get(findingsKey("/shared"))).toMatchObject({
+        findings: [], collision_collections: ["pages"], assessment: { reason: "route_collision" },
+      });
+      if (operation === "refresh" && outcome === "resolved") {
+        expect(store.get(findingsKey("*"))).toMatchObject({ assessment: { reason: "changed_during_refresh" } });
+      }
+    },
+  );
+
+  it.each(["resolved", "rejected"])("keeps a newer resolution when the older evaluator %s", async (outcome) => {
+    const { ctx, store } = host([item("a", OLD)]);
+    ctx.content.getPublicUrl = async () => "https://example.com/shared";
+    await save(ctx, item("a", OLD), returning("FIRST"));
+    await save(ctx, item("b", NEW), returning());
+    const evaluator: EvaluatorFn = async (documents) => {
+      await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning("RECOVERED") });
+      if (outcome === "rejected") throw new Error("unavailable");
+      return returning("OBSOLETE")(documents);
+    };
+    await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    expect(rulesAt(store, "/shared")).toEqual(["RECOVERED"]);
+  });
+
+  it("keeps a newly discovered conflict when a covering refresh started before the collision", async () => {
+    const { ctx, store } = host();
+    ctx.content.getPublicUrl = async () => "https://example.com/shared";
+    await save(ctx, item("a", OLD), returning("FIRST"));
+    ctx.content.list = async () => {
+      await save(ctx, item("b", NEW), returning());
+      return { items: [item("a", OLD)], hasMore: false };
+    };
+    await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning("OBSOLETE") });
+    expect(store.get(findingsKey("/shared"))).toMatchObject({ assessment: { reason: "route_collision" } });
+  });
+
   it("withholds ambiguous route findings while evaluating unrelated records", async () => {
     const { ctx, store } = host([item("a", OLD), item("b", OLD), item("other", OLD)]);
     ctx.content.getPublicUrl = async (_collection, id) => `https://example.com/${id === "other" ? "other" : "shared"}`;
@@ -317,6 +391,29 @@ describe("CMS route collisions", () => {
 });
 
 describe("Refresh racing a save", () => {
+  it("does not undo a newer move when the listing includes an older revision at the old route", async () => {
+    const { ctx, store } = host([item("a", OLD, "obsolete")]);
+    await save(ctx, item("a", NEW, "current"), returning("CURRENT"));
+    ctx.content.getPublicUrl = async () => "https://example.com/previous";
+    const evaluator = vi.fn(returning("OBSOLETE"));
+    const summary = await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    expect(titleAt(store, "/a")).toBe("current");
+    expect(rulesAt(store, "/a")).toEqual(["CURRENT"]);
+    expect(store.has(documentKey("/previous"))).toBe(false);
+    expect(evaluator.mock.calls[0]?.[0]).toEqual([]);
+    expect(summary.errors.length).toBeGreaterThan(0);
+    expect(store.get(findingsKey("*"))).toMatchObject({ assessment: { reason: "inventory_incomplete" } });
+  });
+
+  it("does not compare unrelated owners' timestamps when a complete listing reassigns a route", async () => {
+    const { ctx, store } = host([item("b", OLD, "current")]);
+    ctx.content.getPublicUrl = async () => "https://example.com/shared";
+    await save(ctx, item("a", NEW, "previous"), returning("PREVIOUS"));
+    await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning("CURRENT") });
+    expect(titleAt(store, "/shared")).toBe("current");
+    expect(rulesAt(store, "/shared")).toEqual(["CURRENT"]);
+  });
+
   const sweep = (ctx: SandboxCtx, evaluator: EvaluatorFn) =>
     evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
 
