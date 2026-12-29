@@ -90,6 +90,13 @@ describe("revision review responses", () => {
     await expect(read(isAuditResponse, unavailable)).resolves.toEqual(unavailable);
   });
 
+  it.each(["retain_with_explanation", "needs_revision", "not_applicable"])(
+    "accepts the published %s decision on recorded reviews", async decision => {
+      const review = { decision, explanation: "Check sources" };
+      await expect(read(isReviewResponse, { status: "recorded", review })).resolves.toMatchObject({ review });
+    },
+  );
+
   it("requires a review to confirm the recorded status and checks actor attribution", async () => {
     const review = { decision: "needs_revision", explanation: "Check sources" };
     const event = { ...review, event_id: "one", recorded_at: "2026-04-04", actor: { kind: "unattributed" } };

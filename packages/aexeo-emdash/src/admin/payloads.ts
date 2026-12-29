@@ -1,6 +1,6 @@
 import type { ContentReport } from "../content.js";
 import { isContentReport } from "../content-schema.js";
-import type { ReviewDecision } from "../review-dispositions.js";
+import { isReviewDecision, type ReviewDecision } from "../review-policy.js";
 import { isFactValidationResult } from "../facts-schema.js";
 import { isCount } from "../finding-schema.js";
 import { isObject } from "../json.js";
@@ -119,10 +119,6 @@ type ReviewResponse =
   | { status: "recorded"; review: Review }
   | { status: "not_recorded"; reason?: string }
   | { status: "unconfirmed" | "not_available"; reason: string };
-
-export function isReviewDecision(value: unknown): value is ReviewDecision {
-  return value === "retain_with_explanation" || value === "needs_revision" || value === "not_applicable";
-}
 
 function isReview(value: unknown): value is Review {
   return isObject(value) && isReviewDecision(value.decision) && typeof value.explanation === "string";

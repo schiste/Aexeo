@@ -829,3 +829,7 @@ Shared display of links, severity, sitewide findings and retry controls across o
 ### Phase C · Review policy
 
 Centralized the decision set, runtime guard and explanation limit for the configured schema and stored records. Checked trimming at 2,000 characters, malformed and legacy decisions. 21 focused tests, all 586 plugin tests and typechecks passed.
+
+### Phase C · Review form
+
+Applied the same decision tuple and guard to payload parsing and reviewed all option labels, order and length limits. 17 targeted tests passed alongside both typechecks and full plugin suite.
