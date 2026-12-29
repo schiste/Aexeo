@@ -1,7 +1,7 @@
 // Each pillar shows findings with that primary layer. Secondary layers
 // only appear as chips, so every finding contributes to one total.
 import { primaryLayer, summarizeLayers } from "../layer-summary.js";
-import { FindingTable, FindingsLoadError, SitewideFindings } from "./finding-display.js";
+import { MemoFindingTable, FindingsLoadError, MemoSitewideFindings } from "./finding-display.js";
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { useResource } from "./use-resource.js";
@@ -110,7 +110,7 @@ function PillarContent({ layer, extraSlot }: PillarProps): React.JSX.Element {
 
       {extraSlot}
 
-      <SitewideFindings view="pillar" findings={sitewide} />
+      <MemoSitewideFindings view="pillar" findings={sitewide} />
 
       {findings.length === 0 ? (
         sitewide.length === 0 ? (
@@ -119,7 +119,7 @@ function PillarContent({ layer, extraSlot }: PillarProps): React.JSX.Element {
           </p>
         ) : null
       ) : (
-        <FindingTable view="pillar" findings={findings} routes={payload.routes} />
+        <MemoFindingTable view="pillar" findings={findings} routes={payload.routes} />
       )}
     </div>
   );

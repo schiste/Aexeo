@@ -25,7 +25,7 @@
 // plugin and admin and is intentionally additive — fields can be
 // appended in future versions, never renamed or removed.
 
-import { FindingTable, FindingsLoadError, SitewideFindings } from "./finding-display.js";
+import { MemoFindingTable, FindingsLoadError, MemoSitewideFindings, renderPages } from "./finding-display.js";
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { AdminBoundary } from "./AdminBoundary.js";
@@ -33,7 +33,7 @@ import { RevisionReviews } from "./RevisionReviews.js";
 import { useResource } from "./use-resource.js";
 import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice } from "../cms-coverage.js";
 import { describeGate, describeSourceMapping, summarizeGates } from "../assessment-display.js";
-import type { RouteSummary } from "../data-route.js";
+import type { FindingsPayload, RouteSummary } from "../data-route.js";
 import type { DocumentAssessment } from "../plugin.js";
 
 async function refreshPage(signal: AbortSignal) {
@@ -48,17 +48,25 @@ async function refreshPage(signal: AbortSignal) {
 
 /** Use the aggregate when supplied, otherwise derive it from legacy finding rows. */
 export function findingRouteCount(payload: { totals: { routesWithFindings?: number }; findings: ReadonlyArray<{ route: string }> }): number {
-  return payload.totals.routesWithFindings ?? new Set(payload.findings.map((finding) => finding.route)).size;
+  if (payload.totals.routesWithFindings !== undefined) return payload.totals.routesWithFindings;
+  const routes = new Set<string>();
+  for (const finding of payload.findings) routes.add(finding.route);
+  return routes.size;
 }
 
 /** Shared presentation of one persisted assessment, including older records. */
-export function ContentAssessmentDetails({ assessment }: { assessment: Extract<DocumentAssessment, { status: "evaluated" }> }): React.JSX.Element {
+export function ContentAssessmentDetails({ assessment, route }: {
+  assessment: Extract<DocumentAssessment, { status: "evaluated" }>;
+  route?: string;
+}): React.JSX.Element {
   return <details>
     <summary>Content preset: {assessment.preset} — {summarizeGates(assessment.gates)}</summary>
     {assessment.selection_source && <p>Preset selected by: {assessment.selection_source.replaceAll("_", " ")}.</p>}
     <p>Results cover only these configured checks. They do not establish factual accuracy or whether the content is current.</p>
     <p>{describeSourceMapping(assessment.source_mapping)}</p>
-    <ul>{assessment.gates.map((gate) => <li key={gate.gate_id}>{describeGate(gate)}</li>)}</ul>
+    {renderPages(assessment.gates, route ? `configured checks for ${route}` : "configured checks", rows => (
+      <ul>{rows.map(gate => <li key={gate.gate_id}>{describeGate(gate)}</li>)}</ul>
+    ))}
   </details>;
 }
 
@@ -73,6 +81,46 @@ export function showRouteDetails(route: Pick<RouteSummary, "assessment" | "body_
   return route.assessment !== undefined || route.body_coverage !== "complete" || route.metadata_coverage !== undefined;
 }
 
+const FindingsSummary = React.memo(function FindingsSummary({ totals, findings }: Pick<FindingsPayload, "totals" | "findings">) {
+  return (
+    <p className="mt-1 text-sm text-kumo-subtle">
+      {totals.findings === 0 ? (
+        <>{totals.documentsIndexed === 0 ? "No CMS records indexed yet." : totals.documentsWithoutFindings === totals.documentsIndexed ? "No evaluation records available for indexed documents." : "No findings from the available CMS checks."}</>
+      ) : (
+        <>
+          {totals.findings} findings across {findingRouteCount({ totals, findings })} routes —{" "}
+          {totals.errors} errors, {totals.warnings} warnings.
+        </>
+      )}
+    </p>
+  );
+});
+
+type RoutesProps = { routes: readonly RouteSummary[] };
+
+const MissingAssessments = React.memo(function MissingAssessments({ routes }: RoutesProps) {
+  let missingAssessments = 0;
+  for (const route of routes) if (route.assessment === undefined) missingAssessments++;
+  return missingAssessments === 0 ? null : <p className="rounded border border-kumo-line p-3 text-sm">No content preset assessment was recorded for {missingAssessments} document(s); absence of findings is not an editorial quality assessment.</p>;
+});
+
+const RouteDetails = React.memo(function RouteDetails({ routes }: RoutesProps) {
+  return renderPages(routes.filter(showRouteDetails), "route details", rows => (
+    <>
+      {rows.map(route => (
+        <section key={route.route} className="rounded border border-kumo-line p-3 text-sm">
+          <strong>{route.route}</strong>
+          {route.assessment?.status !== "error" && <BodyCoverageDetails route={route} />}
+          {route.assessment === undefined && <p>No content preset assessment is available for this document.</p>}
+          {route.assessment?.status === "not_configured" && <p>{route.assessment.reason === "collection_excluded" ? "Content preset is not enabled for this collection." : "No content preset is configured; editorial checks are not enabled."}</p>}
+          {route.assessment?.status === "error" ? <p>Evaluation failed: {route.assessment.reason}. Findings are unavailable for this revision.</p> :
+            route.assessment?.status === "evaluated" ? <ContentAssessmentDetails route={route.route} assessment={route.assessment} /> : null}
+        </section>
+      ))}
+    </>
+  ));
+});
+
 export function Findings(): React.JSX.Element {
   const { state, retry, refresh } = useResource(loadFindings, refreshPage);
   if (state.status === "loading") {
@@ -85,26 +133,12 @@ export function Findings(): React.JSX.Element {
   const refreshing = state.status === "refreshing";
   const toast = state.status === "ready" ? state.notice : null;
 
-  // Older payloads lack the aggregate. Their finding rows still provide the
-  // distinct routes, including findings that predate indexed route summaries.
-  const routesWithFindings = findingRouteCount(payload);
-  const missingAssessments = payload.routes.filter((route) => route.assessment === undefined).length;
-
   return (
     <div className="space-y-4 p-4">
       <header className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold">SEO findings</h1>
-          <p className="mt-1 text-sm text-kumo-subtle">
-            {payload.totals.findings === 0 ? (
-              <>{payload.totals.documentsIndexed === 0 ? "No CMS records indexed yet." : payload.totals.documentsWithoutFindings === payload.totals.documentsIndexed ? "No evaluation records available for indexed documents." : "No findings from the available CMS checks."}</>
-            ) : (
-              <>
-                {payload.totals.findings} findings across {routesWithFindings} routes —{" "}
-                {payload.totals.errors} errors, {payload.totals.warnings} warnings.
-              </>
-            )}
-          </p>
+          <FindingsSummary totals={payload.totals} findings={payload.findings} />
         </div>
         <button
           type="button"
@@ -119,7 +153,7 @@ export function Findings(): React.JSX.Element {
       <p className="text-sm text-kumo-subtle">Rendered page markup, generated metadata and sitewide link inventory are not checked here. Audit the built site for page-level and link findings.</p>
 
       {(payload.totals.documentsWithoutFindings ?? 0) > 0 && <p className="rounded border border-kumo-line p-3 text-sm">{payload.totals.documentsWithoutFindings} indexed document(s) have no evaluation record; run Refresh to evaluate them.</p>}
-      {missingAssessments > 0 && <p className="rounded border border-kumo-line p-3 text-sm">No content preset assessment was recorded for {missingAssessments} document(s); absence of findings is not an editorial quality assessment.</p>}
+      <MissingAssessments routes={payload.routes} />
 
       {toast !== null && (
         <div className="rounded border border-kumo-line bg-kumo-tint p-3 text-sm">
@@ -131,19 +165,10 @@ export function Findings(): React.JSX.Element {
         <p className="rounded border border-kumo-line p-3 text-sm">Sitewide checks unavailable: {payload.sitewideAssessment.reason}. {payload.sitewideAssessment.detail}</p>
       )}
 
-      <SitewideFindings view="overview" findings={payload.sitewideFindings} />
+      <MemoSitewideFindings view="overview" findings={payload.sitewideFindings} />
 
       <AdminBoundary area="reviews"><RevisionReviews /></AdminBoundary>
-      {payload.routes.filter(showRouteDetails).map((route) => (
-        <section key={route.route} className="rounded border border-kumo-line p-3 text-sm">
-          <strong>{route.route}</strong>
-          {route.assessment?.status !== "error" && <BodyCoverageDetails route={route} />}
-          {route.assessment === undefined && <p>No content preset assessment is available for this document.</p>}
-          {route.assessment?.status === "not_configured" && <p>{route.assessment.reason === "collection_excluded" ? "Content preset is not enabled for this collection." : "No content preset is configured; editorial checks are not enabled."}</p>}
-          {route.assessment?.status === "error" ? <p>Evaluation failed: {route.assessment.reason}. Findings are unavailable for this revision.</p> :
-            route.assessment?.status === "evaluated" ? <ContentAssessmentDetails assessment={route.assessment} /> : null}
-        </section>
-      ))}
+      <RouteDetails routes={payload.routes} />
 
       {payload.findings.length === 0 ? (
         <p className="text-sm text-kumo-subtle">
@@ -152,7 +177,7 @@ export function Findings(): React.JSX.Element {
             : "No findings from the available CMS checks."}
         </p>
       ) : (
-        <FindingTable view="overview" findings={payload.findings} routes={payload.routes} />
+        <MemoFindingTable view="overview" findings={payload.findings} routes={payload.routes} />
       )}
     </div>
   );

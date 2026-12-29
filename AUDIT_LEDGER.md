@@ -1119,3 +1119,7 @@ The first jsdom test failed in the host pool during Node module resolution. Spli
 ### Phase B · Render count test
 
 The mounted 201-item fixture measures one list render through initial load, pending refresh and failed refresh. Verified effect teardown, one request per action, error notice and retained input identity. All four targeted cases and both typechecks passed.
+
+### Phase C · Admin lists
+
+Client pages show up to 100 items per list without new requests. Memoized lists and summary regions preserve the current page through failed refresh. A 201-row DOM fixture read 100 messages from each list initially and zero more through pending and failed refresh. The next two pages read 101 more. Reviewed stable links, coverage totals, shrinking inputs and separate controls. Ten focused cases, typechecks and scoped lint passed.
