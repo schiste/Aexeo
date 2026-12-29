@@ -76,7 +76,8 @@ def audit(article, cases, reviews, cli, input_format):
         command = [cli, "content", str(article), "--input-format", input_format,
                    "--preset", "claims", "--preset-source", f"claims={preset}",
                    "--format", "json", *evidence]
-        result = subprocess.run(command, capture_output=True, timeout=120, check=False)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=120, check=False)
         if result.returncode not in (0, 1, 2):
             raise ValueError("Aexeo evaluation failed")
         report = strict_json(result.stdout)

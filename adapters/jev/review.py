@@ -7,11 +7,12 @@ from json_input import loads as strict_json
 from support_policy import LABELS, PROTOCOLS, is_probability, require_threshold, support_decision
 from pathlib import Path
 import sys
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 import urllib.error
 import urllib.request
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def request_body(claim, source, model):
@@ -60,7 +61,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def request_json(request):
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-            return strict_json(response.read())
+            # HTTPResponse.length accounts for chunked transfer and is decremented
+            # by read(). Preserve the original value to detect truncated replies.
+            expected = getattr(response, "length", None)
+            if expected is not None and expected > MAX_RESPONSE_BYTES:
+                raise ValueError("provider response exceeds size limit")
+            data = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(data) > MAX_RESPONSE_BYTES:
+                raise ValueError("provider response exceeds size limit")
+            if expected is not None and len(data) < expected:
+                raise IncompleteRead(data, expected - len(data))
+            return strict_json(data)
     except urllib.error.HTTPError as error:
         # HTTP failures own a response too, but never enter the with block.
         try:
