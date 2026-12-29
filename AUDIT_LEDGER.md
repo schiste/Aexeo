@@ -897,3 +897,7 @@ The AST scan rejected both live reader leaks in 0.28 s and synthetic raw pipes, 
 ### Phase C · Jev transport and checkpoints
 
 Reproduced open bodies on a live loopback redirect and a mocked provider failure. Both paths close before rethrow. The managed temporary file retains atomic replacement, flush and sync. Disk-full injection preserves the old checkpoint with no residual file. Reviewed redirect refusal, private diagnostics, failure identity and lock scope. All 54 Jev tests passed. Python gates and Ruff passed with no remaining Jev resource findings.
+
+### Phase C · Local model transport
+
+Scoped the HTTP response separately from its connection. Oversize, read-error and successful response assertions failed before the patch and now pass. Reviewed exceptions, byte cap and original model validation. All 30 semantic adapter tests passed with resource warnings treated as errors, plus Ruff and applicable static checks.
