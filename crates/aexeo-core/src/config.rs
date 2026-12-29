@@ -1,4 +1,4 @@
-mod defaults;
+pub(crate) mod defaults;
 mod docs;
 pub(crate) mod env;
 mod load;
