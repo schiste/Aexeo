@@ -12,6 +12,19 @@ function store() {
 }
 const request = { audit_id: "a", gate_id: "style", finding_index: 0, decision: "retain_with_explanation" as const, explanation: "  The causal clause is intentional.  " };
 describe("revision-bound editorial review", () => {
+  it.each(["retain_with_explanation", "needs_revision", "not_applicable"] as const)(
+    "stores %s at the 2000-character limit after trimming", async decision => {
+      const kv = { ...store(), delete: async () => false } as KvNamespace;
+      const explanation = "x".repeat(2000);
+      await expect(setReviewDisposition(kv, { ...request, decision, explanation: ` ${explanation} ` }))
+        .resolves.toMatchObject({ status: "recorded", review: { explanation, decision } });
+      await expect(setReviewDisposition(kv, { ...request, decision, explanation: explanation + "x" }))
+        .resolves.toEqual({ status: "not_recorded", reason: "invalid_review" });
+      await expect(getReviewDisposition(kv, request))
+        .resolves.toMatchObject({ status: "recorded", review: { explanation, decision } });
+    },
+  );
+
   it("keeps the host actor for each of ten concurrent submissions", async () => {
     const kv = { ...store(), delete: async () => false } as KvNamespace;
     const user = { id: "" };

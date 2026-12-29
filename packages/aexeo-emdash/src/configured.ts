@@ -63,6 +63,7 @@ import { enum as zEnum, type infer as Infer, type ZodType, json, number, strictO
 import { auditCandidate, auditRevision, getRevisionAudit } from "./revision-audit.js";
 import type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
 export type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
+import { REVIEW_DECISIONS, EXPLANATION_LIMIT } from "./review-policy.js";
 import { getReviewDisposition, getReviewHistory, setReviewDisposition } from "./review-dispositions.js";
 
 const revisionSchema = strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() });
@@ -70,7 +71,7 @@ const getAuditSchema = strictObject({ audit_id: uuid() });
 const candidateSchema = strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128), candidate: json() });
 
 const reviewKeySchema = strictObject({ audit_id: uuid(), gate_id: string().min(1).max(128), finding_index: number().int().min(0) });
-const reviewSchema = reviewKeySchema.extend({ decision: zEnum(["retain_with_explanation", "needs_revision", "not_applicable"]), explanation: string().trim().min(1).max(2000) });
+const reviewSchema = reviewKeySchema.extend({ decision: zEnum(REVIEW_DECISIONS), explanation: string().trim().min(1).max(EXPLANATION_LIMIT) });
 
 function isSavedContent(value: unknown, collection: string): value is EmdashContentItem {
   const nullableText = (item: unknown) => item === null || typeof item === "string";
