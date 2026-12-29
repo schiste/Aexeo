@@ -1,0 +1,44 @@
+{
+  "plugins": ["import"],
+  "categories": { "correctness": "off" },
+  "rules": { "import/no-cycle": "error" },
+  "overrides": [
+    {
+      "files": ["**/admin/*.tsx"],
+      "rules": {
+        "no-restricted-globals": ["error", "fetch", "XMLHttpRequest"],
+        "no-restricted-properties": ["error", {"property": "fetch"}, {"property": "json"}]
+      }
+    },
+    {
+      "files": ["**/admin/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": ["error", {"patterns": [{"group": ["../plugin.js", "../stored-records.js", "../presence-check.js", "../*-route.js", "../wasm-init.js", "../configured.js", "../sidecar.js"], "allowTypeImports": true}]}]
+      }
+    },
+    {
+      "files": ["packages/aexeo-crawl-worker/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {"patterns": [{"group": ["**/aexeo-emdash/src/**", "!**/aexeo-emdash/src/worker-contract.js"]}]}]
+      }
+    },
+    {
+      "files": ["**/content-presets.ts"],
+      "rules": {
+        "no-restricted-properties": ["error", {"property": "fetch"}]
+      }
+    },
+    {
+      "files": ["packages/aexeo-emdash/src/*-route.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {"patterns": [{"group": ["./*-route.js"], "allowTypeImports": true}]}]
+      }
+    },
+    {
+      "files": ["**/fragment-evaluation.ts", "**/*-schema.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {"patterns": [{"group": ["./plugin.js", "./*-route.js", "./configured.js", "./wasm-init.js"], "allowTypeImports": true}]}]
+      }
+    }
+  ]
+}
