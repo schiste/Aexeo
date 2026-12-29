@@ -77,3 +77,35 @@ fn oversized_collection_is_rejected_before_json_parsing() {
             .contains("collection exceeds the auxiliary input byte limit")
     );
 }
+
+#[test]
+fn ambiguous_auxiliary_json_is_a_user_error_before_evaluation() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("article.txt");
+    let auxiliary = dir.path().join("data.json");
+    fs::write(&input, "article").unwrap();
+    for (flag, data) in [
+        ("--metadata", r#"{"title":"old","title":"new"}"#),
+        (
+            "--collection",
+            r#"[{"id":"one","metadata":{"topic":"old","topic":"new"}}]"#,
+        ),
+        (
+            "--collection",
+            r#"[{"id":"one","evidence_sources":{"source":"old","source":"new"}}]"#,
+        ),
+    ] {
+        fs::write(&auxiliary, data).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aexeo-cli"))
+            .arg("content")
+            .arg(&input)
+            .args(["--preset", "article", flag])
+            .arg(&auxiliary)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{flag}: {error}");
+        assert!(output.stdout.is_empty());
+        assert!(error.contains("duplicate JSON field"), "{flag}: {error}");
+    }
+}

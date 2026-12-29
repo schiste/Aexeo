@@ -21,6 +21,14 @@ use std::{
 // whole command as well, so many individually valid files cannot grow unbounded.
 const MAX_AUXILIARY_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 
+/// Decode bounded auxiliary data without letting duplicate metadata or
+/// evidence names overwrite an earlier observation before validation.
+fn parse_auxiliary_json<T: serde::de::DeserializeOwned>(data: &[u8], context: &str) -> Result<T> {
+    let value = aexeo_contracts::content_gate_change_validation::parse_unique_json_value(data)
+        .user_context(context)?;
+    serde_json::from_value(value).user_context(context)
+}
+
 struct AuxiliaryBudget {
     remaining: usize,
     telemetry: bool,
@@ -208,8 +216,10 @@ pub fn command_content(args: &ArgMatches) -> Result<i32> {
         .get_one::<String>("metadata")
         .map(|path| -> Result<_> {
             let input = auxiliary.read(path, "metadata", MAX_CONTENT_INPUT_BYTES)?;
-            serde_json::from_str(&input)
-                .user_context("metadata must be a JSON object of string values")
+            parse_auxiliary_json(
+                input.as_bytes(),
+                "metadata must be a JSON object of string values",
+            )
         })
         .transpose()?;
     let evidence_sources = args
@@ -235,8 +245,10 @@ pub fn command_content(args: &ArgMatches) -> Result<i32> {
         .get_one::<String>("collection")
         .map(|path| -> Result<_> {
             let data = auxiliary.read(path, "collection", MAX_AUXILIARY_TOTAL_BYTES)?;
-            let items: Vec<ContentInput> = serde_json::from_str(&data)
-                .user_context("collection must be a JSON array of content inputs")?;
+            let items: Vec<ContentInput> = parse_auxiliary_json(
+                data.as_bytes(),
+                "collection must be a JSON array of content inputs",
+            )?;
             let mut ids = std::collections::BTreeSet::new();
             for item in &items {
                 if item.id.trim().is_empty() || !ids.insert(&item.id) {
@@ -1113,10 +1125,7 @@ pub(super) fn load_external_gate_results(
     }
     // A duplicated nested key can otherwise change meaning between producers,
     // validators and this host before the validated snapshot is fingerprinted.
-    let value = aexeo_contracts::content_gate_change_validation::parse_unique_json_value(&data)
-        .user_context("invalid external gate results JSON")?;
-    let results =
-        serde_json::from_value(value).user_context("invalid external gate results JSON")?;
+    let results = parse_auxiliary_json(&data, "invalid external gate results JSON")?;
     if batch {
         aexeo_core::content_extensions::ExternalGateResults::new_for_batch(results)
     } else {
