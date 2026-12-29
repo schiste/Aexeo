@@ -14,7 +14,7 @@ use crate::error::missing_as_none;
 use crate::file_lock::FileLock;
 use crate::reporting::{reports_dir, write_private_file};
 use crate::site::route_from_urlish;
-use crate::verification::load_audit_artifact;
+use crate::verification::load_findings_from_audit;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BingAiRecord {
@@ -214,8 +214,7 @@ pub fn import_bing_ai_export(path: &Path, audit_path: Option<&Path>) -> Result<B
     };
     let mut audit_index = BTreeMap::<String, (usize, usize, usize)>::new();
     if let Some(audit_path) = audit_path {
-        let artifact = load_audit_artifact(audit_path)?;
-        for finding in artifact.findings {
+        for finding in load_findings_from_audit(audit_path)? {
             if let Some(route) = normalize_audit_path_to_route(&finding.path) {
                 let entry = audit_index.entry(route).or_insert((0, 0, 0));
                 entry.0 += 1;

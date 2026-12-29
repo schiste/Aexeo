@@ -1055,3 +1055,7 @@ Project audit writer fields, review bindings, history events and actor identity 
 ### Phase C · CLI output
 
 Move the already saved snapshot, release page HTML capacity for JSON and release the entire site for text and SARIF. Text profiles skip site construction. Saving, graph binding and profile JSON still receive full snapshots. Reviewed errors and filtered summaries, performance budgets and attestation. 18 unit and 31 integration cases passed, including a 1.05 MB replay fixture, zero retained HTML capacity and a 16 KiB test output budget. Formatting and quality passed.
+
+### Phase C · Comparison inputs
+
+The findings reader and its callers in integrations/bing_ai.rs:217 and search_console.rs:33 only need findings and the command. Validate each page then release it. Metrics mode also validates and releases each finding, except legacy arrays which require summary computation. A 1 MiB replay projects below 1 KiB in the test. The complete UTF-8 input is read once so legacy fallback sees the same file. Two internal loaders in the unpublished workspace serve CLI comparisons. Reviewed status, invalid late rows, trailing input and legacy parity. 58 verification and integration tests passed with formatting, quality and cycle checks.
