@@ -59,7 +59,6 @@ export function Facts(): React.JSX.Element {
   const validationOk = canSave(editor);
 
   const loadCurrent = useCallback((afterSave: boolean) => {
-    setLoadError(null);
     return readLatest(reads, async signal => {
       const current = await loadManifest(signal);
       const stored = current.manifest === null ? null : JSON.stringify(current.manifest, null, 2);
@@ -74,11 +73,15 @@ export function Facts(): React.JSX.Element {
     });
   }, [reads]);
 
-  const loadDraft = useCallback(() => {
+  useEffect(() => {
     if (!commands.current) void loadCurrent(false);
   }, [commands, loadCurrent]);
 
-  useEffect(loadDraft, [loadDraft]);
+  const retryLoad = useCallback(() => {
+    if (commands.current) return;
+    setLoadError(null);
+    void loadCurrent(false);
+  }, [commands, loadCurrent]);
 
   const onCopyPrompt = useCallback(() => runExclusive(commands, async signal => {
     setCopying(true);
@@ -124,6 +127,7 @@ export function Facts(): React.JSX.Element {
       await saveManifest(draft, signal);
       if (signal.aborted) return;
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
+      setLoadError(null);
       await loadCurrent(true);
     } catch (err) {
       if (signal.aborted) return;
@@ -156,7 +160,7 @@ export function Facts(): React.JSX.Element {
 
       <section className="rounded border border-kumo-line p-3">
         <h2 className="text-sm font-medium">Status</h2>
-        <ManifestStatus data={data} error={loadError} retry={loadDraft} />
+        <ManifestStatus data={data} error={loadError} retry={retryLoad} />
       </section>
 
       <section className="space-y-3 rounded border border-kumo-line p-3">

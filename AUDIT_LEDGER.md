@@ -917,3 +917,7 @@ The HTTP fallback discards an unused response when streaming compilation fails. 
 ### Phase C · Worker streams
 
 Nine workerd stream cases failed before the patch. Release locks in finally, discard unused provider bodies and report generic cleanup failures without exposing payloads. Tested rejected and stalled cancellation, ready failure and 413. Canceling a declared oversized upload before acquiring its reader caused EPIPE before the 413, so workerd retains ownership there. Reviewed auth order, body caps and error precedence. All 47 worker tests and the configured plugin test passed along with typechecks, resource and error gates.
+
+### Phase C · Manifest load effect
+
+Made set-state-in-effect a hard failure after reproducing the Facts finding. Mount now starts the abortable load without synchronously resetting already-empty error state. Manual retry and post-save paths still clear the error. Reviewed in-flight command guards and load callbacks. Both typechecks, 599 plugin cases, Knip, lint and all resource rules passed.
