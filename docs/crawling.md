@@ -123,6 +123,10 @@ lists their known limits.
 - Loopback, private, link-local and unique-local addresses are refused, after DNS
   resolution. This is off when the target itself resolves only to such addresses, so
   local preview keeps working, or with `allow_private_network = true` under `[runtime]`.
+  With the network guard enabled, Playwright shares concurrent DNS checks for the
+  same host and discards each result on completion. The guard refuses unresolved
+  hosts and limits pending lookups to 64 distinct hostnames. Chromium resolves
+  addresses independently, so the check cannot pin the connection to an IP.
 - A response body over `max_response_bytes` under `[runtime]` (20 MiB by default) is
   a refused fetch. The Playwright engine does not apply this cap.
 - A fetch of an optional artifact that the boundary refuses gives a warning: `CRW002`
@@ -142,6 +146,11 @@ new checkpoint file is created readable only by its owner (mode 0600 on Unix); a
 existing one keeps its mode.
 
 ## Checkpoints
+
+Keep each checkpoint private to one site, account and crawl configuration.
+Start a fresh crawl when changing accounts, tenants or request headers.
+The checkpoint can contain pages from the previous session, and the resume
+checks cannot establish which account supplied them.
 
 `--resume` refuses a checkpoint whose version, base URL, host or engine differs from
 the current run, before sending any request. Where a resumed crawl sends requests

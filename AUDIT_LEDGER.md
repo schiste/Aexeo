@@ -1,6 +1,6 @@
 # Aexeo audit ledger
 
-Baseline [schiste/Aexeo main at 8b1a1a6](https://github.com/schiste/Aexeo/tree/8b1a1a6687d177e0ca16b2f3f0b5708d1f2db927). All source line numbers refer to that revision.
+Baseline [schiste/Aexeo main at 8b1a1a6](https://github.com/schiste/Aexeo/tree/8b1a1a6687d177e0ca16b2f3f0b5708d1f2db927). Source locations refer to the revision listed in each discovery manifest, or to this baseline when no revision is specified.
 
 ## Execution order
 
@@ -31,7 +31,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 - [x] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
 - [x] **#6** Over-fetching and payload bloat · GREEN
 - [x] **#10** CPU hotspots and render thrashing · YELLOW
-- [ ] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
+- [x] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
 
 GREEN uses direct worker execution. YELLOW scopes discovery and patching to one directory or module at a time (max discovery, xhigh patching). RED requires frontier planner or human design review before a lightweight worker proceeds past Phase A.
 
@@ -1247,3 +1247,36 @@ One source index owns evidence. Recount destinations from borrowed slices and po
 ### Phase C · Incremental content retention
 
 Account for retained auxiliary inputs, field indexes and each report with one 64 MiB compact JSON budget. Item source limits remain separate. Share snapshot and required metadata across composed scopes. Validate identities even when metadata can be dropped. Review covered the existing NotChecked result, candidate reuse, public signatures and serialization. All 51 focused tests passed, including exact limits, oversized evidence and composed scopes. All 2,057 workspace cases, both Clippy runs, formatting and static checks passed.
+
+### Phase D · Verification and CI
+
+Added `npm run check:cache` to CI. Documented the two independent 64 MiB budgets, browser resolution limits and checkpoint privacy. Diff review covered public declarations, per-request ordering, replay across sessions and explicit errors on over-budget data. Independent KV clients lack atomic compare-and-set. Saved checkpoints cannot verify account changes. The host must isolate KV and remount the admin page when changing identities.
+
+## Final verification across the four waves
+
+The tested code is [120c567](https://github.com/schiste/Aexeo/commit/120c567b0adc0e865f0764da8585973a1a734f99). The closing batch adds CI wiring and documentation. The repository reports test outcomes, limits and findings. It defines no letter-grade scale.
+
+All 17 checks below passed individually on Node 24 and Python. Times are elapsed seconds from one local run, including npm startup for the npm commands. Use `npm run check:<name>` for the short names and `python3 scripts/check-<name>.py` for the two Python checks. The table measures the fast checks separately from builds, secret scanning, audits and behavioral tests. Under concurrent compilation the resource check also recorded a 2.15 s run.
+
+| Audit | Fast check and seconds | Verification |
+| --- | --- | --- |
+| #4 | dead 1.682 | Knip and unused-binding checks passed. Both TypeScript projects reject unused locals and parameters. |
+| #13 | deps 1.514 | Five JS budgets passed. The configured bundle went from 949,718 to 428,280 bytes against a 430,000-byte limit. |
+| #11 | config 0.370 | Gitleaks and the public bundle scan found no matches. |
+| #5 | type-boundaries (Python) 0.143 | Both plugin typechecks and Worker typechecking passed. |
+| #12 | typed 1.169 | Zero violations of the typed rules. |
+| #14 | layers 0.347, module-cycles (Python) 0.322 | Both boundary checks and the cycle fixtures passed. |
+| #1 | lifecycle 0.411 | Transition tests cover invalid events and stale completions. |
+| #7 | errors 0.552 | The silent-error scan passed. Tests cover failed reads, mutations and unconfirmed writes. |
+| #8 | concurrency 0.901 | Ten-way mutation and file-ownership tests passed. |
+| #9 | duplication 0.991 | 1,273 repeated lines out of 87,235 (1.459%, ceiling 2%). |
+| #2 | resources 0.574 | Plugin and Worker tests ran with listener warnings treated as failures. |
+| #3 | io 0.983 | Parallel reads, bounded concurrency and ordered writes passed their fixtures. |
+| #6 | payloads 0.353 | Projection, pagination and malformed-record checks passed. |
+| #10 | cpu 0.894, hotpaths 0.232 | All 26 performance budgets and the mounted render-count tests passed. |
+| #15 | cache 0.966 | Concurrent misses, cache identity, invalidation, denied access and retention limits passed. |
+
+- Rust passed 2,057 tests, formatting, both Clippy checks, all five isolated crate checks, the Rust 1.88 minimum-version build check and the release installer smoke test. Workspace line coverage measured 95.23% with cargo-llvm-cov 0.9.1 against an 87% floor. The focused Playwright run passed 33 cases with Chromium available.
+- The plugin passed 716 tests, the Worker passed 51 and their configured integration passed. All nine WASM smoke scripts and the 20-iteration startup check passed. All five public entry declaration hashes and the CLI help comparison matched. The separate WASM binary grew from 4,628,169 bytes after #10 to 4,830,212 bytes.
+- The adapter runs passed 60 Jev, 30 semantic, 44 syntax with the pinned English model and 11 revision tests. The 162 independent schema and decision checks, 28 corpus splits, four receipt interoperability cases, 24 release tests and CLI integrations passed.
+- Both npm production audits, RustSec, license checks, unused-dependency detection, generated docs and link checks passed. The repository quality report contained zero findings. These are local results. GitHub Actions has a separate queue.
