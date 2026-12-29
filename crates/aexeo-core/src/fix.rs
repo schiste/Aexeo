@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::Config;
+use crate::error::missing_as_none;
 use crate::generate::{
     LLMS_GENERATED_MARKER, build_link_suggestions, render_bundle_llms_txt, render_llms_txt,
     render_robots_txt,
@@ -28,12 +29,19 @@ pub struct FixReport {
     pub skipped: Vec<SkippedFix>,
 }
 
+/// Retain the actual input only for files we plan to write. Later passes
+/// compose on the staged text and never change the expected disk contents.
+struct StagedFix {
+    original: Option<String>,
+    text: String,
+}
+
 /// In-memory result of every fix pass. Passes never touch the disk, so a dry
 /// run reports exactly what a real run writes, and a pass that fails leaves
 /// the site as it was.
 #[derive(Default)]
 struct FixPlan {
-    pending: BTreeMap<PathBuf, String>,
+    pending: BTreeMap<PathBuf, StagedFix>,
     skipped: BTreeMap<PathBuf, String>,
 }
 
@@ -41,13 +49,15 @@ impl FixPlan {
     /// Current text of a file, including changes earlier passes planned, or
     /// `None` when the file cannot be safely rewritten (recorded as skipped).
     fn read(&mut self, path: &Path) -> Result<Option<String>> {
-        if let Some(text) = self.pending.get(path) {
-            return Ok(Some(text.clone()));
+        if let Some(staged) = self.pending.get(path) {
+            return Ok(Some(staged.text.clone()));
         }
         if self.skipped.contains_key(path) {
             return Ok(None);
         }
-        if let Some(reason) = unsafe_to_replace(path)? {
+        if let Some(reason) = unsafe_to_replace(
+            &fs::symlink_metadata(path).with_context(|| format!("reading {}", path.display()))?,
+        ) {
             self.skip(path, reason);
             return Ok(None);
         }
@@ -61,8 +71,13 @@ impl FixPlan {
         }
     }
 
-    fn stage(&mut self, path: &Path, text: String) {
-        self.pending.insert(path.to_path_buf(), text);
+    fn stage(&mut self, path: &Path, original: Option<String>, text: String) {
+        match self.pending.entry(path.to_path_buf()) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => entry.get_mut().text = text,
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(StagedFix { original, text });
+            }
+        }
     }
 
     fn skip(&mut self, path: &Path, reason: impl Into<String>) {
@@ -73,17 +88,22 @@ impl FixPlan {
         let Some(raw_text) = self.read(path)? else {
             return Ok(());
         };
+        self.stage_head_tags(path, raw_text, tags);
+        Ok(())
+    }
+
+    fn stage_head_tags(&mut self, path: &Path, raw_text: String, tags: &[String]) {
         let updated = inject_head_tags(&raw_text, tags);
         if updated != raw_text {
-            self.stage(path, updated);
+            self.stage(path, Some(raw_text), updated);
         }
-        Ok(())
     }
 
     fn finish(self, dry_run: bool) -> Result<FixReport> {
         if !dry_run {
-            for (path, text) in &self.pending {
-                write_atomic(path, text).with_context(|| format!("writing {}", path.display()))?;
+            for (path, staged) in &self.pending {
+                write_atomic(path, &staged.text, staged.original.as_deref())
+                    .with_context(|| format!("writing {}", path.display()))?;
             }
         }
         Ok(FixReport {
@@ -99,41 +119,69 @@ impl FixPlan {
 
 /// Replacing a file by rename would detach a symlink or a hard link from what
 /// it points at, so those are refused the same way `content --fix` refuses them.
-fn unsafe_to_replace(path: &Path) -> Result<Option<&'static str>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
+fn unsafe_to_replace(metadata: &fs::Metadata) -> Option<&'static str> {
     if !metadata.file_type().is_file() {
-        return Ok(Some("not a regular file (symlinks are not rewritten)"));
+        return Some("not a regular file (symlinks are not rewritten)");
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink() > 1 {
-            return Ok(Some("has multiple hard links"));
+            return Some("has multiple hard links");
         }
     }
-    Ok(None)
+    None
 }
 
-/// Write through a sibling temporary file and a rename, so a crash or a full
-/// disk leaves either the old file or the new one, never a truncated page.
-fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let destination_permissions = match fs::metadata(path) {
-        Ok(metadata) => Some(metadata.permissions()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let (mut temp, temp_path) = create_temp_sibling(path, destination_permissions.is_some())?;
+/// Serialize cooperating fixers on the original inode without placing lock
+/// files in the published site. A waiter must still re-read the *path*
+/// because the previous fixer may have renamed a replacement over it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn lock_original(path: &Path) -> io::Result<fs::File> {
+    use rustix::fs::{FlockOperation, OFlags, flock};
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(path)?;
+    flock(&file, FlockOperation::LockExclusive)?;
+    Ok(file)
+}
+
+/// Publish complete files only. A new destination must still be absent,
+/// and an existing destination must still match the bytes we planned from.
+fn write_atomic(path: &Path, text: &str, original: Option<&str>) -> Result<()> {
+    let (mut temp, temp_path) = create_temp_sibling(path, original.is_some())?;
     let result = (|| {
         temp.write_all(text.as_bytes())?;
-        if let Some(permissions) = destination_permissions {
-            temp.set_permissions(permissions)?;
+        if let Some(original) = original {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let _lock = lock_original(path)?;
+            let metadata = fs::symlink_metadata(path)?;
+            if let Some(reason) = unsafe_to_replace(&metadata) {
+                anyhow::bail!("refusing to replace file: {reason}");
+            }
+            temp.set_permissions(metadata.permissions())?;
+            temp.sync_all()?;
+            drop(temp);
+            // A non-cooperating editor can still race a portable rename.
+            // Recheck both the bytes and the safety policy immediately before it.
+            let unchanged = fs::read(path)? == original.as_bytes();
+            let current = fs::symlink_metadata(path)?;
+            anyhow::ensure!(
+                unchanged
+                    && unsafe_to_replace(&current).is_none()
+                    && current.permissions() == metadata.permissions(),
+                "file changed after fix planning"
+            );
+            fs::rename(&temp_path, path)?;
+        } else {
+            temp.sync_all()?;
+            drop(temp);
+            fs::hard_link(&temp_path, path)?;
+            fs::remove_file(&temp_path)?;
         }
-        temp.sync_all()?;
-        fs::rename(&temp_path, path)
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
@@ -353,7 +401,7 @@ fn plan_related_link_insertions(plan: &mut FixPlan, site: &Site, config: &Config
             format!("{}{}", raw_text, section)
         };
         if updated != raw_text {
-            plan.stage(&source_page.path, updated);
+            plan.stage(&source_page.path, Some(raw_text), updated);
         }
     }
     Ok(())
@@ -411,7 +459,7 @@ fn plan_schema_injection_fixes(plan: &mut FixPlan, root: &Path) -> Result<()> {
         if to_inject.is_empty() {
             continue;
         }
-        plan.inject_into_head(&html_path, &to_inject)?;
+        plan.stage_head_tags(&html_path, raw_text, &to_inject);
     }
     Ok(())
 }
@@ -559,7 +607,7 @@ fn plan_discovery_link_fixes(plan: &mut FixPlan, root: &Path) -> Result<()> {
             continue;
         }
         let tag = format!(r#"<link rel="alternate" type="text/markdown" href="{href}">"#);
-        plan.inject_into_head(&html_path, &[tag])?;
+        plan.stage_head_tags(&html_path, raw_text, &[tag]);
     }
     Ok(())
 }
@@ -589,7 +637,7 @@ pub fn apply_safe_fixes(root: &Path, config: &Config) -> Result<FixReport> {
 /// marker-less version rendered for this site. Anything else may be hand-written.
 fn plan_llms_fix(plan: &mut FixPlan, site: &Site, root: &Path, config: &Config) -> Result<()> {
     let llms_path = root.join("llms.txt");
-    if fs::symlink_metadata(&llms_path).is_err() {
+    if missing_as_none(fs::symlink_metadata(&llms_path))?.is_none() {
         return Ok(());
     }
     let Some(current) = plan.read(&llms_path)? else {
@@ -606,7 +654,7 @@ fn plan_llms_fix(plan: &mut FixPlan, site: &Site, root: &Path, config: &Config) 
             .any(|line| line.trim() == LLMS_GENERATED_MARKER)
         || generated.strip_suffix(&format!("{LLMS_GENERATED_MARKER}\n")) == Some(current.as_str());
     if is_generated {
-        plan.stage(&llms_path, generated);
+        plan.stage(&llms_path, Some(current), generated);
     } else {
         plan.skip(
             &llms_path,
@@ -622,22 +670,20 @@ fn plan_llms_fix(plan: &mut FixPlan, site: &Site, root: &Path, config: &Config) 
 /// one. Existing directives are always kept.
 fn plan_robots_fix(plan: &mut FixPlan, root: &Path, site_url: &str) -> Result<()> {
     let robots_path = root.join("robots.txt");
-    if fs::symlink_metadata(&robots_path).is_err() {
-        plan.stage(&robots_path, render_robots_txt(site_url));
+    if missing_as_none(fs::symlink_metadata(&robots_path))?.is_none() {
+        plan.stage(&robots_path, None, render_robots_txt(site_url));
         return Ok(());
     }
     let Some(text) = plan.read(&robots_path)? else {
         return Ok(());
     };
     if !text.to_ascii_lowercase().contains("sitemap:") {
-        plan.stage(
-            &robots_path,
-            format!(
-                "{}\nSitemap: {}/sitemap.xml\n",
-                text.trim_end(),
-                site_url.trim_end_matches('/')
-            ),
+        let updated = format!(
+            "{}\nSitemap: {}/sitemap.xml\n",
+            text.trim_end(),
+            site_url.trim_end_matches('/')
         );
+        plan.stage(&robots_path, Some(text), updated);
     }
     Ok(())
 }
@@ -668,6 +714,9 @@ pub fn apply_safe_fixes_with_options(
 
     plan.finish(options.dry_run)
 }
+
+#[cfg(test)]
+mod concurrency;
 
 #[cfg(test)]
 mod tests {
@@ -1190,7 +1239,7 @@ mod tests {
         let path = temp_dir.path().join("page.html");
         write(&path, "old");
 
-        super::write_atomic(&path, "new")?;
+        super::write_atomic(&path, "new", Some("old"))?;
 
         assert_eq!(fs::read_to_string(&path)?, "new");
         assert_eq!(fs::read_dir(temp_dir.path())?.count(), 1);
@@ -1200,12 +1249,12 @@ mod tests {
     #[test]
     fn failed_atomic_write_removes_its_temporary_file() -> Result<()> {
         let temp_dir = tempfile::tempdir().unwrap();
-        // Renaming a file over a non-empty directory fails after the temporary
+        // Linking a new file over an existing directory fails after the temporary
         // file has been written.
         let target = temp_dir.path().join("target");
         write(&target.join("keep.txt"), "kept");
 
-        assert!(super::write_atomic(&target, "new").is_err());
+        assert!(super::write_atomic(&target, "new", None).is_err());
 
         assert_eq!(fs::read_dir(temp_dir.path())?.count(), 1);
         assert_eq!(fs::read_to_string(target.join("keep.txt"))?, "kept");
@@ -1245,7 +1294,7 @@ mod tests {
         write(&path, "old");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
 
-        super::write_atomic(&path, "new")?;
+        super::write_atomic(&path, "new", Some("old"))?;
 
         assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o640);
         Ok(())
