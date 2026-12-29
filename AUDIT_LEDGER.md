@@ -722,3 +722,7 @@ Abort older audit, review and history reads. Write acknowledgements cannot repla
 ### Phase C · Concurrent validation
 
 Three failures reproduced for superseded manifest and document snapshots. Save marks prior findings unavailable. A validator must own the latest attempt and see identical inputs before write. Ten delayed requests cannot replace newer output. Reviewed error transport and queue scope. 26 tests, typechecks and lint passed.
+
+### Phase C · Presence refresh ownership
+
+Compare entity name, website, aliases, prior cache and refresh generation before committing a provider result. Five failures reproduced, including ten delayed requests and a concurrent external cache write. Reviewed the no-manifest and no-organization returns. 35 tests, typechecks, Knip and lint passed. Persisted same-name cache drift remains in #15.
