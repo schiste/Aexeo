@@ -9,10 +9,28 @@ from pathlib import Path
 LABELS = {"supported", "contradicted", "uncertain"}
 
 
+def _required_text(record: object, field: str) -> str:
+    value = record.get(field) if isinstance(record, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a nonempty string")
+    return value
+
+
+def _index_by_id(records):
+    by_id = {}
+    for record in records:
+        key = _required_text(record, "id")
+        if key in by_id:
+            raise ValueError("duplicate id")
+        by_id[key] = record
+    return by_id
+
+
 def validate_review(example, review):
     """Check a bound review without requiring or inventing an accuracy label."""
-    if review["claim"] != example["claim"] or review["source_text"] != example["source_text"]:
-        raise ValueError("review does not match example")
+    for field in ("claim", "source_text"):
+        if _required_text(review, field) != _required_text(example, field):
+            raise ValueError("review does not match example")
     reviewer = review["reviewer"]
     provenance = review["provenance"]
     protocol = provenance["protocol"]
@@ -35,11 +53,11 @@ def validate_review(example, review):
 
 def validate_saved(examples, reviews):
     """Validate saved reviews against input snapshots without assigning labels."""
-    by_id = {example["id"]: example for example in examples}
+    by_id = _index_by_id(examples)
     seen = set()
     identity = None
     for item in reviews:
-        key = item["id"]
+        key = _required_text(item, "id")
         if key in seen or key not in by_id:
             raise ValueError("duplicate or unknown review id")
         seen.add(key)
@@ -54,12 +72,7 @@ def validate_saved(examples, reviews):
 def evaluate(examples, reviews):
     if not isinstance(examples, list) or not examples or not isinstance(reviews, list):
         raise ValueError("examples and reviews must be nonempty arrays")
-    by_id = {}
-    for review in reviews:
-        key = review["id"]
-        if key in by_id:
-            raise ValueError("duplicate review id")
-        by_id[key] = review
+    by_id = _index_by_id(reviews)
     matched = set()
     correct = accepted = accepted_correct = approvals = false_approvals = 0
     brier = 0.0
@@ -70,7 +83,7 @@ def evaluate(examples, reviews):
     evaluation_threshold = None
     evaluation_protocol = None
     for example in examples:
-        key = example["id"]
+        key = _required_text(example, "id")
         if key in matched or key not in by_id or example["label"] not in LABELS:
             raise ValueError("duplicate, missing, or invalid example")
         matched.add(key)

@@ -38,6 +38,27 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(report["by_label"]["contradicted"], {"examples": 1, "raw_choice_accuracy": 0.0, "decisive_coverage": 0.0})
         self.assertEqual(report["by_label"]["uncertain"], {"examples": 0, "raw_choice_accuracy": None, "decisive_coverage": None})
 
+    def test_invalid_identity_and_snapshots_cannot_match_by_python_equality(self):
+        for check in (evaluate.evaluate, evaluate.validate_saved):
+            for field, value, recorded in (
+                ("id", True, 1), ("id", "", ""), ("id", "   ", "   "),
+                ("claim", None, None), ("source_text", [], []), ("source_text", " ", " "),
+            ):
+                examples, reviews = self.inputs()
+                examples[0][field] = value
+                target = reviews[0] if field == "id" else reviews[0]["review"]
+                target[field] = recorded
+                with self.subTest(check=check.__name__, field=field, value=value), self.assertRaises(ValueError):
+                    check(examples, reviews)
+
+    def test_saved_inventory_is_unique_and_allows_cases_without_a_review(self):
+        examples, reviews = self.inputs()
+        with self.assertRaises(ValueError):
+            evaluate.validate_saved(examples + examples[:1], reviews)
+        del examples[1]["source_text"]
+        self.assertEqual(evaluate.validate_saved(examples, reviews[:1]),
+                         ("jev:pinned", 0.8, "aexeo-jev-support-v1"))
+
     def test_stale_or_unmatched_review_is_rejected(self):
         examples, reviews = self.inputs()
         reviews[0]["review"]["source_text"] = "changed"
