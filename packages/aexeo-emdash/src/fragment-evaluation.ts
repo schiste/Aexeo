@@ -47,6 +47,7 @@ export async function evaluateFragments(
       // A fragment is not an observed rendered page or a page metadata source.
       adapted.document.observed_metadata_fields = [];
       delete adapted.document.description_source_observed;
+      // oxlint-disable-next-line no-await-in-loop -- Preserve private fragment provider order and one in-flight evaluation per document.
       const report = await evaluate(adapted.document, name, preset.sources, field);
       const findings = projectPresetFindings(report).map(finding => withCmsSourceLocation(finding, adapted));
       assessments.push({ field, preset: name, status: "evaluated", report, findings });

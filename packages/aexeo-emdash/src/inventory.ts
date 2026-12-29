@@ -122,6 +122,7 @@ export async function exportLinkInventory(
     for (let count = 0; count < limit; count += 1) {
       let batch;
       try {
+        // oxlint-disable-next-line no-await-in-loop -- The prior page supplies the cursor and determines truncation.
         batch = await content.list(collection, { limit: MAX_ITEMS_PER_PAGE, ...(cursor === undefined ? {} : { cursor }) });
       } catch {
         issues.add("collection_read_failed");
@@ -148,6 +149,7 @@ export async function exportLinkInventory(
       // unbounded number of CMS requests. A failed item does not abort a batch.
       const urls: ({ url: string | null } | { error: true } | { malformed: true })[] = [];
       let next = 0;
+      // oxlint-disable-next-line no-await-in-loop -- Finish this bounded URL pool before passing its results to classifiers.
       await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
         for (;;) {
           const index = next++;
@@ -160,7 +162,9 @@ export async function exportLinkInventory(
               continue;
             }
             const url = options.resolveUrl
+              // oxlint-disable-next-line no-await-in-loop -- Use one resolver at a time per URL worker.
               ? await options.resolveUrl(collection, item)
+              // oxlint-disable-next-line no-await-in-loop -- One public URL call per worker enforces the host limit.
               : await content.getPublicUrl(collection, item.id);
             if (url !== null && typeof url !== "string") throw new Error("invalid public URL");
             urls[index] = { url };
@@ -176,6 +180,7 @@ export async function exportLinkInventory(
         const classificationStarted = options.onTelemetry ? Date.now() : 0;
         const classify = options.classify;
         let nextClassification = 0;
+        // oxlint-disable-next-line no-await-in-loop -- Wait for classification before ordered inventory aggregation.
         await Promise.all(Array.from({ length: Math.min(classificationConcurrency, items.length) }, async () => {
           for (;;) {
             const index = nextClassification++;
@@ -184,6 +189,7 @@ export async function exportLinkInventory(
             const item = items[index];
             if (!item || !resolution || !("url" in resolution) || !resolution.url) continue;
             try {
+              // oxlint-disable-next-line no-await-in-loop -- Each worker owns one classification slot until the result is validated.
               const value = await classify(item, resolution.url, collection);
               if (!isObject(value) || !DISPOSITIONS.has(value.disposition)
                   || (value.target != null && typeof value.target !== "string")

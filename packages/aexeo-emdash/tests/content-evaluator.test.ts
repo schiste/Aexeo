@@ -20,6 +20,13 @@ describe("configured content preset", () => {
     expect(JSON.stringify(result)).not.toContain("private-draft");
   });
 
+  it("stops before evaluating later private documents after a fatal preset error", async () => {
+    const evaluate = vi.fn(async (): Promise<never> => { throw new Error("invalid preset"); });
+    const result = await withContentPreset(base, { name: "article" }, evaluate)([doc, { ...doc, route: "/later" }]);
+    expect(result).toMatchObject({ ok: false, reason: "content_preset_error" });
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
   it("adds findings without replacing the existing evaluator", async () => {
     const result = await withContentPreset(base, { name: "custom" }, async () => report)([doc]);
     expect(result.ok && result.findings[0]).toMatchObject({ rule_id: "heading", aexeo_origin: "content_preset" });
