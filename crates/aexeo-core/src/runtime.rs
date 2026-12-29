@@ -1820,7 +1820,7 @@ fn materialize_runtime_site(
     // A resumed crawl may read a separate source. Only the output checkpoint
     // needs ownership, from before resume through its final removal.
     let _checkpoint_lease = if let Some(path) = options.checkpoint_path {
-        Some(FileLock::try_acquire(path).with_context(|| {
+        Some(FileLock::try_checkpoint(path).with_context(|| {
             format!(
                 "cannot acquire exclusive access to crawl checkpoint {}",
                 path.display()
