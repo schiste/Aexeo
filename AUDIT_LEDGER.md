@@ -997,3 +997,33 @@ Both runner modes overlap content with headers and overlap protocol reads for co
 ### Phase D · Verification and CI
 
 Enabled `npm run check:io` in CI. Zero unexplained loop awaits, leaf fetches or known serial groups in 0.36 s. The gate covers syntax and selected read patterns. Behavioral tests measure overlap, host call counts, failure order and request caps. Full local verification passed with 2,038 Rust tests, both Clippy checks, formatting, 610 plugin tests, 48 Worker cases, all WASM suites, five bundle budgets and unchanged entry declarations. Fresh-install gates, Gitleaks, Knip, typed lint, quality, docs and 24 release checks passed. Reviewed public shapes, rejection handling and guarded mutations. GitHub jobs are still queued for recent batches.
+
+## #6 · Over-fetching and payload bloat
+
+### Phase A · Discovery at dc8a2a6
+
+Here E and W denote the EmDash and Worker packages. Rust paths below start at `crates/`.
+
+| Location | Defect and risk | Proposed fix |
+| --- | --- | --- |
+| E/src/data-route.ts:152–216, findings-view.ts:287–326, stored-records.ts:127–129 | List handlers retain full bodies, source mappings, fragment reports and a second findings array per route. | Validate once and project route metadata, keys and list-only records before combining results. Count findings without extra arrays. Preserve malformed and legacy behavior. |
+| E/src/admin/PillarView.tsx:32–48, finding-display.tsx:69–73,132–160 | Each layer retains the full overview and every route assessment to render a subset and four link fields. | Select after response validation at initial load and refresh. Preserve totals, accessibility fallback, secondary chips and route switching. |
+| E/src/admin/RevisionReviews.tsx:48,78–86,166 | Editor retains a full report and reconstructs choices on every edit. | Keep audit identity, limitation, visible gates and ordered finding choices with original gate-local indices. |
+| E/src/revision-audit.ts:402–423, review-dispositions.ts:118–121,143–151 | Returning stored records wholesale can carry unrelated private fields into a response. | Project documented writer and legacy fields after validation. Keep immutable binding, optional actor and extension-bearing reports intact. |
+| adapters/jev/review.py:60–63, clef.py:33, audit_batch.py:79–82 | Reads unlimited provider JSON and captures unused child diagnostics. | Bound single-decision responses, detect truncated fixed-length bodies and discard unused stderr. Preserve close and return-code checks. |
+| adapters/jev/import_scifact.py:23–59 | Holds the full corpus even for a handful of referenced sentences. | Index the ordered claims, validate all corpus rows and keep only requested sentences. Preserve duplicates checks and output order. |
+| aexeo-cli/src/commands/runtime.rs:473–548, output/audit.rs:30–41,91–99 | Rebuilds the saved site snapshot and clones it again to clear HTML. Clearing retains capacity. | Move the saved snapshot into output after persistence, releasing HTML before serialization. Keep filtered totals, performance, attestation and saved replay data. |
+| aexeo-core/src/runtime/artifact_probe.rs:157–188 | A full manifest tree and all path strings are hydrated for at most 64 candidate spellings. | Stream the path projection under the original limit. Validate trailing input and preserve malformed-entry handling and robots checks. |
+| aexeo-core/src/verification.rs:20–32,52–53, aexeo-cli/src/commands/runtime.rs:668,902,1027–1028 | Read-only comparisons keep whole site snapshots, sometimes two, just for summaries or findings. | Bound peak retained data while preserving typed validation, legacy arrays, replay and partial status checks. |
+
+No SQL, ORM, GraphQL schema, SSR hydration or RSC consumer was found. Guard new SQL/ORM patterns and enforce actual client projection budgets in tests. Both installed hosts return full values for KV prefixes and expose no cursor or select there. No extra indexes, truncated lists or new API parameters. CMS lists already page by cursor. Keep full documents for mutations, replay, link-input binding and record validation. Keep both W response formats and the documented finding extensions.
+
+
+| Additional location | Defect and risk | Proposed fix |
+| --- | --- | --- |
+| aexeo-cli/src/commands/runtime.rs:720–728 | Text profiles construct the entire HTML snapshot used only in JSON. | Build site data only for JSON. Preserve performance budget checks. |
+| aexeo-emdash-bridge/src/wasm.rs:490–499 | Matching external results clone and validate a potentially large JSON array twice. | Validate matching arrays once. For stale rows still validate the entire batch before filtering. |
+
+### Phase B · Payload gate
+
+The first run of `npm run check:payloads` reported 20 real sites in 0.35 s. Inline AST probes exercise missing selections, page bounds and direct ORM returns as well as a compliant query. The scanner also guards SQL wildcards and specific production projections. Knip, lint, script self-tests and diff checks passed. Enable the CI step after remediation.
