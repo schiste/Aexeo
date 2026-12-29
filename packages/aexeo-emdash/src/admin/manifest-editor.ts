@@ -1,3 +1,4 @@
+import { passesManifestShape } from "../facts-schema.js";
 import type { ValidationResult } from "./payloads.js";
 
 type Editor =
@@ -26,7 +27,8 @@ export class InvalidStateTransitionError extends Error {
 function approvedReport(editor: Editor): ValidationResult | null {
   if (editor.status !== "checked") return null;
   const { validation, assessment } = editor.report;
-  return validation.valid && validation.errors.length === 0 &&
+  // The editor additionally requires resolution of error-level mismatches.
+  return passesManifestShape(validation) &&
     !assessment.mismatches.some(mismatch => mismatch.severity === "error") ? editor.report : null;
 }
 
