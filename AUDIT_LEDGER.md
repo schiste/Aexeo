@@ -706,3 +706,7 @@ A competing subprocess now exits before a second provider call. The sibling advi
 ### Phase C · Review attribution
 
 A ten-call race reproduced attribution to a reused user object. Capture the host actor before KV yields. All ten history records retain distinct identities. Reviewed current-record semantics, unconfirmed writes and authenticated context. All 14 focused tests, combined 61 cases, lint and typechecks passed.
+
+### Phase C · Manifest requests
+
+Use request refs for synchronous command exclusion through the post-save reload. Cancel replaced reads and ignore stale results even with a noncooperative transport. Ten same-tick invocations made one POST. Rejection, retry, late success and late failure tests passed, with 24 focused cases and 61 combined. Reviewed draft ownership, abort behavior and unchanged published declarations.

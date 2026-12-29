@@ -15,9 +15,10 @@
 // not generation.
 
 import * as React from "react";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from "./manifest-api.js";
 import { canSave, initialEditor, manifestEditor } from "./manifest-editor.js";
+import { readLatest, runExclusive, useRequestSlot } from "./requests.js";
 import type { ManifestData, ValidationResult } from "./payloads.js";
 
 export function ManifestStatus({ data, error, retry }: {
@@ -50,81 +51,88 @@ export function Facts(): React.JSX.Element {
   const [editor, dispatch] = useReducer(manifestEditor, initialEditor);
   const [copying, setCopying] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const loadVersion = useRef(0);
+  const reads = useRequestSlot();
+  const commands = useRequestSlot();
   const { draft } = editor;
   const activity = editor.status === "changed" ? editor.pending : editor.status;
   const busy = copying || activity === "validating" || activity === "saving";
   const validationOk = canSave(editor);
 
-  const loadCurrent = useCallback(async () => {
-    const version = ++loadVersion.current;
+  const loadCurrent = useCallback((afterSave: boolean) => {
     setLoadError(null);
-    try {
-      const res = await loadManifest();
-      if (version !== loadVersion.current) return null;
-      setData(res);
-      return res.manifest === null ? null : JSON.stringify(res.manifest, null, 2);
-    } catch (err) {
-      if (version === loadVersion.current) setLoadError(err instanceof Error ? err.message : String(err));
-      return null;
-    }
-  }, []);
+    return readLatest(reads, async signal => {
+      const current = await loadManifest(signal);
+      const stored = current.manifest === null ? null : JSON.stringify(current.manifest, null, 2);
+      return { current, stored };
+    }, ({ current, stored }) => {
+      setData(current);
+      if (afterSave) dispatch({ type: "saved", draft: stored });
+      else if (stored !== null) dispatch({ type: "loaded", draft: stored });
+    }, err => {
+      setLoadError(err instanceof Error ? err.message : String(err));
+      if (afterSave) dispatch({ type: "saved", draft: null });
+    });
+  }, [reads]);
 
   const loadDraft = useCallback(() => {
-    void loadCurrent().then(stored => {
-      if (stored !== null) dispatch({ type: "loaded", draft: stored });
-    });
-  }, [loadCurrent]);
+    if (!commands.current) void loadCurrent(false);
+  }, [commands, loadCurrent]);
 
   useEffect(loadDraft, [loadDraft]);
 
-  const onCopyPrompt = useCallback(async () => {
+  const onCopyPrompt = useCallback(() => runExclusive(commands, async signal => {
     setCopying(true);
     setToast(null);
     try {
-      const res = await loadManifestPrompt();
+      const res = await loadManifestPrompt(signal);
+      signal.throwIfAborted();
       await navigator.clipboard.writeText(res.prompt);
+      if (signal.aborted) return;
       setToast(
         "Prompt copied to clipboard — paste it into Claude/GPT, answer the LLM's questions, then come back and paste the resulting JSON below.",
       );
     } catch (err) {
+      if (signal.aborted) return;
       setToast(
         `Failed to generate prompt: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      setCopying(false);
+      if (!signal.aborted) setCopying(false);
     }
-  }, []);
+  }), [commands]);
 
-  const onValidate = useCallback(async () => {
+  const onValidate = useCallback(() => runExclusive(commands, async signal => {
     dispatch({ type: "validate" });
     setToast(null);
     try {
-      const report = await validateManifest(draft);
-      dispatch({ type: "validated", report });
+      const report = await validateManifest(draft, signal);
+      if (!signal.aborted) dispatch({ type: "validated", report });
     } catch (err) {
+      if (signal.aborted) return;
       dispatch({ type: "validationFailed" });
       setToast(
         `Validation failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  }, [draft]);
+  }), [commands, draft]);
 
-  const onSave = useCallback(async () => {
+  const onSave = useCallback(() => runExclusive(commands, async signal => {
     if (!validationOk) return;
     dispatch({ type: "save" });
     setToast(null);
     try {
-      await saveManifest(draft);
+      await saveManifest(draft, signal);
+      if (signal.aborted) return;
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
-      dispatch({ type: "saved", draft: await loadCurrent() });
+      await loadCurrent(true);
     } catch (err) {
+      if (signal.aborted) return;
       dispatch({ type: "saveFailed" });
       setToast(
         `Save failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  }, [draft, loadCurrent, validationOk]);
+  }), [commands, draft, loadCurrent, validationOk]);
 
   return (
     <div className="space-y-6 p-4">
