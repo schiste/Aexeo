@@ -487,16 +487,24 @@ pub fn evaluate_content_js(
                 serde_json::from_value(serde_json::Value::Array(values)).map_err(|error| {
                     JsError::new(&format!("failed to parse extension results: {error}"))
                 })?;
-            // Validate every record, even if its coverage is stale, before filtering.
-            aexeo_core::content_extensions::ExternalGateResults::new(values.clone())
-                .map_err(|error| JsError::new(&format!("invalid extension results: {error}")))?;
+            let validate = |results| {
+                aexeo_core::content_extensions::ExternalGateResults::new(results)
+                    .map_err(|error| JsError::new(&format!("invalid extension results: {error}")))
+            };
+            // The common case can transfer the entire snapshot to the validator.
+            if matches.iter().all(|current| *current) {
+                return validate(values);
+            }
+            // Validation consumes its input. Keep only the selected records and
+            // still reject malformed or duplicate results across all coverages.
             let matching = values
-                .into_iter()
+                .iter()
                 .zip(matches)
-                .filter_map(|(value, matches)| matches.then_some(value))
+                .filter_map(|(value, current)| current.then_some(value))
+                .cloned()
                 .collect();
-            aexeo_core::content_extensions::ExternalGateResults::new(matching)
-                .map_err(|error| JsError::new(&format!("invalid extension results: {error}")))
+            validate(values)?;
+            validate(matching)
         })
         .transpose()?;
     let bound = link_observations_json

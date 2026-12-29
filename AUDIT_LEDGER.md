@@ -1063,3 +1063,7 @@ The findings reader and its callers in integrations/bing_ai.rs:217 and search_co
 ### Phase C · Discovery manifest
 
 Project only direct artifact paths with a streaming visitor. Retain at most 64 candidate spellings including fallbacks and check all remaining syntax, numbers and nesting. Reviewed duplicate-key behavior, aliases and disallowed targets. Eight focused tests including 10,000 rows and a 1 MB unused field, Clippy, formatting and cycles passed.
+
+### Phase C · WASM extension inputs
+
+All-current extension results move directly into validation. Mixed coverage copies only selected rows before validating the full set and the selection. Reviewed malformed stale diagnostics, cross-coverage duplicates, all-stale input and unchanged error categories. Eight WASM suites, five declaration hashes, five bundle budgets, focused lint, typecheck and formatting passed.
