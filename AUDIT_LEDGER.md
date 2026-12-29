@@ -369,3 +369,28 @@ The [GitHub validation job](https://github.com/schiste/Aexeo/actions/runs/524127
 ### Phase D · Boundary verification
 
 All 67 original lint findings and the portable-block double cast are resolved. Compiler-option removal, a new unguarded Python reader and an as-never argument all failed isolated negative probes. Source lint and the second check passed in 0.07 s and 0.10 s. CI uses the checked-in lint rules and a companion script. Verified Rust formatting, both Clippy jobs with warnings denied, 1,985 Rust tests and a follow-up path-order test, 43 Jev tests, 491 plugin tests and 38 workerd tests. Five published declarations, both WASM builds, eight smoke scripts, budgets, configuration, docs and quality checks passed. Earlier jobs on #1187, #1188 and #1190 reported the same test clone. Reviewed the borrowed slice correction and guard changes for unchanged runtime behavior. GitHub reruns on later commits remain pending.
+
+## #12 · Redundant defensive checks
+
+### Phase A · Discovery at 1872e01
+
+Typed Oxlint found 52 conditions in 14 EmDash source files and none in the crawl worker. Locations below are relative to E/src unless qualified. Distinguish redundant tests of normalized data from host inputs that can legitimately violate static assumptions.
+
+| Location | Defect and risk | Proposed change |
+| --- | --- | --- |
+| plugin.ts:372–377,421–434,486–546,623–638,687–721,977,1059–1145,1349 and sandbox-list-coverage.ts:25,36 | Two optional checks per logging call hide which capabilities the host supplies. | Keep optional logger resolution and model the actual method contract once. |
+| plugin.ts:918,924, inventory.ts:131,187, fragment-evaluation.ts:31, content-evaluator.ts:161, presence-check.ts:400 | Null guards on apparently non-null host pages, data and provider responses. Removing these would allow malformed inputs to crash or pass. | Inspect host values with object guards at ingress. Preserve invalid-page semantics. |
+| sandbox-entry.ts:111–124, configured.ts:622, env.ts:6 | Interaction already discriminated and normalized, environment assumed present by Node types. | Complete the last branch directly. Maintain sandbox behavior for missing input or process. |
+| adapter.ts:404,478,794,828 | Stored marks can be omitted. Mapping success and final variant are already known. | Describe legacy inputs accurately. Drop proved branches and preserve unsupported-block handling. |
+| revision-audit.ts:99,149,228,263 | Candidate serialization can fail and remote digests may be missing despite types. | Check unknown snapshot and provider values at the boundary. Preserve mismatch handling. |
+| data-route.ts:97–115,204,279–283,411–415, admin/Findings.tsx:330–336, admin/PillarView.tsx:192,237,309–315 | Severity widened after schema checks, required secondary arrays treated as optional. Risks inconsistent ordering or color. | Keep two severity cases and optional layers in private consumers. |
+| telemetry.ts:18–23 and content.ts:173,256–280 | Repeated measurements, path checks and fallback to zero on a known observation obscure partial data. | Use narrowed offsets and measurements. Keep incomplete coverage explicit. |
+| crates/aexeo-core/src/content_gate.rs:4023–4035,5066,5094 and content_gate_verdict.rs:3582–3607 | Empty extrema, absent heading indices and empty identity text cannot occur on validated paths. Silent defaults could mask future drift. | Seed from actual data and carry total helper results through these paths. Keep optional public dispatcher. |
+| adapters/jev/batch.py:31 | Four falsy malformed checkpoints each triggered one mock provider request. | Only absent checkpoints start empty. Reject non-lists before any request. |
+
+Keep validation at separate public entry points, nullable stored fields, omission telemetry, optional route metadata, legacy assessments and incomplete CMS coverage. Maintain external results validation across the public Rust/WASM constructor boundary.
+
+
+### Phase B · Type-aware lint
+
+Pinned the type-aware Oxlint checker as a development tool. `npm run check:typed` detected the 52 original conditions in 0.89 s. Knip passed. Enable automatic execution in the integration job once the findings are cleared. Reviewed the lockfile for platform bindings and integrity hashes. No runtime changes.

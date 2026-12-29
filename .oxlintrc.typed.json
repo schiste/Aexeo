@@ -1,0 +1,11 @@
+{
+  "plugins": [
+    "typescript"
+  ],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "typescript/no-unnecessary-condition": "error"
+  }
+}
