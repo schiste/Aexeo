@@ -358,6 +358,11 @@ fn indexnow_ledger_and_retry_json_contracts_work() {
         }
     });
 
+    let urls = [
+        "https://example.com/b",
+        "https://example.com/a",
+        "https://example.com/b",
+    ];
     let submit = Command::new(bin())
         .arg("indexnow")
         .arg("submit")
@@ -366,7 +371,7 @@ fn indexnow_ledger_and_retry_json_contracts_work() {
         .arg("abc123")
         .arg("--path")
         .arg(temp_dir.path())
-        .arg("https://example.com/a")
+        .args(urls)
         .arg("--format")
         .arg("json")
         .output()
@@ -383,7 +388,11 @@ fn indexnow_ledger_and_retry_json_contracts_work() {
         .unwrap();
     assert!(ledger.status.success());
     let ledger_payload = parse_json(&ledger.stdout);
-    assert_eq!(ledger_payload["result"]["entries"][0]["retryable"], true);
+    let failed = &ledger_payload["result"]["entries"][0];
+    assert_eq!(failed["attempt"], 1);
+    assert_eq!(failed["success"], false);
+    assert_eq!(failed["retryable"], true);
+    assert_eq!(failed["urls"], serde_json::json!(urls));
 
     let retry = Command::new(bin())
         .arg("indexnow")
@@ -398,5 +407,10 @@ fn indexnow_ledger_and_retry_json_contracts_work() {
     assert!(retry.status.success());
     let retry_payload = parse_json(&retry.stdout);
     assert_eq!(retry_payload["result"]["succeeded"], 1);
+    let succeeded = &retry_payload["result"]["entries"][0];
+    assert_eq!(succeeded["attempt"], 2);
+    assert_eq!(succeeded["success"], true);
+    assert_eq!(succeeded["retryable"], false);
+    assert_eq!(succeeded["urls"], failed["urls"]);
     handle.join().unwrap();
 }

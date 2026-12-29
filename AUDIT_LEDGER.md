@@ -20,7 +20,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 ### Wave 3 · Domain correctness and concurrency
 
-- [ ] **#1** Implicit state machines and lifecycle flags · RED
+- [x] **#1** Implicit state machines and lifecycle flags · RED
 - [ ] **#7** Error swallowing and silent failures · GREEN
 - [ ] **#8** Race conditions and concurrency hazards · RED
 - [ ] **#9** Duplicate business logic and semantic drift · RED
@@ -575,3 +575,11 @@ Reproduced ten baseline failures and added two reverse-order cases. Older revisi
 ### Phase C · Revision history
 
 Render history through an exhaustive idle, loading, available or failed state. The reducer accepts completions only for the active version. A new selection, a saved review or a failed audit clears the prior request. Reviewed matching audit and gate keys, stale failures and retry rendering. 93 targeted tests, all static checks, declarations and budgets passed.
+
+### Phase C · IndexNow attempt outcomes
+
+Both initial regression tests failed on the previous implementation. Canonical URL sets identify the same batch across permutations. Select the greatest attempt per original sequence, preferring terminal outcomes on ties, then the latest append among sequences for legacy numbering. Typed outcomes now validate flags before replay. Preserve the existing retry policy for 429, status codes at or above 500 and transport failures. The CLI contract test verifies the original [b, a, b] order on the wire and the failed-to-successful retry sequence. Reviewed keys, attempt overflow, status errors and terminal replay handling. Multi-process coordination is deferred to #8.
+
+### Phase D · Lifecycle verification
+
+All 1,992 workspace tests, 520 plugin tests, 38 workerd tests, typechecks, both Clippy jobs, formatting, Knip, lifecycle and import gates, WASM smoke tests, bundle budgets, docs and quality checks passed. All five published TypeScript declarations are unchanged. The typed gate took 0.96 s. Confirmed no new schema or key, and checked revision ordering and stale callbacks. GitHub checks are still queued on recent batches.

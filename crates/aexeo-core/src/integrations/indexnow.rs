@@ -1,10 +1,13 @@
 //! IndexNow integration: key-file validation, URL ownership checks, batch
 //! submission, and the on-disk ledger that makes retries idempotent.
 
+mod attempt;
+
 use anyhow::{Context, Result, bail};
+use attempt::{AttemptOutcome, next_attempt_number, pending_retries};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -252,7 +255,7 @@ pub fn submit_indexnow(
         submitted_urls: urls.len(),
         key_location: validation.key_location,
         status_code,
-        success: (200..300).contains(&status_code),
+        success: AttemptOutcome::from_status(Some(status_code)) == AttemptOutcome::Succeeded,
         response_body,
     })
 }
@@ -363,28 +366,6 @@ fn write_indexnow_ledger(root: &Path, ledger: &IndexNowLedger) -> Result<PathBuf
     Ok(path)
 }
 
-fn is_retryable_indexnow_status(status_code: u16) -> bool {
-    status_code == 429 || status_code >= 500
-}
-
-fn next_attempt_number(
-    ledger: &IndexNowLedger,
-    endpoint: &str,
-    site_url: &str,
-    urls: &[String],
-) -> usize {
-    ledger
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.endpoint == endpoint && entry.site_url == site_url && entry.urls == urls
-        })
-        .map(|entry| entry.attempt)
-        .max()
-        .unwrap_or(0)
-        + 1
-}
-
 pub fn submit_indexnow_with_ledger(
     root: &Path,
     endpoint: &str,
@@ -400,38 +381,26 @@ pub fn submit_indexnow_with_ledger(
         );
     }
     let mut ledger = load_indexnow_ledger(root)?;
-    let attempt = next_attempt_number(&ledger, endpoint, site_url, urls);
-    let entry = match submit_indexnow(endpoint, site_url, key, urls) {
-        Ok(submission) => IndexNowLedgerEntry {
-            submitted_at: now_epoch_seconds(),
-            attempt,
-            endpoint: endpoint.to_string(),
-            site_url: site_url.to_string(),
-            host: submission.host,
-            key_location: submission.key_location,
-            urls: urls.to_vec(),
-            submitted_urls: submission.submitted_urls,
-            status_code: Some(submission.status_code),
-            success: submission.success,
-            retryable: is_retryable_indexnow_status(submission.status_code),
-            response_body: submission.response_body,
-            error: None,
-        },
-        Err(error) => IndexNowLedgerEntry {
-            submitted_at: now_epoch_seconds(),
-            attempt,
-            endpoint: endpoint.to_string(),
-            site_url: site_url.to_string(),
-            host: validation.host,
-            key_location: validation.key_location,
-            urls: urls.to_vec(),
-            submitted_urls: urls.len(),
-            status_code: None,
-            success: false,
-            retryable: true,
-            response_body: None,
-            error: Some(error.to_string()),
-        },
+    let attempt = next_attempt_number(&ledger, endpoint, site_url, urls)?;
+    let (status_code, response_body, error) = match submit_indexnow(endpoint, site_url, key, urls) {
+        Ok(submission) => (Some(submission.status_code), submission.response_body, None),
+        Err(error) => (None, None, Some(error.to_string())),
+    };
+    let (success, retryable) = AttemptOutcome::from_status(status_code).flags();
+    let entry = IndexNowLedgerEntry {
+        submitted_at: now_epoch_seconds(),
+        attempt,
+        endpoint: endpoint.to_string(),
+        site_url: site_url.to_string(),
+        host: validation.host,
+        key_location: validation.key_location,
+        urls: urls.to_vec(),
+        submitted_urls: urls.len(),
+        status_code,
+        success,
+        retryable,
+        response_body,
+        error,
     };
     ledger.entries.push(entry.clone());
     let _ = write_indexnow_ledger(root, &ledger)?;
@@ -445,29 +414,11 @@ pub fn retry_indexnow_submissions(
 ) -> Result<IndexNowRetryReport> {
     let ledger = load_indexnow_ledger(root)?;
     let ledger_path = indexnow_ledger_path(root);
-    let mut latest_by_batch = BTreeMap::<(String, String, Vec<String>), IndexNowLedgerEntry>::new();
-    for entry in &ledger.entries {
-        let key = (
-            entry.endpoint.clone(),
-            entry.site_url.clone(),
-            entry.urls.clone(),
-        );
-        let should_replace = latest_by_batch
-            .get(&key)
-            .is_none_or(|existing| entry.attempt > existing.attempt);
-        if should_replace {
-            latest_by_batch.insert(key, entry.clone());
-        }
-    }
-    let pending = latest_by_batch
-        .into_values()
-        .filter(|entry| !entry.success && entry.retryable)
-        .take(limit)
-        .collect::<Vec<_>>();
+    let pending = pending_retries(&ledger)?;
     let mut retried = Vec::new();
     let mut succeeded = 0usize;
     let mut failed = 0usize;
-    for entry in pending {
+    for entry in pending.into_iter().take(limit) {
         let result =
             submit_indexnow_with_ledger(root, &entry.endpoint, &entry.site_url, key, &entry.urls)?;
         if result.success {
@@ -633,6 +584,147 @@ mod tests {
         assert_eq!(submission.status_code, 200);
         handle.join().unwrap();
     }
+
+    fn recorded_attempt(urls: &[&str], attempt: usize, status_code: u16) -> IndexNowLedgerEntry {
+        IndexNowLedgerEntry {
+            submitted_at: 100,
+            attempt,
+            endpoint: "http://127.0.0.1:0/indexnow".into(),
+            site_url: "http://127.0.0.1:0".into(),
+            host: "127.0.0.1".into(),
+            key_location: "http://127.0.0.1:0/key.txt".into(),
+            urls: urls.iter().map(|url| url.to_string()).collect(),
+            submitted_urls: urls.len(),
+            status_code: Some(status_code),
+            success: (200..300).contains(&status_code),
+            retryable: matches!(status_code, 429 | 500..),
+            response_body: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn indexnow_retry_respects_later_success_across_legacy_url_orders() {
+        let root = tempfile::tempdir().unwrap();
+        let urls = ["https://example.com/a", "https://example.com/b"];
+        let ledger = IndexNowLedger {
+            entries: vec![
+                recorded_attempt(&urls, 1, 429),
+                recorded_attempt(&urls, 2, 503),
+                // Legacy attempts were numbered independently for each ordering.
+                recorded_attempt(&[urls[1], urls[0], urls[1]], 1, 202),
+            ],
+        };
+        write_indexnow_ledger(root.path(), &ledger).unwrap();
+        let retry = retry_indexnow_submissions(root.path(), "key", 10).unwrap();
+        assert_eq!(retry.attempted, 0);
+        assert_eq!(load_indexnow_ledger(root.path()).unwrap(), ledger);
+    }
+
+    #[test]
+    fn indexnow_retry_rejects_contradictory_outcomes_before_replay() {
+        let root = tempfile::tempdir().unwrap();
+        let mut contradictory = recorded_attempt(&["https://example.com/b"], 1, 200);
+        contradictory.success = false;
+        contradictory.retryable = true;
+        let ledger = IndexNowLedger {
+            entries: vec![
+                recorded_attempt(&["https://example.com/a"], 1, 429),
+                contradictory,
+            ],
+        };
+        write_indexnow_ledger(root.path(), &ledger).unwrap();
+        let error = retry_indexnow_submissions(root.path(), "key", 1).unwrap_err();
+        assert!(error.is::<attempt::InvalidStateTransitionError>());
+        assert_eq!(load_indexnow_ledger(root.path()).unwrap(), ledger);
+    }
+
+    #[test]
+    fn indexnow_retry_distinguishes_terminal_responses_and_transport_failures() {
+        for (code, flags) in [
+            (Some(200), (true, false)),
+            (Some(299), (true, false)),
+            (Some(301), (false, false)),
+            (Some(400), (false, false)),
+            (Some(429), (false, true)),
+            (Some(500), (false, true)),
+            (Some(599), (false, true)),
+            (None, (false, true)),
+        ] {
+            let mut entry = recorded_attempt(&["https://example.com/a"], 1, 200);
+            entry.status_code = code;
+            entry.error = code.is_none().then(|| "transport failure".to_owned());
+            (entry.success, entry.retryable) = flags;
+            let mut ledger = IndexNowLedger {
+                entries: vec![entry],
+            };
+            assert_eq!(
+                pending_retries(&ledger).unwrap().len(),
+                usize::from(flags.1)
+            );
+            ledger.entries[0].retryable = !flags.1;
+            assert!(pending_retries(&ledger).is_err());
+        }
+    }
+
+    #[test]
+    fn indexnow_counter_spans_url_orders_and_preserves_latest_wire_sequence() {
+        let urls = ["https://example.com/a", "https://example.com/b"];
+        let terminal = recorded_attempt(&urls, 3, 400);
+        let reordered = recorded_attempt(&[urls[1], urls[0], urls[1]], 1, 429);
+        let mut other_site = recorded_attempt(&urls, 42, 200);
+        other_site.site_url = "https://other.example.com".into();
+        let mut other_endpoint = recorded_attempt(&urls, 43, 200);
+        other_endpoint.endpoint = "https://other.example.com/indexnow".into();
+        let mut ledger = IndexNowLedger {
+            entries: vec![
+                terminal,
+                recorded_attempt(&urls, 2, 503),
+                reordered.clone(),
+                other_site,
+                other_endpoint,
+            ],
+        };
+        assert_eq!(pending_retries(&ledger).unwrap(), [&reordered]);
+        let next = |ledger: &IndexNowLedger| {
+            next_attempt_number(
+                ledger,
+                &reordered.endpoint,
+                &reordered.site_url,
+                &reordered.urls,
+            )
+        };
+        assert_eq!(next(&ledger).unwrap(), 4);
+        ledger
+            .entries
+            .push(recorded_attempt(&urls, usize::MAX, 200));
+        assert!(next(&ledger).is_err());
+    }
+
+    #[test]
+    fn indexnow_stale_attempt_cannot_reopen_success() {
+        let urls = ["https://example.com/a"];
+        let ledger = IndexNowLedger {
+            entries: vec![
+                recorded_attempt(&urls, 2, 200),
+                recorded_attempt(&urls, 1, 500),
+            ],
+        };
+        assert!(pending_retries(&ledger).unwrap().is_empty());
+    }
+
+    #[test]
+    fn indexnow_terminal_outcomes_win_tied_attempts_in_either_order() {
+        let urls = ["https://example.com/a"];
+        for codes in [[200, 429], [429, 200], [400, 503], [503, 400], [200, 400]] {
+            let entries = codes.map(|code| recorded_attempt(&urls, 1, code));
+            let ledger = IndexNowLedger {
+                entries: entries.into(),
+            };
+            assert!(pending_retries(&ledger).unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn writes_and_retries_indexnow_ledger_entries() {
         let temp_dir = tempfile::tempdir().unwrap();
