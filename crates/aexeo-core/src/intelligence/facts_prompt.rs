@@ -259,41 +259,10 @@ fn collect_schema_types(site: &Site) -> Vec<String> {
             let Ok(value) = serde_json::from_str::<Value>(&block.raw) else {
                 continue;
             };
-            collect_types_recursive(&value, &mut found);
+            found.extend(crate::schema_rules::iter_schema_types(&value));
         }
     }
     found.into_iter().collect()
-}
-
-fn collect_types_recursive(value: &Value, out: &mut BTreeSet<String>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(t) = map.get("@type") {
-                match t {
-                    Value::String(s) => {
-                        out.insert(s.clone());
-                    }
-                    Value::Array(items) => {
-                        for item in items {
-                            if let Value::String(s) = item {
-                                out.insert(s.clone());
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for nested in map.values() {
-                collect_types_recursive(nested, out);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_types_recursive(item, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Collect at most `limit` distinct JSON-LD blocks across the site, deduplicated

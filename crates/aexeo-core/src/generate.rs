@@ -155,40 +155,9 @@ fn schema_types_for_page(page: &Page) -> Vec<String> {
         let Ok(payload) = serde_json::from_str::<Value>(&block.raw) else {
             continue;
         };
-        collect_schema_types(&payload, &mut found);
+        found.extend(crate::schema_rules::iter_schema_types(&payload));
     }
     found.into_iter().collect()
-}
-
-fn collect_schema_types(payload: &Value, out: &mut BTreeSet<String>) {
-    match payload {
-        Value::Object(map) => {
-            if let Some(value) = map.get("@type") {
-                match value {
-                    Value::String(text) => {
-                        out.insert(text.clone());
-                    }
-                    Value::Array(items) => {
-                        for item in items {
-                            if let Value::String(text) = item {
-                                out.insert(text.clone());
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for nested in map.values() {
-                collect_schema_types(nested, out);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_schema_types(item, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn page_summary(page: &Page) -> String {

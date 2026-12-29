@@ -3,65 +3,38 @@ use serde_json::Value;
 pub(super) type SchemaObject = (Value, usize);
 
 pub fn iter_schema_types(payload: &Value) -> Vec<String> {
-    let mut found = Vec::new();
-    match payload {
-        Value::Object(map) => {
-            if let Some(value) = map.get("@type") {
-                match value {
-                    Value::String(text) => found.push(text.clone()),
-                    Value::Array(items) => {
-                        for item in items {
-                            if let Value::String(text) = item {
-                                found.push(text.clone());
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for nested in map.values() {
-                found.extend(iter_schema_types(nested));
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                found.extend(iter_schema_types(item));
-            }
-        }
-        _ => {}
-    }
-    found
+    iter_schema_field_values(payload, "@type")
 }
 
 pub fn iter_schema_field_values(payload: &Value, field_name: &str) -> Vec<String> {
     let mut found = Vec::new();
+    collect_field_values(payload, field_name, &mut found);
+    found
+}
+
+// Preserve traversal order and duplicates. Consumers that need a sorted
+// inventory collect these values into their own set.
+fn collect_field_values(payload: &Value, field_name: &str, found: &mut Vec<String>) {
     match payload {
         Value::Object(map) => {
-            if let Some(value) = map.get(field_name) {
-                match value {
-                    Value::String(text) => found.push(text.clone()),
-                    Value::Array(items) => {
-                        for item in items {
-                            if let Value::String(text) = item {
-                                found.push(text.clone());
-                            }
-                        }
-                    }
-                    _ => {}
+            match map.get(field_name) {
+                Some(Value::String(text)) => found.push(text.clone()),
+                Some(Value::Array(items)) => {
+                    found.extend(items.iter().filter_map(Value::as_str).map(str::to_owned));
                 }
+                _ => {}
             }
             for nested in map.values() {
-                found.extend(iter_schema_field_values(nested, field_name));
+                collect_field_values(nested, field_name, found);
             }
         }
         Value::Array(items) => {
             for item in items {
-                found.extend(iter_schema_field_values(item, field_name));
+                collect_field_values(item, field_name, found);
             }
         }
         _ => {}
     }
-    found
 }
 
 pub(super) fn iter_schema_objects(payload: &Value, depth: usize) -> Vec<SchemaObject> {
@@ -111,6 +84,17 @@ mod tests {
         iter_schema_field_values, iter_schema_objects, iter_schema_types, required_fields_for_type,
     };
     use serde_json::json;
+
+    #[test]
+    fn types_and_field_values_keep_encounter_order_and_multiplicity() {
+        let payload = json!({
+            "@type": ["WebPage", 42, "Article"],
+            "@graph": [{"@type": "Article"}, {"@type": ["Thing", null]}]
+        });
+        let expected = ["WebPage", "Article", "Article", "Thing"];
+        assert_eq!(iter_schema_types(&payload), expected);
+        assert_eq!(iter_schema_field_values(&payload, "@type"), expected);
+    }
 
     /// The single most common shape: a `@graph` array, which is how most
     /// schema generators emit more than one entity.
