@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import batch
+import evaluate
 import review
 
 
@@ -41,6 +42,27 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["provenance"]["protocol"], "aexeo-jev-support-v1")
         result = review.review_from_response("claim", "source", "reliable", 0.8, self.response("contradicted"))
         self.assertEqual(result["support"], "contradicted")
+
+    def test_decisions_round_trip_at_threshold_for_each_provider(self):
+        example = {"id": "x", "claim": "c", "source_text": "s", "label": "supported"}
+        for provider in ("jev", "clef"):
+            for threshold in (0, 0.9, 1):
+                with self.subTest(provider=provider, threshold=threshold):
+                    result = review.review_from_response("c", "s", "uncertain", threshold,
+                                                         self.response(probability=threshold), provider)
+                    self.assertEqual(result["support"], "supported")
+                    metrics = evaluate.evaluate([example], [{"id": "x", "review": result}])
+                    self.assertEqual(metrics["decisive_coverage"], 1)
+                    self.assertEqual(metrics["confidence_brier"], (threshold - 1) ** 2)
+
+    def test_rejects_invalid_threshold_before_transport_or_serialization(self):
+        for threshold in (True, False, float("inf"), float("nan"), -1, 2):
+            with self.subTest(threshold=threshold), patch("urllib.request.build_opener") as opener:
+                with self.assertRaisesRegex(ValueError, "threshold"):
+                    review.review_from_response("c", "s", "uncertain", threshold, self.response())
+                with self.assertRaisesRegex(ValueError, "threshold"):
+                    review.fetch_review("c", "s", "jev-pinned", "uncertain", threshold, "key")
+                opener.assert_not_called()
 
     def test_unexpected_response_model_is_rejected(self):
         with patch("urllib.request.build_opener") as opener:

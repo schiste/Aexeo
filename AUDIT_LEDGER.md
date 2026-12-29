@@ -853,3 +853,7 @@ Used the same projection in upgraded clients. Reviewed legacy v1 bare results, r
 ### Phase C · Source identity
 
 Unified block and span traversal. Reviewed separate pass budgets, alias detection and block short-circuiting. Tested mixed inputs, depth 64 and 50,001 entries. 37 host tests, 586 plugin tests and typechecks passed.
+
+### Phase C · Jev support thresholds
+
+Live and saved decisions share labels, protocol and threshold checks. Booleans previously produced unreadable provenance strings. Reviewed rejection before transport, both providers and equality at 0, 0.9 and 1. 49 tests passed with the CLI, 52 after batch integration.
