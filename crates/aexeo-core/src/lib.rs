@@ -22,6 +22,7 @@ pub mod editorial_patch;
 pub mod editorial_rules;
 pub mod editorial_transition_suggestions;
 pub mod error;
+mod file_lock;
 pub mod fix;
 pub mod generate;
 pub mod header_rules;
