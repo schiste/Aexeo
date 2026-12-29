@@ -1,7 +1,8 @@
 import { isObject } from "./json.js";
 import { listStoredFindings, readStoredFindings } from "./stored-records.js";
 import { describeGate, describeSourceMapping, summarizeGates } from "./assessment-display.js";
-import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice, isCmsObservableFinding } from "./cms-coverage.js";
+import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice } from "./cms-coverage.js";
+import { isVisibleFinding } from "./finding-visibility.js";
 import type { CustomBlockMappings, DescriptionField, MetadataFields } from "./adapter.js";
 // Shared Block Kit view layer for both plugin entrypoints.
 //
@@ -34,7 +35,6 @@ import type {
   SandboxCtx,
 } from "./plugin.js";
 import {
-  isSiteGraphFinding,
   evaluateAndPersistAll,
   findingsKey,
   readAssessment,
@@ -313,7 +313,7 @@ async function readFindingsSnapshot(kv: KvNamespace, includeDocuments = false): 
       }
     }
     for (const finding of entry.value.findings) {
-      if (!isCmsObservableFinding(finding, route === "*" || entry.value.body_coverage === "complete") || (incomplete && isSiteGraphFinding(finding))) continue;
+      if (!isVisibleFinding(finding, route === "*" || entry.value.body_coverage === "complete", incomplete)) continue;
       findings.push({ ...finding, document_route: route });
       if (route === "*") routes.add(route);
     }
@@ -482,7 +482,8 @@ export async function renderDocumentPanel(
   }
   const incomplete = (await readAssessment(kv, "*"))?.status === "error";
   const record = await readStoredFindings(kv, findingsKey(route));
-  const findings = (record?.findings ?? []).filter((finding) => isCmsObservableFinding(finding, record?.body_coverage === "complete") && (!incomplete || !isSiteGraphFinding(finding)));
+  const findings = (record?.findings ?? []).filter(finding =>
+    isVisibleFinding(finding, record?.body_coverage === "complete", incomplete));
   const assessment = record?.assessment;
   const bodyNotice = record && assessment?.status !== "error" ? cmsBodyCoverageNotice(record.body_coverage, record.body_projected_blocks) : undefined;
   const componentsNotice = record && assessment?.status !== "error" ? unmappedComponentsNotice(record.body_unmapped_components) : undefined;

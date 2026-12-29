@@ -866,6 +866,31 @@ describe("partial CMS projection visibility", () => {
 });
 
 describe("assessment persistence", () => {
+  it.each([
+    { body_coverage: "complete", failed: false, expected: ["graph-result", "body-result", "preset-result"] },
+    { body_coverage: "complete", failed: true, expected: ["body-result", "preset-result"] },
+    { body_coverage: "partial", failed: false, expected: ["preset-result"] },
+    { body_coverage: "partial", failed: true, expected: ["preset-result"] },
+  ])("aligns finding visibility for $body_coverage bodies and site failure=$failed", async ({ body_coverage, failed, expected }) => {
+    const { ctx, store } = host();
+    const findings = [
+      { ...finding("/a", "LNK003"), message: "graph-result" },
+      { ...finding("/a", "CNT006"), message: "body-result" },
+      { ...finding("/a", "LNK003"), message: "preset-result", aexeo_origin: "content_preset" },
+    ];
+    store.set(findingsKey("/a"), { findings, body_coverage });
+    if (failed) store.set(findingsKey("*"), {
+      findings: [], assessment: { status: "error", reason: "network_error", detail: "Offline" },
+    });
+    const { payload } = await handleDataRoute(ctx, {
+      refresh: false, collections: ["pages"], evaluator: async () => ({ ok: true, findings: [] }),
+    });
+    expect(payload.findings.map(row => row.message)).toEqual(expected);
+    expect((await readAllFindings(ctx.kv)).map(row => row.message)).toEqual(expected);
+    const panel = JSON.stringify(await renderDocumentPanel(ctx.kv, "/a"));
+    for (const { message } of findings) expect(panel.includes(message)).toBe(expected.includes(message));
+  });
+
   it("retains content-preset findings even when IDs collide with site rules", async () => {
     const { ctx, store } = host();
     const presetFindings = ["SEO004", "LNK003", "CNT005"].map((id) => ({ ...finding("/a", id), aexeo_origin: "content_preset" as const }));

@@ -1,7 +1,8 @@
 import { summarizeLayers, type LayerBreakdown } from "./layer-summary.js";
 import { persistManifestStateFindings, readManifestStateFindings } from "./manifest-state.js";
 import { listStoredFindings } from "./stored-records.js";
-import { isCmsObservableFinding, type CmsBodyCoverage, type CmsMetadataCoverage } from "./cms-coverage.js";
+import type { CmsBodyCoverage, CmsMetadataCoverage } from "./cms-coverage.js";
+import { isVisibleFinding } from "./finding-visibility.js";
 import type { CustomBlockMappings, DescriptionField, MetadataFields, UnmappedComponents } from "./adapter.js";
 // Data route for the React admin findings page.
 //
@@ -20,7 +21,6 @@ import type {
   StoredDocument,
 } from "./plugin.js";
 import {
-  isSiteGraphFinding,
   evaluateAndPersistAll,
   readAllStoredDocuments,
 } from "./plugin.js";
@@ -158,6 +158,7 @@ async function buildFindingsPayload(
   const findings: FindingRow[] = [];
   const sitewide: Finding[] = [];
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
+  const sitewideFailed = sitewideAssessment?.status === "error";
   const perRoute = new Map<
     string,
     { findings: Finding[]; errors: number; warnings: number; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage; body_projected_blocks?: number; metadata_coverage?: CmsMetadataCoverage; body_unmapped_components?: UnmappedComponents }
@@ -166,8 +167,7 @@ async function buildFindingsPayload(
     if (entry.value === null) continue;
     const route = entry.key.replace(/^findings:/, "");
     if (route === "*") {
-      sitewide.push(...entry.value.findings.filter((finding) => isCmsObservableFinding(finding) &&
-        !(sitewideAssessment?.status === "error" && isSiteGraphFinding(finding))));
+      sitewide.push(...entry.value.findings.filter(finding => isVisibleFinding(finding, true, sitewideFailed)));
       continue;
     }
     let bucket = perRoute.get(route);
@@ -176,7 +176,7 @@ async function buildFindingsPayload(
       perRoute.set(route, bucket);
     }
     for (const finding of entry.value.findings) {
-      if (!isCmsObservableFinding(finding, entry.value.body_coverage === "complete") || (sitewideAssessment?.status === "error" && isSiteGraphFinding(finding))) continue;
+      if (!isVisibleFinding(finding, entry.value.body_coverage === "complete", sitewideFailed)) continue;
       bucket.findings.push(finding);
       if (finding.severity === "error") bucket.errors += 1;
       else bucket.warnings += 1;
