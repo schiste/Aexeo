@@ -1,3 +1,4 @@
+import { withKvWrite } from "./kv-write.js";
 import { parseFactValidationResult } from "./facts-schema.js";
 import { FACTS_KEY, readAllDocuments, readStoredFacts, type KvNamespace } from "./plugin.js";
 import { readStoredFindings } from "./stored-records.js";
@@ -33,14 +34,39 @@ export async function readManifestStateFindings(kv: KvNamespace): Promise<Findin
 // Save first. Both the save and refresh paths derive findings from the
 // stored manifest and the current set of documents.
 export async function saveManifest(kv: KvNamespace, manifest: Record<string, unknown>): Promise<void> {
-  await kv.set(FACTS_KEY, manifest);
+  await withKvWrite(kv, async () => {
+    await kv.set(FACTS_KEY, manifest);
+    // Previous findings cannot describe the newly saved manifest.
+    await kv.set(MANIFEST_FINDINGS_KEY, { findings: [unavailable()] });
+  });
   await persistManifestStateFindings(kv);
 }
 
+const latestValidation = new WeakMap<KvNamespace, symbol>();
+const CHANGED = "Manifest or indexed content changed during validation. Refresh the findings to try again.";
+
+async function validationInput(kv: KvNamespace) {
+  const manifest = await readStoredFacts(kv);
+  if (manifest === null) return { manifest: null, documents: null };
+  const serialized = JSON.stringify(manifest);
+  const documents = await readAllDocuments(kv);
+  return { manifest: serialized, documents: documents.length === 0 ? null : JSON.stringify(documents) };
+}
+
 export async function persistManifestStateFindings(kv: KvNamespace): Promise<string | undefined> {
-  const findings = await deriveManifestStateFindings(kv);
-  await kv.set(MANIFEST_FINDINGS_KEY, { findings: findings ?? [unavailable()] });
-  return findings === null ? UNAVAILABLE : undefined;
+  const attempt = Symbol();
+  latestValidation.set(kv, attempt);
+  const input = await validationInput(kv);
+  const findings = await deriveManifestStateFindings(input);
+  return withKvWrite(kv, async () => {
+    // The local queue cannot see writes via a different KV client. Compare
+    // both exact bridge inputs immediately before publishing its response.
+    const current = await validationInput(kv);
+    if (latestValidation.get(kv) !== attempt || input.manifest !== current.manifest ||
+        input.documents !== current.documents) return CHANGED;
+    await kv.set(MANIFEST_FINDINGS_KEY, { findings: findings ?? [unavailable()] });
+    return findings === null ? UNAVAILABLE : undefined;
+  });
 }
 
 // Synthesize sitewide findings about the truth manifest itself. These
@@ -54,9 +80,9 @@ export async function persistManifestStateFindings(kv: KvNamespace): Promise<str
 //   FACTS002 — manifest stale (deferred until last-observed schema set
 //              is tracked)
 //   FACTS003 — manifest disagrees with on-page schema.org
-// Only a completed check can produce an empty findings list.
-async function deriveManifestStateFindings(kv: KvNamespace): Promise<Finding[] | null> {
-  const manifest = await readStoredFacts(kv);
+async function deriveManifestStateFindings(
+  { manifest, documents }: Awaited<ReturnType<typeof validationInput>>,
+): Promise<Finding[] | null> {
   if (manifest === null) {
     return [
       {
@@ -77,15 +103,9 @@ async function deriveManifestStateFindings(kv: KvNamespace): Promise<Finding[] |
   // current document set; aggregate any mismatch findings into a single
   // sitewide entry so the editor sees one row pointing at the validate
   // page rather than 30 noisy mismatch rows.
-  const documents = await readAllDocuments(kv);
-  if (documents.length === 0) {
-    return [];
-  }
+  if (documents === null) return [];
   try {
-    const raw = await validateFactsManifest(
-      JSON.stringify(manifest),
-      JSON.stringify(documents),
-    );
+    const raw = await validateFactsManifest(manifest, documents);
     const result = parseFactValidationResult(raw);
     const out: Finding[] = [];
     if (!result.validation.valid || result.validation.errors.length > 0) {
