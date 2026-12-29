@@ -7,6 +7,7 @@ from json_input import loads as strict_json
 import math
 from pathlib import Path
 import sys
+from http.client import HTTPException
 import urllib.error
 
 from evaluate import LABELS, validate_saved
@@ -63,7 +64,7 @@ def main():
         examples = strict_json(args.examples.read_text(encoding="utf-8"))
         result = run_cases(examples, args.model, args.minimum_probability, args.max_cases, key, require_labels=not args.unlabeled)
         print(json.dumps(result, ensure_ascii=False))
-    except (OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
+    except (HTTPException, OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
         print("batch failed: " + type(error).__name__, file=sys.stderr)
         return 2
     return 0

@@ -607,3 +607,7 @@ Existing per-source settled results inspect failures. Keep explicit invalid-inpu
 ### Phase B · Failure checks
 
 The new syntax scans reported 28 silent handlers in 0.28 s and 15 Rust and Jev sites in 0.13 s. This adds E/src/content-evaluator.ts:265, revision-audit.ts:238 and wasm-init.ts:64 to the manifest. Retain the controlled fallback with explicit diagnostics or causes. Synthetic probes failed for no-empty, preserve-caught-error, no-floating-promises and no-misused-promises. Existing typed and ordinary lint, Knip and Ruff passed. Reviewed test fixtures and exclusions for failed atomic replacement cleanup.
+
+### Phase C · Jev protocol failures
+
+All three commands now handle malformed status lines and truncated responses through the existing sanitized exit path. Six failing cases now exit 2 with no stdout or provider text. Jev ran 45 tests with one skip. Ruff and diff checks passed. Reviewed exception ordering to preserve HTTPError handling.

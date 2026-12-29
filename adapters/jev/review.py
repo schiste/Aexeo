@@ -7,6 +7,7 @@ from json_input import loads as strict_json
 import math
 from pathlib import Path
 import sys
+from http.client import HTTPException
 import urllib.error
 import urllib.request
 
@@ -112,7 +113,7 @@ def main():
                               args.minimum_probability, key)
         add_source_assessment(review, args)
         print(json.dumps(review, ensure_ascii=False))
-    except (OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
+    except (HTTPException, OSError, KeyError, TypeError, ValueError, urllib.error.URLError) as error:
         # Avoid printing provider bodies or request headers, which may contain sensitive data.
         print("review failed: " + type(error).__name__, file=sys.stderr)
         return 2
