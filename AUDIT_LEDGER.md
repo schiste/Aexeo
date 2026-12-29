@@ -787,3 +787,7 @@ Pinned jscpd 5.5.0 with a 60-token minimum and a 2% ceiling. Reproduced 136 prod
 ### Phase C · CLI option policy
 
 Shared exact-match argument groups across crawl, verify, profile, perf and IndexNow. Kept distinct page limits and performance defaults explicit. Captured and compared seven full help outputs byte-for-byte. 98 integration cases passed. Reviewed ordering and value parsers. Production duplication dropped to 1.856% in 0.58 s. Continue addressing semantic differences independently of the threshold.
+
+### Phase C · Layer counts
+
+Rendered the incorrect empty state for populated accessibility findings before remediation. The UI now counts missing buckets through the same primary-layer policy as the server. Legacy rows still use citability. Reviewed local and sitewide rows, display conditions and the unchanged four-entry payload. All 35 targeted tests, both typechecks and lint passed.

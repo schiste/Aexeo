@@ -1,3 +1,4 @@
+import { summarizeLayers, type LayerBreakdown } from "./layer-summary.js";
 import { persistManifestStateFindings, readManifestStateFindings } from "./manifest-state.js";
 import { listStoredFindings } from "./stored-records.js";
 import { isCmsObservableFinding, type CmsBodyCoverage, type CmsMetadataCoverage } from "./cms-coverage.js";
@@ -50,22 +51,14 @@ export interface FindingsPayload {
     /** Indexed documents without a persisted findings record. */
     documentsWithoutFindings?: number;
   };
-  // Per-layer breakdown of findings (primary layer only, so the sum
-  // matches totals.findings). Drives the dashboard widget's layer-
-  // coverage row and each pillar admin page's header stats.
+  // The wire contract has four primary layers. Newer pillars derive
+  // missing summaries locally from route and sitewide findings.
   layerBreakdown: LayerBreakdown[];
   // When the bridge tagged a finding with scope: "sitewide" or
   // "template" rather than a specific page, it's bucketed under "*"
   // server-side and surfaced separately in the UI.
   sitewideFindings: Finding[];
   sitewideAssessment?: DocumentAssessment;
-}
-
-export interface LayerBreakdown {
-  layer: import("./types.js").Layer;
-  total: number;
-  errors: number;
-  warnings: number;
 }
 
 export interface RouteSummary {
@@ -230,17 +223,11 @@ async function buildFindingsPayload(
   // KV read regardless of document count.
   sitewide.push(...await readManifestStateFindings(ctx.kv));
 
-  // Per-layer breakdown computed AFTER manifest-state findings have
-  // been added to `sitewide` so the totals are stable. Each finding is
-  // counted once at its primary layer; secondaries don't add to totals.
-  // FACTS00x findings (manifest-state) carry layer = entity_legitimacy,
-  // which is the only way that pillar gets non-zero counts in the
-  // current rule set.
-  //
-  // Both findings (FindingRow[]) and sitewide (Finding[]) carry the
-  // same fields the breakdown looks at (severity + layers); structural
-  // typing keeps the breakdown helper one signature.
-  const layerBreakdown = computeLayerBreakdown([...findings, ...sitewide]);
+  // Preserve the published four buckets in order, including cached manifest findings.
+  const layerBreakdown = summarizeLayers(
+    ["retrievability", "citability", "absorbability", "entity_legitimacy"],
+    [...findings, ...sitewide],
+  );
 
   return {
     routes,
@@ -258,33 +245,6 @@ async function buildFindingsPayload(
     sitewideFindings: sitewide,
     ...(sitewideAssessment === undefined ? {} : { sitewideAssessment }),
   };
-}
-
-function computeLayerBreakdown(findings: readonly Finding[]): LayerBreakdown[] {
-  const ordered = [
-    "retrievability",
-    "citability",
-    "absorbability",
-    "entity_legitimacy",
-  ] as const;
-  const buckets = new Map<string, LayerBreakdown>();
-  for (const layer of ordered) {
-    buckets.set(layer, { layer, total: 0, errors: 0, warnings: 0 });
-  }
-  for (const finding of findings) {
-    // Fall back to "citability" when a legacy KV entry doesn't carry
-    // layer info (most rules are citability-primary; this matches the
-    // Rust default in registry.rs:layers_for_prefix). The plugin will
-    // re-acquire correct layers on the next refresh — this is a
-    // transient backwards-compat shim.
-    const primary = finding.layers?.primary ?? "citability";
-    const bucket = buckets.get(primary);
-    if (bucket === undefined) continue;
-    bucket.total += 1;
-    if (finding.severity === "error") bucket.errors += 1;
-    else bucket.warnings += 1;
-  }
-  return [...buckets.values()];
 }
 
 function severityRank(severity: FindingSeverity): number {
