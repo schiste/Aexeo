@@ -550,6 +550,30 @@ fn profile_runtime_fails_when_performance_budget_is_exceeded() {
 }
 
 #[test]
+fn perf_diff_rejects_corruption_in_unused_pages_and_findings() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let baseline = dir.path().join("baseline.json");
+    let current = dir.path().join("current.json");
+    fs::write(&baseline, "[]")?;
+    for body in [
+        r#"{"command":"crawl","site":{"root":".","deployment_model":"static","pages":[{"route":"a","path":"a","relative_path":"a","raw_html":false}]}}"#,
+        r#"{"command":"crawl","findings":[{"message":"private"}]}"#,
+    ] {
+        fs::write(&current, body)?;
+        let result = Command::new(bin())
+            .args(["perf", "diff"])
+            .arg(&baseline)
+            .arg(&current)
+            .output()?;
+        assert_eq!(result.status.code(), Some(2));
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(message.contains("invalid audit artifact"), "{message}");
+        assert!(!message.contains("private"));
+    }
+    Ok(())
+}
+
+#[test]
 fn perf_diff_reports_runtime_regressions() {
     let temp_dir = tempfile::tempdir().unwrap();
     let baseline_path = temp_dir.path().join("baseline.json");

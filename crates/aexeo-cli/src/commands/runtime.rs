@@ -7,10 +7,11 @@ use aexeo_core::error::UserContext;
 use aexeo_core::link_report::AuditLinkContext;
 use aexeo_core::release_marker::ReleaseMarkerSpec;
 use aexeo_core::user_bail;
+use aexeo_core::verification::{load_comparison, load_metrics};
 use aexeo_core::{
     RuntimeAudit, RuntimeAuditOptions, RuntimeProgressEvent, RuntimeProgressMode,
     audit_site_snapshot, build_audit_artifact, diff_finding_sets, diff_performance_artifacts,
-    evaluate_performance_budget, load_audit_artifact, load_findings_from_audit, render_diff_text,
+    evaluate_performance_budget, load_findings_from_audit, render_diff_text,
     render_performance_diff_text, render_sarif, render_text_artifact_with_links, reports_dir,
     run_runtime_audit_with_options, runtime_doctor, verify_runtime_audit, write_audit_artifact,
     write_partial_audit_artifact, write_progress_audit_artifact,
@@ -674,7 +675,7 @@ pub fn command_verify(submatches: &ArgMatches) -> Result<i32> {
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.join(config.output().baseline_file));
     let baseline_artifact = if baseline_path.exists() {
-        load_audit_artifact(&baseline_path)?
+        load_comparison(&baseline_path)?
     } else {
         build_audit_artifact("baseline", &[], AuditStatus::Complete, None, None)
     };
@@ -908,7 +909,7 @@ pub fn command_perf_baseline(submatches: &ArgMatches) -> Result<i32> {
         .or_else(|| latest_path.exists().then_some(latest_path.clone()));
     let compare_artifact = compare_path
         .as_ref()
-        .map(|path| load_audit_artifact(path))
+        .map(|path| load_metrics(path))
         .transpose()?;
     let mut options = runtime_options_from_cli(
         submatches,
@@ -1032,8 +1033,8 @@ pub fn command_perf_diff(submatches: &ArgMatches) -> Result<i32> {
         .map(String::as_str)
         .unwrap_or("text");
     let thresholds = performance_diff_thresholds_from_cli(submatches);
-    let baseline = load_audit_artifact(Path::new(baseline_path))?;
-    let current = load_audit_artifact(Path::new(current_path))?;
+    let baseline = load_metrics(Path::new(baseline_path))?;
+    let current = load_metrics(Path::new(current_path))?;
     let report = diff_performance_artifacts(
         &baseline,
         &current,
