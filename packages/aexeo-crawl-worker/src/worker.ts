@@ -24,6 +24,8 @@
 // different one. Every response carries Access-Control-Allow-Origin
 // matching the SITE_URL var so the browser admits the response.
 
+import { isObject, parseJson } from "../../aexeo-emdash/src/json.js";
+import { isFinding } from "../../aexeo-emdash/src/finding-schema.js";
 import { ensureInitialized, evaluateContent, evaluateDocuments, projectContentInput } from "./wasm/init.js";
 import { contentPresetFindings, PresetConfigurationError, type ContentPresetEnv } from "./content-presets.js";
 import { WORKER_VERSION } from "./version.js";
@@ -109,13 +111,6 @@ async function readBody(request: Request): Promise<string | null> {
   }
 }
 
-interface EvaluateRequest {
-  documents: unknown;
-  configJson?: string;
-  collections?: unknown;
-  responseFormat?: unknown;
-}
-
 async function evaluateRoute(request: Request, env: Env): Promise<Response> {
   // An unset secret must deny every request, not throw. `env.EVAL_TOKEN` is
   // absent until `wrangler secret put EVAL_TOKEN` has been run.
@@ -145,25 +140,29 @@ async function evaluateRoute(request: Request, env: Env): Promise<Response> {
       413,
     );
   }
-  let body: EvaluateRequest | null;
+  let body: unknown;
   try {
-    body = JSON.parse(text) as EvaluateRequest | null;
+    body = parseJson(text);
   } catch {
     return jsonResponse(env, { error: "invalid json" }, 400);
   }
-  if (body === null || !Array.isArray(body.documents)) {
+  if (!isObject(body) || !Array.isArray(body.documents)) {
     return jsonResponse(env, { error: "documents must be an array" }, 400);
   }
   let raw: string;
   try {
+    // The bridge validates the document and config schemas. wasm-bindgen
+    // accepts null for an absent option and can coerce other types to "".
+    const { configJson } = body;
+    if (configJson != null && typeof configJson !== "string") throw new Error("invalid bridge config");
     ensureInitialized();
-    raw = evaluateDocuments(JSON.stringify(body.documents), body.configJson);
-    const existing: unknown = JSON.parse(raw);
-    if (!Array.isArray(existing)) throw new Error("invalid website findings returned by bridge");
+    const existing = parseJson(evaluateDocuments(JSON.stringify(body.documents), configJson));
+    if (!Array.isArray(existing) || !existing.every(isFinding)) throw new Error("invalid website findings returned by bridge");
     // Legacy callers understand only a findings array. They continue to fail
     // closed on incomplete presets; v2 callers can receive gate coverage.
     const assessments: Record<string, unknown> | undefined = body.responseFormat === 2 ? Object.create(null) : undefined;
     const additional = await contentPresetFindings(body.documents, body.collections, env, evaluateContent, projectContentInput, assessments);
+    if (!additional.every(isFinding)) throw new Error("invalid content findings returned by bridge");
     const findings = [...existing, ...additional];
     raw = JSON.stringify(assessments === undefined ? findings : { findings, assessments, capabilities: ["observed_metadata_fields_v1"] });
   } catch (err) {

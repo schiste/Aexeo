@@ -75,6 +75,15 @@ describe("worker", () => {
       });
     }
 
+    it("never coerces non-string configJson into the default configuration", async () => {
+      for (const configJson of [[], false, { key: "private" }]) {
+        await assertJsonError(await post(worker, JSON.stringify({ documents: [], configJson })), 500, /^evaluation failed$/);
+      }
+      const response = await post(worker, JSON.stringify({ documents: [], configJson: null, responseFormat: "2" }));
+      assert.equal(response.status, 200);
+      assert.ok(Array.isArray(await response.json()));
+    });
+
     for (const body of ["[]", "1", '"text"', "{}", '{"documents":{}}']) {
       it(`answers ${body} with a JSON 400`, async () => {
         await assertJsonError(await post(worker, body), 400, /documents must be an array/);

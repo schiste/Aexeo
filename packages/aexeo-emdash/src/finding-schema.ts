@@ -1,7 +1,7 @@
 import { isObject, parseJson } from "./json.js";
 import { LAYERS_ORDERED, type Finding, type SiteIntelligenceScore } from "./types.js";
 
-function isCount(value: unknown): value is number {
+export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
@@ -9,7 +9,7 @@ function isPath(value: unknown): value is Array<string | number> {
   return Array.isArray(value) && value.every(part => typeof part === "string" || isCount(part));
 }
 
-function isSourceLocation(value: unknown): boolean {
+export function isSourceLocation(value: unknown): boolean {
   return isObject(value) && isCount(value.block_index) && isCount(value.span_index) && isCount(value.utf16_offset);
 }
 
