@@ -5,6 +5,7 @@ import {
 } from "./review-api.js";
 import { isReviewDecision, type Audit, type AuditResponse, type HistoryEvent } from "./payloads.js";
 import { assertNever, initialHistory, reviewHistory, type HistoryState } from "./review-history.js";
+import { cancelRequest, readLatest, runExclusive, useRequestSlot } from "./requests.js";
 import type { ReviewDecision } from "../review-dispositions.js";
 
 export function ReviewHistory({ events }: { events: readonly HistoryEvent[] }): React.JSX.Element {
@@ -43,9 +44,31 @@ export function RevisionReviews(): React.JSX.Element {
   const [explanation, setExplanation] = useState("");
   const [message, setMessage] = useState("");
   const [history, dispatchHistory] = useReducer(reviewHistory, initialHistory);
+  const [pending, setPending] = useState<"audit" | "save" | null>(null);
+  const commands = useRequestSlot();
+  const auditReads = useRequestSlot();
+  const reviewReads = useRequestSlot();
+  const historyReads = useRequestSlot();
+  const auditVersion = useRef(0);
   const historyVersion = useRef(0);
   const selectionVersion = useRef(0);
-  const clearHistory = () => { selectionVersion.current++; dispatchHistory({ type: "clear" }); };
+  const editVersion = useRef(0);
+  const invalidateAudit = () => {
+    auditVersion.current++;
+    cancelRequest(auditReads);
+  };
+  const editReview = () => {
+    // A pending audit replacement would also clear the draft being edited.
+    invalidateAudit();
+    editVersion.current++;
+    cancelRequest(reviewReads);
+  };
+  const clearHistory = () => {
+    selectionVersion.current++;
+    cancelRequest(reviewReads);
+    cancelRequest(historyReads);
+    dispatchHistory({ type: "clear" });
+  };
   const choices = audit?.report.gates.flatMap(g => g.findings.map((f, index) => ({ gate: g.gate_id, index, text: f.message }))) ?? [];
   const choice = selected === "" ? undefined : choices[Number(selected)];
   const show = (result: AuditResponse) => {
@@ -53,55 +76,95 @@ export function RevisionReviews(): React.JSX.Element {
     if (result.status === "evaluated") { setAudit(result); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
-  const run = async () => { try { show(await runRevisionAudit({ collection, id, revision })); } catch (error) { clearHistory(); setAudit(null); setMessage(String(error)); } };
-  const load = async () => { try { show(await loadRevisionAudit(auditId)); } catch (error) { clearHistory(); setAudit(null); setMessage(String(error)); } };
-  const review = async (save: boolean) => {
-    if (!audit || !choice) return;
-    const version = selectionVersion.current;
-    try {
-      const result = save
-        ? await saveReview(audit.audit_id, choice, { decision, explanation })
-        : await loadReview(audit.audit_id, choice);
-      if (version !== selectionVersion.current) return;
-      if (save && result.status === "recorded") clearHistory();
-      if (result.status === "recorded") { setDecision(result.review.decision); setExplanation(result.review.explanation); }
-      setMessage(result.status === "recorded" ? (save ? "Review saved for this audit only." : "Review loaded for this audit.") : `Review not recorded${result.reason ? `: ${result.reason}` : "."}`);
-    } catch (error) { if (version === selectionVersion.current) setMessage(String(error)); }
+  const auditFailed = (error: unknown) => {
+    clearHistory();
+    setAudit(null);
+    setMessage(String(error));
   };
-  const loadHistory = async () => {
+  const run = () => runExclusive(commands, async signal => {
+    invalidateAudit();
+    const version = auditVersion.current;
+    setPending("audit");
+    try {
+      const result = await runRevisionAudit({ collection, id, revision }, signal);
+      if (!signal.aborted && version === auditVersion.current) show(result);
+    } catch (error) {
+      if (!signal.aborted && version === auditVersion.current) auditFailed(error);
+    } finally {
+      if (!signal.aborted) setPending(null);
+    }
+  });
+  const load = () => {
+    invalidateAudit();
+    return readLatest(auditReads, signal => loadRevisionAudit(auditId, signal), show, auditFailed);
+  };
+  const showReview = (result: Awaited<ReturnType<typeof loadReview>>, saved: boolean, draftChanged = false) => {
+    if (result.status !== "recorded") {
+      setMessage(`Review not recorded${result.reason ? `: ${result.reason}` : "."}`);
+      return;
+    }
+    if (saved) clearHistory();
+    if (draftChanged) {
+      setMessage("Submitted review saved. Your latest edits are unsaved.");
+      return;
+    }
+    setDecision(result.review.decision);
+    setExplanation(result.review.explanation);
+    setMessage(saved ? "Review saved for this audit only." : "Review loaded for this audit.");
+  };
+  const readReview = () => {
+    if (!audit || !choice || commands.current) return;
+    void readLatest(reviewReads, signal => loadReview(audit.audit_id, choice, signal),
+      result => showReview(result, false), error => setMessage(String(error)));
+  };
+  const submitReview = () => runExclusive(commands, async signal => {
+    if (!audit || !choice || !explanation.trim()) return;
+    invalidateAudit();
+    cancelRequest(reviewReads);
+    const version = selectionVersion.current;
+    const edit = editVersion.current;
+    setPending("save");
+    try {
+      const result = await saveReview(audit.audit_id, choice, { decision, explanation }, signal);
+      if (signal.aborted || version !== selectionVersion.current) return;
+      showReview(result, true, edit !== editVersion.current);
+    } catch (error) {
+      if (!signal.aborted && version === selectionVersion.current) setMessage(String(error));
+    } finally {
+      if (!signal.aborted) setPending(null);
+    }
+  });
+  const loadHistory = () => {
     if (!audit || !choice) return;
     const version = ++historyVersion.current;
     dispatchHistory({ type: "load", version });
-    try {
-      const result = await loadReviewHistory(audit.audit_id, choice);
+    void readLatest(historyReads, signal => loadReviewHistory(audit.audit_id, choice, signal), result => {
       if (result.status === "available") dispatchHistory({ type: "available", version, events: result.events });
       else dispatchHistory({ type: "failed", version, message: `History unavailable: ${result.reason}` });
-    } catch (error) {
-      dispatchHistory({ type: "failed", version, message: String(error) });
-    }
+    }, error => dispatchHistory({ type: "failed", version, message: String(error) }));
   };
   return <section className="rounded border border-kumo-line p-3 text-sm">
     <RevisionReviewInstructions />
     <div className="flex flex-wrap gap-2">
-      <label>Collection <input value={collection} onChange={e => setCollection(e.target.value)} /></label>
-      <label>Content ID <input value={id} onChange={e => setId(e.target.value)} /></label>
-      <label>Revision ID <input value={revision} onChange={e => setRevision(e.target.value)} /></label>
-      <button type="button" disabled={!collection || !id || !revision} onClick={() => void run()}>Audit revision</button>
+      <label>Collection <input value={collection} onChange={e => { invalidateAudit(); setCollection(e.target.value); }} /></label>
+      <label>Content ID <input value={id} onChange={e => { invalidateAudit(); setId(e.target.value); }} /></label>
+      <label>Revision ID <input value={revision} onChange={e => { invalidateAudit(); setRevision(e.target.value); }} /></label>
+      <button type="button" disabled={pending !== null || !collection || !id || !revision} onClick={() => void run()}>{pending === "audit" ? "Auditing…" : "Audit revision"}</button>
     </div>
-    <div className="flex gap-2"><label>Audit ID <input value={auditId} onChange={e => setAuditId(e.target.value)} /></label><button type="button" disabled={!auditId} onClick={() => void load()}>Load audit</button></div>
+    <div className="flex gap-2"><label>Audit ID <input value={auditId} onChange={e => { invalidateAudit(); setAuditId(e.target.value); }} /></label><button type="button" disabled={!auditId} onClick={() => void load()}>Load audit</button></div>
     {message && <p role="status">{message}</p>}
     {audit && <div>
       <p>Revision {audit.revision} — {audit.revision_status} at last load. Preset: {audit.preset}. Audit ID: {audit.audit_id}</p>
       <p>{audit.limitation}</p>
       <ul>{audit.report.gates.map(g => <li key={g.gate_id}>{g.gate_id}: {g.status}{g.reason ? ` — ${g.reason}` : ""}</li>)}</ul>
       {choices.length > 0 && <div>
-        <label>Finding <select value={selected} onChange={e => { clearHistory(); setMessage(""); setSelected(e.target.value); setExplanation(""); }}><option value="">Select a finding</option>{choices.map((item, index) => <option key={`${item.gate}:${item.index}`} value={index}>{item.gate}: {item.text}</option>)}</select></label>
+        <label>Finding <select value={selected} onChange={e => { invalidateAudit(); clearHistory(); setMessage(""); setSelected(e.target.value); setExplanation(""); }}><option value="">Select a finding</option>{choices.map((item, index) => <option key={`${item.gate}:${item.index}`} value={index}>{item.gate}: {item.text}</option>)}</select></label>
         {choice && <div>
-          <label>Decision <select value={decision} onChange={e => { if (isReviewDecision(e.target.value)) setDecision(e.target.value); }}><option value="retain_with_explanation">Retain with explanation</option><option value="needs_revision">Needs revision</option><option value="not_applicable">Not applicable</option></select></label>
-          <label>Explanation <textarea value={explanation} maxLength={2000} onChange={e => setExplanation(e.target.value)} /></label>
-          <button type="button" onClick={() => void review(false)}>Load review</button>
-          <button type="button" disabled={!explanation.trim()} onClick={() => void review(true)}>Save review</button>
-          <button type="button" onClick={() => void loadHistory()}>Load review history</button>
+          <label>Decision <select value={decision} onChange={e => { if (isReviewDecision(e.target.value)) { editReview(); setDecision(e.target.value); } }}><option value="retain_with_explanation">Retain with explanation</option><option value="needs_revision">Needs revision</option><option value="not_applicable">Not applicable</option></select></label>
+          <label>Explanation <textarea value={explanation} maxLength={2000} onChange={e => { editReview(); setExplanation(e.target.value); }} /></label>
+          <button type="button" disabled={pending !== null} onClick={readReview}>Load review</button>
+          <button type="button" disabled={pending !== null || !explanation.trim()} onClick={() => void submitReview()}>{pending === "save" ? "Saving…" : "Save review"}</button>
+          <button type="button" onClick={loadHistory}>Load review history</button>
           <HistoryPanel history={history} />
         </div>}
       </div>}

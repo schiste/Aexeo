@@ -714,3 +714,7 @@ Use request refs for synchronous command exclusion through the post-save reload.
 ### Phase C · Document commits
 
 Ten interleaved writes no longer let a delayed commit win. Saves own an active revision per CMS identity. Deletes cancel pending saves and a newer evaluation owns identical snapshots. Four red tests passed, including a late finally releasing the wrong generation. Reviewed WeakMap cleanup, revision ordering and error propagation. Both typechecks, 136 tests and lint passed. CMS and evaluation calls stay outside the write queue.
+
+### Phase C · Review UI ownership
+
+Abort older audit, review and history reads. Write acknowledgements cannot replace newer edits. Ten calls per mutation against a mocked transport issue one client POST. Reviewed selection ownership, stale errors and retry behavior. All 95 targeted revision checks, 13 UI and helper tests, typechecks, lint, published declarations and budgets passed.
