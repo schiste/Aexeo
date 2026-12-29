@@ -31,3 +31,14 @@ describe("admin resource transitions", () => {
     expect(() => transition(loading, refresh)).toThrow(/loading/);
   });
 });
+
+it("drops cached data and rejects a completion even before effect cleanup", () => {
+  const refresh = { status: "refreshing", data: "prior facts" } as const;
+  const first = transition(refresh, { type: "invalidate" });
+  const second = transition(first, { type: "invalidate" });
+  expect(second).toEqual({ status: "loading" });
+  expect(transition(second, { type: "success", owner: refresh, data: "old", notice: null })).toBe(second);
+  expect(transition(second, { type: "failure", owner: first, message: "late" })).toBe(second);
+  expect(transition(second, { type: "success", owner: second, data: "current", notice: null }))
+    .toEqual({ status: "ready", data: "current", notice: null });
+});
