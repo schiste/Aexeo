@@ -710,3 +710,7 @@ A ten-call race reproduced attribution to a reused user object. Capture the host
 ### Phase C · Manifest requests
 
 Use request refs for synchronous command exclusion through the post-save reload. Cancel replaced reads and ignore stale results even with a noncooperative transport. Ten same-tick invocations made one POST. Rejection, retry, late success and late failure tests passed, with 24 focused cases and 61 combined. Reviewed draft ownership, abort behavior and unchanged published declarations.
+
+### Phase C · Document commits
+
+Ten interleaved writes no longer let a delayed commit win. Saves own an active revision per CMS identity. Deletes cancel pending saves and a newer evaluation owns identical snapshots. Four red tests passed, including a late finally releasing the wrong generation. Reviewed WeakMap cleanup, revision ordering and error propagation. Both typechecks, 136 tests and lint passed. CMS and evaluation calls stay outside the write queue.

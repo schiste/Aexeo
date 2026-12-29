@@ -122,6 +122,72 @@ function gated(...rules: string[]): { evaluator: EvaluatorFn; release: () => voi
   };
 }
 
+describe("ownership of overlapping commits", () => {
+  it("does not resurrect a record deleted while its initial read is pending", async () => {
+    const { ctx, store } = host();
+    const pending = save(ctx, item("a", OLD), returning("STALE"));
+    await handleAfterDelete({ id: "a", collection: "pages", permanent: true }, ctx);
+    await pending;
+    expect(store.has(documentKey("/a"))).toBe(false);
+    expect(store.has(findingsKey("/a"))).toBe(false);
+  });
+
+  it("keeps the newest of ten writes when the first document commit stalls", async () => {
+    const { ctx, store } = host();
+    const write = ctx.kv.set;
+    let release = (): void => {};
+    let start = (): void => {};
+    const stalled = new Promise<void>(resolve => { release = resolve; });
+    const writing = new Promise<void>(resolve => { start = resolve; });
+    let first = true;
+    ctx.kv.set = async (key, value) => {
+      if (first && key === documentKey("/a")) {
+        first = false;
+        start();
+        await stalled;
+      }
+      await write(key, value);
+    };
+    const pending = save(ctx, item("a", OLD), returning("OLD"));
+    await writing;
+    const updates = Array.from({ length: 9 }, (_, i) =>
+      save(ctx, item("a", NEW, "current" + i), returning("CURRENT" + i)));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release();
+    await Promise.all([pending, ...updates]);
+    expect(titleAt(store, "/a")).toBe("current8");
+    expect(rulesAt(store, "/a")).toEqual(["CURRENT8"]);
+  });
+
+  it("keeps a later save cancellable when an old evaluation finally unwinds", async () => {
+    const { ctx, store } = host();
+    const first = gated("FIRST");
+    const old = save(ctx, item("a", OLD), first.evaluator);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await save(ctx, item("a", OLD), returning("SECOND"));
+    const third = gated("THIRD");
+    const pending = save(ctx, item("a", OLD), third.evaluator);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    first.release();
+    await old;
+    await save(ctx, item("a", OLD), returning("LAST"));
+    third.release();
+    await pending;
+    expect(rulesAt(store, "/a")).toEqual(["LAST"]);
+  });
+
+  it("ignores an obsolete completion even for identical document snapshots", async () => {
+    const { ctx, store } = host();
+    const slow = gated("STALE");
+    const pending = save(ctx, item("a", OLD), slow.evaluator);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await save(ctx, item("a", OLD), returning("CURRENT"));
+    slow.release();
+    await pending;
+    expect(rulesAt(store, "/a")).toEqual(["CURRENT"]);
+  });
+});
+
 describe("concurrent saves", () => {
   it("ignores a save older than the stored revision", async () => {
     const { ctx, store } = host();
