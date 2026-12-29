@@ -813,3 +813,7 @@ Item and composed baselines now use one compile-time dispatch for source, eviden
 ### Phase C · Markdown link destinations
 
 Factored link extraction for LLM discovery and checks. Quoted link titles no longer hide missing targets or produce spurious noncanonical reports. Reviewed order, origin and inventory behavior. Eight focused tests passed.
+
+### Phase C · Snippet controls
+
+Consolidated page-level snippet controls for reports and HTML rules. Reviewed general noindex decisions, negative snippet limits and three severity levels. Eleven focused tests passed.

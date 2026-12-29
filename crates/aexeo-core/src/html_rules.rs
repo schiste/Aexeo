@@ -89,20 +89,6 @@ fn canonical_route(page: &Page, site_url: Option<&str>) -> Option<String> {
         .or_else(|| Some(page.route.clone()))
 }
 
-fn robot_directives(page: &Page) -> BTreeSet<String> {
-    page.metadata("robots")
-        .into_iter()
-        .chain(
-            page.response_headers
-                .get("x-robots-tag")
-                .map(String::as_str),
-        )
-        .flat_map(|value| value.split(','))
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
 // Only general directives are sufficient. An agent-scoped header can also
 // contain comma-separated values, so a colon makes its entire scope ambiguous.
 fn has_general_noindex(page: &Page) -> bool {
@@ -119,14 +105,6 @@ fn has_general_noindex(page: &Page) -> bool {
             .response_headers
             .get("x-robots-tag")
             .is_some_and(|value| !value.contains(':') && has_directive(value))
-}
-
-fn restrictive_max_snippet(directives: &BTreeSet<String>) -> Option<String> {
-    directives.iter().find_map(|directive| {
-        let value = directive.strip_prefix("max-snippet:")?.trim();
-        let parsed = value.parse::<i64>().ok()?;
-        (parsed <= 0).then(|| directive.clone())
-    })
 }
 
 fn normalized_metadata_cluster_key(page: &Page) -> Option<(String, String)> {
@@ -155,7 +133,7 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
     }
 
     for page in site.route_pages() {
-        let directives = robot_directives(page);
+        let snippets = page.snippet_controls();
         if page.title.is_none() {
             findings.push(finding("SEO001", "missing <title>", &page.path, "error"));
         }
@@ -198,7 +176,7 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
                 "warning",
             ));
         }
-        if directives.contains("nosnippet") {
+        if snippets.nosnippet() {
             findings.push(finding(
                 "SEO013",
                 "page suppresses search and AI snippets via nosnippet",
@@ -206,7 +184,7 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
                 "warning",
             ));
         }
-        if let Some(max_snippet) = restrictive_max_snippet(&directives) {
+        if let Some(max_snippet) = snippets.restrictive_max_snippet() {
             findings.push(finding(
                 "SEO014",
                 format!("page restricts snippets via {}", max_snippet),
@@ -214,7 +192,7 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
                 "warning",
             ));
         }
-        let data_nosnippet_count = page.raw_text.matches("data-nosnippet").count();
+        let data_nosnippet_count = snippets.data_nosnippet_blocks;
         if data_nosnippet_count > 0 {
             findings.push(finding(
                 "SEO015",
