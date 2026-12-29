@@ -1,5 +1,5 @@
 import { isObject } from "./json.js";
-import { listStoredFindings, readStoredFindings } from "./stored-records.js";
+import { listStoredFindings, readDocumentRoutes, readStoredFindings } from "./stored-records.js";
 import { describeGate, describeSourceMapping, summarizeGates } from "./assessment-display.js";
 import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice } from "./cms-coverage.js";
 import { isVisibleFinding } from "./finding-visibility.js";
@@ -38,7 +38,6 @@ import {
   evaluateAndPersistAll,
   findingsKey,
   readAssessment,
-  readAllStoredDocuments,
 } from "./plugin.js";
 import type { SuppressionFilter } from "./suppressions.js";
 
@@ -286,7 +285,7 @@ async function readFindingsSnapshot(kv: KvNamespace, includeDocuments = false): 
   // can inspect passing, incomplete and failed evaluations from the picker.
   const [entries, documents] = await Promise.all([
     listStoredFindings(kv),
-    includeDocuments ? readAllStoredDocuments(kv) : Promise.resolve([]),
+    includeDocuments ? readDocumentRoutes(kv) : Promise.resolve([]),
   ]);
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
   const incomplete = sitewideAssessment?.status === "error";
@@ -321,9 +320,9 @@ async function readFindingsSnapshot(kv: KvNamespace, includeDocuments = false): 
   if (includeDocuments) {
     // Include indexed documents whose evaluation has not produced a record.
     // These have neither an assessment nor observed body coverage.
-    for (const { document } of documents) {
-      if (document.route !== "*" && !routes.has(document.route)) {
-        routes.add(document.route);
+    for (const route of documents) {
+      if (route !== "*" && !routes.has(route)) {
+        routes.add(route);
         unknownBodies++;
         missingAssessments++;
         unrecordedDocuments++;

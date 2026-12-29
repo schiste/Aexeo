@@ -1,6 +1,6 @@
 import { summarizeLayers, type LayerBreakdown } from "./layer-summary.js";
 import { persistManifestStateFindings, readManifestStateFindings } from "./manifest-state.js";
-import { listStoredFindings } from "./stored-records.js";
+import { listStoredFindings, readRouteMetadata } from "./stored-records.js";
 import type { CmsBodyCoverage, CmsMetadataCoverage } from "./cms-coverage.js";
 import { isVisibleFinding } from "./finding-visibility.js";
 import type { CustomBlockMappings, DescriptionField, MetadataFields, UnmappedComponents } from "./adapter.js";
@@ -18,12 +18,8 @@ import type {
   EvaluatorFn,
   RefreshSummary,
   SandboxCtx,
-  StoredDocument,
 } from "./plugin.js";
-import {
-  evaluateAndPersistAll,
-  readAllStoredDocuments,
-} from "./plugin.js";
+import { evaluateAndPersistAll } from "./plugin.js";
 import type { Finding, FindingSeverity } from "./types.js";
 
 // What the React component receives. Stable wire format — bumping
@@ -149,15 +145,12 @@ async function buildFindingsPayload(
   // Start all three reads only after any refresh writes. Report failures
   // in the original order, independent of which KV operation finishes first.
   const [stored, rows, manifest] = await Promise.allSettled([
-    readAllStoredDocuments(ctx.kv), listStoredFindings(ctx.kv), readManifestStateFindings(ctx.kv),
+    readRouteMetadata(ctx.kv), listStoredFindings(ctx.kv), readManifestStateFindings(ctx.kv),
   ]);
   if (stored.status === "rejected") throw stored.reason;
   if (rows.status === "rejected") throw rows.reason;
   if (manifest.status === "rejected") throw manifest.reason;
-  const documents = new Map<string, StoredDocument>();
-  for (const entry of stored.value) {
-    documents.set(entry.document.route, entry);
-  }
+  const documents = stored.value;
 
   // Walk the findings KV namespace once. Each entry is keyed by
   // findings:<route> and the value is { route, findings: Finding[] }.
@@ -168,7 +161,7 @@ async function buildFindingsPayload(
   const sitewideFailed = sitewideAssessment?.status === "error";
   const perRoute = new Map<
     string,
-    { findings: Finding[]; errors: number; warnings: number; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage; body_projected_blocks?: number; metadata_coverage?: CmsMetadataCoverage; body_unmapped_components?: UnmappedComponents }
+    { errors: number; warnings: number; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage; body_projected_blocks?: number; metadata_coverage?: CmsMetadataCoverage; body_unmapped_components?: UnmappedComponents }
   >();
   for (const entry of entries) {
     if (entry.value === null) continue;
@@ -179,12 +172,12 @@ async function buildFindingsPayload(
     }
     let bucket = perRoute.get(route);
     if (bucket === undefined) {
-      bucket = { findings: [], errors: 0, warnings: 0, ...(entry.value.body_coverage === undefined ? {} : { body_coverage: entry.value.body_coverage }), ...(entry.value.body_projected_blocks === undefined ? {} : { body_projected_blocks: entry.value.body_projected_blocks }), ...(entry.value.body_unmapped_components === undefined ? {} : { body_unmapped_components: entry.value.body_unmapped_components }), ...(entry.value.metadata_coverage === undefined ? {} : { metadata_coverage: entry.value.metadata_coverage }), ...(entry.value.assessment === undefined ? {} : { assessment: entry.value.assessment }) };
+      const { findings: _rows, ...coverage } = entry.value;
+      bucket = { errors: 0, warnings: 0, ...coverage };
       perRoute.set(route, bucket);
     }
     for (const finding of entry.value.findings) {
       if (!isVisibleFinding(finding, entry.value.body_coverage === "complete", sitewideFailed)) continue;
-      bucket.findings.push(finding);
       if (finding.severity === "error") bucket.errors += 1;
       else bucket.warnings += 1;
       findings.push({ ...finding, route });
@@ -196,23 +189,23 @@ async function buildFindingsPayload(
   for (const route of documents.keys()) {
     if (!perRoute.has(route)) {
       documentsWithoutFindings++;
-      perRoute.set(route, { findings: [], errors: 0, warnings: 0 });
+      perRoute.set(route, { errors: 0, warnings: 0 });
     }
   }
   findings.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
 
   const routes: RouteSummary[] = [];
   for (const [route, bucket] of perRoute) {
-    const stored = documents.get(route);
+    const meta = documents.get(route);
     routes.push({
       route,
-      title: stored?.meta.title ?? route,
-      status: stored?.meta.status ?? "",
-      collection: stored?.meta.collection ?? "",
-      id: stored?.meta.id ?? "",
-      editUrl: stored ? buildEditUrl(stored.meta) : "",
-      publishedUrl: stored?.meta.publicUrl ?? "",
-      findingCount: bucket.findings.length,
+      title: meta?.title ?? route,
+      status: meta?.status ?? "",
+      collection: meta?.collection ?? "",
+      id: meta?.id ?? "",
+      editUrl: meta ? buildEditUrl(meta) : "",
+      publishedUrl: meta?.publicUrl ?? "",
+      findingCount: bucket.errors + bucket.warnings,
       errorCount: bucket.errors,
       warningCount: bucket.warnings,
       ...(bucket.assessment === undefined ? {} : { assessment: bucket.assessment }),
