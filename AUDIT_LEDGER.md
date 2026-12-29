@@ -486,3 +486,7 @@ Bound four manifest operations and two presence requests to their response guard
 ### Phase C · Revision client
 
 Separated the five revision and review operations from rendering. Checked audit, gate and finding identity, body projection, host failures and both stale-result guards. 91 targeted tests, both typechecks, Knip, lint, declarations and budgets passed. All seven JSX requests and 18 total TypeScript findings are cleared in 0.20 s.
+
+### Phase B · Rust module graph
+
+Before Rust edits, the source gate printed 31 overlapping cycle paths in 0.19 s. It follows explicit crate, sibling and grouped paths in source files. Cargo checks between crates. Compatibility re-exports and test modules are excluded. This syntax scan cannot resolve all aliases, attributes or macros. Both synthetic graph tests and Ruff passed. Reviewed ordering and failure exits.
