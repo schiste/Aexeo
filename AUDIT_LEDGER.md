@@ -702,3 +702,7 @@ A weakly keyed FIFO owns sidecar config reads and writes on a shared namespace. 
 ### Phase C · CLEF checkpoint ownership
 
 A competing subprocess now exits before a second provider call. The sibling advisory lock survives checkpoint replacement and releases on errors. All 47 Jev tests with the real CLI passed on Linux, including contention before and after replacement. Reviewed exit handling, lock lifetime and the Windows msvcrt branch, which was not runtime-tested here.
+
+### Phase C · Review attribution
+
+A ten-call race reproduced attribution to a reused user object. Capture the host actor before KV yields. All ten history records retain distinct identities. Reviewed current-record semantics, unconfirmed writes and authenticated context. All 14 focused tests, combined 61 cases, lint and typechecks passed.
