@@ -49,6 +49,8 @@ describe("worker", () => {
 
     for (const [name, headers] of [
       ["an empty header", { authorization: "" }],
+      ["a scheme without a separator", { authorization: `Bearer${TOKEN}` }],
+      ["a scheme without a token", { authorization: "Bearer    " }],
       ["another scheme", { authorization: `Basic ${TOKEN}` }],
       ["a wrong token of the same length", { authorization: `Bearer ${"x".repeat(64)}` }],
       ["a prefix of the token", { authorization: `Bearer ${TOKEN.slice(0, 63)}` }],
@@ -62,6 +64,11 @@ describe("worker", () => {
     it("checks auth before reading the body", async () => {
       const response = await post(worker, "not json", { authorization: "Bearer nope" });
       await assertJsonError(response, 401, /unauthorized/);
+    });
+
+    it("accepts a mixed-case scheme and multiple separators", async () => {
+      const response = await post(worker, valid, { authorization: `bEaReR \t  ${TOKEN}  ` });
+      assert.equal(response.status, 200, await response.text());
     });
 
     it("accepts the token", async () => {

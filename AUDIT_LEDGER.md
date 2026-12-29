@@ -1107,3 +1107,7 @@ The regex gate also identified ambiguous whitespace matching at W/src/worker.ts:
 ### Phase B · CPU gates
 
 Added development-only eslint-plugin-regexp via Oxlint, node/no-sync, React compiler checks and targeted AST and source checks. Initial run detected 28 repeated-work sites and two regex findings in 0.97 s combined. Synthetic loop probes, Knip dependency and export checks and diff checks passed. The source checks guard known patterns. Behavioral tests cover actual work and output.
+
+### Phase C · Worker
+
+Separate the whitespace-delimited scheme from trimmed credentials. Keep authorization before body reads. Append validated extra findings directly to the request-owned array. All 50 Worker tests and the configured plugin case passed including mixed-case and missing separators. Reviewed preserved token comparison, response ordering and failure paths. Typecheck and CPU rules passed.
