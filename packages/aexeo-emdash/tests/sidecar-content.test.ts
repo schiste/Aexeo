@@ -46,6 +46,33 @@ describe("sandbox content presets", () => {
     await contentPresetFindings([{}], undefined, { CONTENT_PRESET: "article", CONTENT_EVIDENCE_SOURCES_JSON: '{"study":"14 participants"}' }, evaluate);
     expect(evaluate).toHaveBeenCalledWith("{}", "article", "{}", '{"study":"14 participants"}');
   });
+  it("never forwards invalid collection values or non-object projections", async () => {
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.body).toBe(JSON.stringify({ input: {}, preset: "article", collection: null }));
+      return new Response("[]");
+    });
+    const env = { CONTENT_PRESET: "article", CONTENT_GATE_PROVIDER: { fetch } };
+    const evaluate = (_doc: string, _name: string, _sources?: string | null, _evidence?: string | null, extensions?: string | null) =>
+      JSON.stringify({ gates: extensions ? [] : [{ required_capability: "extension" }] });
+    await contentPresetFindings([{}], [{ private: true }], env, evaluate, () => "{}");
+    await expect(contentPresetFindings([{}], [], env, evaluate, () => "[]")).rejects.toThrow("invalid content projection");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+  it("rejects malformed bridge data before publishing assessments", async () => {
+    const gate = { gate_id: "words", status: "passed", blocking: false, scope: "document", required_capability: "text", findings: [] };
+    for (const report of [
+      { gates: [{ ...gate, findings: [null] }] },
+      { gates: [{ ...gate, status: "mystery" }] },
+      { gates: [{ ...gate, measurements: { word_count: "zero" } }] },
+      { gates: [gate], source_mapping: { eligible: 2, mapped: 1, unmapped: 0 } },
+      { gates: [gate], source_locations: [{ gate_id: "words", finding_index: 0, block_index: -1, span_index: 0, utf16_offset: 1 }] },
+    ]) {
+      const assessments = {};
+      await expect(contentPresetFindings([{ route: "/page" }], [], { CONTENT_PRESET: "article" },
+        () => JSON.stringify(report), undefined, assessments)).rejects.toThrow("invalid content report");
+      expect(assessments).toEqual({});
+    }
+  });
   it("passes projected input through an explicitly bound provider", async () => {
     const input = { id: "/page", text: "draft" };
     const results = [{ extension: "example", input, parameters: {}, diagnostics: [] }];

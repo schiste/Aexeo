@@ -171,10 +171,12 @@ if (indexResult.errors.length > 0) process.exit(1);
 //    can't fit the WASM (50ms cpuMs), so the sandbox-entry build
 //    replaces the WASM evaluator with a stub and routes evaluation
 //    through the sidecar fetch instead.
+// Compact the size-constrained runtimes without renaming identifiers.
 const sandboxResult = await build({
   entryPoints: [resolve(root, "src/sandbox-entry.ts")],
   outfile: resolve(root, "dist/sandbox-entry.js"),
   bundle: true,
+  minifyWhitespace: true,
   format: "esm",
   platform: "neutral",
   target: "es2022",
@@ -229,6 +231,7 @@ await build({
   entryPoints: [resolve(root, "src/content.ts")],
   outfile: resolve(root, "dist/content.js"),
   bundle: true,
+  minifyWhitespace: true,
   format: "esm",
   platform: "neutral",
   target: "es2022",
@@ -249,6 +252,7 @@ const adminResult = await build({
   entryPoints: [resolve(root, "src/admin.tsx")],
   outfile: resolve(root, "dist/admin.js"),
   bundle: true,
+  minifyWhitespace: true,
   format: "esm",
   platform: "neutral",
   target: "es2022",
