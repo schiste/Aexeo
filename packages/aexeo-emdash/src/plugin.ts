@@ -1,6 +1,9 @@
+import { parseJson, isObject } from "./json.js";
+import { assertMetadataFields, isBlockMappings, isFieldSelection } from "./settings-schema.js";
+import { readStoredFindings, toStoredDocument } from "./stored-records.js";
 import { sandboxListCoverage, SETTINGS_LIST_STRUCTURE_KEY } from "./sandbox-list-coverage.js";
 import { cmsBodyCoverage, cmsMetadataCoverage, hasCompleteBody, isCmsObservableFinding, isLegacyCmsObservableFinding } from "./cms-coverage.js";
-import { isDescriptionField, validateMetadataFieldsByCollection, type CustomBlockMappings, type DescriptionField, type MetadataFields } from "./adapter.js";
+import { isDescriptionField, type CustomBlockMappings, type DescriptionField, type MetadataFields } from "./adapter.js";
 import type { SuppressionFilter } from "./suppressions.js";
 import type { EmdashDocument, Finding } from "./types.js";
 import {
@@ -216,7 +219,7 @@ export interface SidecarRuntimeConfig {
 export async function readSidecarConfig(
   store: SidecarConfigStore,
 ): Promise<SidecarRuntimeConfig | null> {
-  const url = await store.kv.get<string>(CONFIG_URL_KEY);
+  const url = await store.kv.get<unknown>(CONFIG_URL_KEY);
   const token = await readStoredToken(store);
   if (typeof url !== "string" || typeof token !== "string") {
     return null;
@@ -248,7 +251,7 @@ export async function isTokenStoredInPlaintext(
 async function readLegacyToken(
   store: SidecarConfigStore,
 ): Promise<string | null> {
-  const legacy = await store.kv.get<string>(CONFIG_TOKEN_KEY);
+  const legacy = await store.kv.get<unknown>(CONFIG_TOKEN_KEY);
   return typeof legacy === "string" && legacy.length > 0 ? legacy : null;
 }
 
@@ -266,7 +269,7 @@ async function readStoredToken(
   const { settings } = store;
   if (settings !== undefined) {
     try {
-      const stored = await settings.get<string>(SETTINGS_TOKEN_KEY);
+      const stored = await settings.get<unknown>(SETTINGS_TOKEN_KEY);
       if (typeof stored === "string" && stored.length > 0) {
         return stored;
       }
@@ -476,9 +479,9 @@ export async function readSandboxBlockMappings(ctx: SandboxCtx): Promise<CustomB
     const raw = await ctx.settings.get<unknown>(SETTINGS_BLOCK_MAPPINGS_KEY);
     if (raw === null || raw === "") return undefined;
     if (typeof raw !== "string" || raw.length > 65536) throw new Error("invalid mapping size or type");
-    const value: unknown = JSON.parse(raw);
-    if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("mapping must be an object");
-    return value as CustomBlockMappings;
+    const value = parseJson(raw);
+    if (!isBlockMappings(value)) throw new Error("invalid block mappings");
+    return value;
   } catch {
     ctx.log?.warn?.("Aexeo custom block mappings unavailable; custom content remains unverified");
     return undefined;
@@ -494,10 +497,9 @@ async function readSandboxFields<T>(ctx: SandboxCtx, key: string, warning: strin
     const raw = await ctx.settings.get<unknown>(key);
     if (raw === null || raw === "") return { fields: undefined, unavailable: false };
     if (typeof raw !== "string" || raw.length > 65536) throw new Error("invalid selection size or type");
-    const value: unknown = JSON.parse(raw);
-    if (value === null || typeof value !== "object" || Array.isArray(value) ||
-      !Object.values(value).every((fields) => Array.isArray(fields) && fields.length > 0 && fields.every(validField))) throw new Error("invalid selection");
-    return { fields: value as Record<string, readonly T[]>, unavailable: false };
+    const value = parseJson(raw);
+    if (!isFieldSelection(value, validField)) throw new Error("invalid selection");
+    return { fields: value, unavailable: false };
   } catch {
     ctx.log?.warn?.(warning);
     return { fields: undefined, unavailable: true };
@@ -523,9 +525,9 @@ export async function readSandboxMetadataFields(ctx: SandboxCtx): Promise<{ fiel
     const raw = await ctx.settings.get<unknown>(SETTINGS_METADATA_FIELDS_KEY);
     if (raw === null || raw === "") return { fields: undefined, unavailable: false };
     if (typeof raw !== "string" || raw.length > 65536) throw new Error("invalid selection size or type");
-    const value: unknown = JSON.parse(raw);
-    validateMetadataFieldsByCollection(value);
-    return { fields: value as Record<string, MetadataFields>, unavailable: false };
+    const value = parseJson(raw);
+    assertMetadataFields(value);
+    return { fields: value, unavailable: false };
   } catch {
     ctx.log?.warn?.("Aexeo metadata field selection unavailable; metadata projection remains unverified");
     return { fields: undefined, unavailable: true };
@@ -605,7 +607,7 @@ export function withCmsSourceLocation(finding: Finding, stored: StoredDocument |
   const text = stored.document.body?.[location.block_index]?.children[location.span_index]?.text;
   const offset = location.utf16_offset;
   if (!path || typeof text !== "string" || !Number.isSafeInteger(offset) || offset < 0 || offset > text.length ||
-      (offset > 0 && offset < text.length && /[\uD800-\uDBFF]/.test(text[offset - 1]!) && /[\uDC00-\uDFFF]/.test(text[offset]!))) return finding;
+      (offset > 0 && offset < text.length && /[\uD800-\uDBFF]/.test(text.charAt(offset - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(offset)))) return finding;
   return { ...finding, aexeo_cms_location: { path, utf16_offset: offset } };
 }
 
@@ -1003,23 +1005,28 @@ export async function evaluateAndPersistAll(
   const routesToCheck = [...documentRoutes];
   for (let offset = 0; offset < routesToCheck.length; offset += 16) {
     const batch = routesToCheck.slice(offset, offset + 16);
-    const collisions = await Promise.all(batch.map((route) => readRouteCollision(kv, route)));
-    for (const [index, collision] of collisions.entries()) {
+    const collisions = await Promise.all(batch.map(async route => ({ route, collision: await readRouteCollision(kv, route) })));
+    for (const { route, collision } of collisions) {
       if (collision !== null && (summary.errors.length > 0 || collision.collections === null ||
           collision.collections.some((collection) => !selectedCollections.has(collection)))) {
-        withheldRoutes.add(batch[index]!);
+        withheldRoutes.add(route);
       }
     }
   }
   if (withheldRoutes.size > 0 && summary.errors.length === 0) {
     summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
   }
+  function collectionAt(index: number): string {
+    const collection = documentCollections[index];
+    if (collection === undefined) throw new Error("Refresh lost the document's collection");
+    return collection;
+  }
   const dropDocuments = (routes: ReadonlySet<string>) => {
     let kept = 0;
-    for (let index = 0; index < documents.length; index++) {
-      if (routes.has(documents[index]!.route)) continue;
-      documents[kept] = documents[index]!;
-      documentCollections[kept] = documentCollections[index]!;
+    for (const [index, document] of documents.entries()) {
+      if (routes.has(document.route)) continue;
+      documents[kept] = document;
+      documentCollections[kept] = collectionAt(index);
       sourceItems[kept] = sourceItems[index];
       kept++;
     }
@@ -1030,11 +1037,10 @@ export async function evaluateAndPersistAll(
   if (withheldRoutes.size > 0) {
     // A route-keyed report cannot safely associate findings with either record.
     const documentsForCollision = new Map<string, string[]>();
-    for (let index = 0; index < documents.length; index++) {
-      const route = documents[index]!.route;
+    for (const [index, { route }] of documents.entries()) {
       if (duplicateRoutes.has(route)) {
         const owners = documentsForCollision.get(route) ?? [];
-        owners.push(documentCollections[index]!);
+        owners.push(collectionAt(index));
         documentsForCollision.set(route, owners);
       }
     }
@@ -1275,7 +1281,10 @@ async function readStoredDocument(
 // Compare the whole evaluated snapshot, including metadata. Timestamps can be
 // missing or equal for different saves, so they cannot establish identity.
 function sameStoredDocument(a: StoredDocument | null | undefined, b: StoredDocument | null | undefined): boolean {
-  return a != null && b != null && JSON.stringify(a) === JSON.stringify(b);
+  if (a == null || b == null) return false;
+  // A fresh CMS projection may omit span marks that KV readers normalize.
+  const current = JSON.stringify(b);
+  return JSON.stringify(a) === current || JSON.stringify(toStoredDocument(a)) === current;
 }
 
 // True when the stored snapshot is gone or no longer matches what was evaluated.
@@ -1321,10 +1330,9 @@ async function persistDocument(
 }
 
 function parseRouteCollision(value: unknown): { collections: string[] | null } | null {
-  if (value === null || typeof value !== "object") return null;
-  const record = value as { assessment?: { status?: string; reason?: string }; collision_collections?: unknown };
-  if (record.assessment?.status !== "error" || record.assessment.reason !== "route_collision") return null;
-  const owners = record.collision_collections;
+  if (!isObject(value) || !isObject(value.assessment)) return null;
+  if (value.assessment.status !== "error" || value.assessment.reason !== "route_collision") return null;
+  const owners = value.collision_collections;
   return { collections: Array.isArray(owners) && owners.length > 0 && owners.every((value) => typeof value === "string" && value.length > 0)
     ? owners : null };
 }
@@ -1394,37 +1402,6 @@ async function removeStaleDocuments(
   }
 }
 
-function toStoredDocument(value: unknown): StoredDocument | null {
-  if (value === null || typeof value !== "object") return null;
-  if (
-    "document" in value &&
-    "meta" in value &&
-    value.document !== null &&
-    typeof value.document === "object" &&
-    "route" in value.document &&
-    typeof value.document.route === "string" &&
-    value.meta !== null &&
-    typeof value.meta === "object"
-  ) {
-    return value as StoredDocument;
-  }
-  if ("route" in value && typeof value.route === "string") {
-    const document = value as EmdashDocument;
-    return {
-      document,
-      meta: {
-        id: document.route,
-        collection: "",
-        slug: null,
-        status: "",
-        title: document.title ?? "",
-        publicUrl: null,
-      },
-    };
-  }
-  return null;
-}
-
 export function findingsKey(route: string): string {
   const normalized = route === "" || route === "/" ? "/" : route;
   return `findings:${normalized}`;
@@ -1478,15 +1455,12 @@ async function readFindings(
   kv: KvNamespace,
   route: string,
 ): Promise<Finding[]> {
-  const stored = await kv.get<{ findings: Finding[] }>(findingsKey(route));
-  if (stored === null) {
-    return [];
-  }
-  return stored.findings;
+  const stored = await readStoredFindings(kv, findingsKey(route));
+  return stored?.findings ?? [];
 }
 
 /** Assessment is stored atomically with the findings for the same revision. */
 export async function readAssessment(kv: KvNamespace, route: string): Promise<DocumentAssessment | undefined> {
-  const stored = await kv.get<{ assessment?: DocumentAssessment }>(findingsKey(route));
+  const stored = await readStoredFindings(kv, findingsKey(route));
   return stored?.assessment;
 }
