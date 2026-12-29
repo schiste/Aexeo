@@ -1,7 +1,9 @@
 //! Bounded, host-supplied content observations for non-native adapters.
+use crate::source_mapping::positions::{
+    link_finding_indices, list_finding_indices, prose_gate_has_positions,
+};
 use crate::{
-    content_gate::{ContentContext, ContentInput, ContentParagraph},
-    markdown_adapter::StructuredList,
+    content_gate::{ContentContext, ContentInput, ContentParagraph, StructuredList},
     text_index::LineIndex,
 };
 use anyhow::{Result, ensure};
@@ -210,16 +212,12 @@ impl NativeSourceMap {
                 }
                 (
                     self.link_paths.as_ref()?,
-                    crate::source_mapping::link_finding_indices(
-                        gate,
-                        observed.destinations,
-                        observed.links,
-                    )?,
+                    link_finding_indices(gate, observed.destinations, observed.links)?,
                 )
             }
             ContentGate::ListItemCount { .. } => (
                 self.list_paths.as_ref()?,
-                crate::markdown_adapter::list_finding_indices(observed.lists?, gate, result)?,
+                list_finding_indices(observed.lists?, gate, result)?,
             ),
             _ => return None,
         };
@@ -407,7 +405,7 @@ impl HostSourceMap {
         if anchors.len() != lists.len() {
             return None;
         }
-        let indices = crate::markdown_adapter::list_finding_indices(lists, gate, result)?;
+        let indices = list_finding_indices(lists, gate, result)?;
         Some(
             indices
                 .into_iter()
@@ -449,8 +447,7 @@ impl HostSourceMap {
         {
             return None;
         }
-        let indices =
-            crate::source_mapping::link_finding_indices(gate, Some(destinations), observations)?;
+        let indices = link_finding_indices(gate, Some(destinations), observations)?;
         if indices.len() != result.total_findings() {
             return None;
         }
@@ -528,7 +525,7 @@ impl HostSourceMap {
         gate: &crate::content_gate::ContentGate,
         result: &crate::content_gate::ContentGateResult,
     ) -> Option<Vec<Option<(usize, usize)>>> {
-        if !crate::source_mapping::prose_gate_has_positions(gate) {
+        if !prose_gate_has_positions(gate) {
             return None;
         }
         Some(
@@ -581,7 +578,7 @@ pub fn native_gate_positions<'a>(
                 .filter_map(|(i, path)| path.map(|path| (i, path, 0))),
         );
     }
-    if crate::source_mapping::prose_gate_has_positions(gate)
+    if prose_gate_has_positions(gate)
         && let (Some(text), Some(index)) = (text, index)
     {
         positions.extend(

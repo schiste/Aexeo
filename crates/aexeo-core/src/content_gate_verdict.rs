@@ -4,16 +4,14 @@
 //! belong to the host. This evaluates Markdown, plain text and static HTML items; it
 //! does not establish the impact of deleting or renaming an item on a site.
 
+use crate::source_mapping::positions::{list_source_positions, prose_gate_has_positions};
 use crate::{
     content_gate::{
         ContentEvaluationContext, ContentInput, ContentPreset, FINDINGS_OMITTED, GateStatus,
     },
     content_gate_sources::{ConfinedContentFiles, resolve_proposed_content},
     html_content_adapter::HtmlContentScope,
-    markdown_adapter::{
-        gate_source_positions, markdown_input_with_source_map_and_destinations,
-        prose_gate_has_positions,
-    },
+    markdown_adapter::{gate_source_positions, markdown_input_with_source_map_and_destinations},
 };
 use aexeo_contracts::content_gate_protocol::{
     self as protocol, Change, Check, CheckStatus, Operation, Subject, Summary, VERDICT_SCHEMA,
@@ -3664,11 +3662,7 @@ fn evaluate_change_internal<P: ConfinedContentFiles>(
             let positions = hierarchy_positions
                 .or_else(|| {
                     (entry.media_type != crate::content_adapter::MEDIA_TYPE).then_some(())?;
-                    crate::markdown_adapter::list_source_positions(
-                        structured_lists.as_deref()?,
-                        definition,
-                        &gate,
-                    )
+                    list_source_positions(structured_lists.as_deref()?, definition, &gate)
                 })
                 .or_else(|| {
                     source_map

@@ -526,3 +526,7 @@ Report assembly and finding qualification now share an internal model. Reviewed 
 ### Phase C · Adapter position helpers
 
 Moved position mapping, list attribution and entity decoding below the incremental report mapper. Compared relocated definitions, reviewed UTF-8 offsets and preserved public adapter and source_mapping exports. 100 focused Markdown and HTML tests passed.
+
+### Phase C · Mapping consumers
+
+Routed plain text, native content and verdict mapping directly to shared position helpers. Reviewed gate and destination identity and missing observation paths. 348 focused tests and formatting passed. Both architecture gates report zero.
