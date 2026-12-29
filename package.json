@@ -22,6 +22,7 @@
     "check:concurrency": "node scripts/check-concurrency.js && python3 scripts/check-concurrency.py",
     "check:payloads": "node scripts/check-payloads.js",
     "check:hotpaths": "node scripts/check-cpu.js",
+    "check:cache": "node scripts/check-cache.js",
     "check:cpu": "oxlint -c .oxlintrc.cpu.json packages/aexeo-emdash/src packages/aexeo-crawl-worker/src",
     "check:io": "sh scripts/check-io.sh",
     "check:resources": "node scripts/check-resources.js && python3 scripts/check-resources.py",
