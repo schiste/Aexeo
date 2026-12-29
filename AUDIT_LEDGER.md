@@ -426,3 +426,30 @@ Use total private helpers for known heading checks and retain the optional publi
 ### Phase D · Required typed gate
 
 The final 52 → 0 check took 1.36 s. An isolated required string with a fallback failed in 0.92 s. Run typed lint after installing both projects and building both bridges. Reviewed the final form dispatch, missing process shim, host binding, public outputs, failure branches and async order. The new missing-environment test passed. Verified 492 plugin tests, 38 workerd tests, 1,986 Rust tests, Jev (43 passed and one skipped), compiler checks, Clippy, WASM smoke tests, size budgets, five byte-identical entry declarations, Knip, docs, config scans and repository quality. GitHub checks for the most recent batches are queued.
+
+## #14 · Architectural layer boundaries
+
+### Phase A · Manifest and planner decision at 878ccc4
+
+Paths below use E/src and W/src for EmDash and the worker. Rust file paths are relative to crates/aexeo-core/src. The CLI, descriptors, worker entrypoint and top-level page composition are composition roots. No ORM, HTTP controller layer in Rust, shared UI directory, feature store or GraphQL router was found. Cargo enforces an acyclic crate graph. The Python adapters have no observed import cycles. Preserve the documented site-audit delegation in docs/content-architecture.md:3–9.
+
+| Location | Defect and risk | Approved interface and direction |
+| --- | --- | --- |
+| admin/Findings.tsx:87,107 and admin/PillarView.tsx:64,84 | Duplicate endpoint, CSRF and response handling in views can drift. | Views call typed load and refresh functions. A private client in admin/api.ts owns POST, exact JSON body and envelope decoding. Retain view-specific notices. |
+| admin/Facts.tsx:39–96,309, admin/EntityPresence.tsx:58,69,297 and admin/RevisionReviews.tsx:19–24,54–78 | Three more transports couple rendering to wire fields and protocol. | Bind each operation to its guard in the client. Pass typed domain arguments. Preserve request order, clipboard behavior, errors and stale-selection checks. |
+| admin/payloads.ts:7,87 and admin/findings-data.ts:4,18–19 | Browser guards load modules that also perform provider and KV access. | Move pure guards to schema modules shared by persistence and the client. Retain type-only dependencies. |
+| fragment-evaluation.ts:7,51–56 and plugin.ts:598–614,802 | Pure source mapping depends on orchestration. Reverse reference at 802 is type-only. | Move mapping to a pure module taking only document and metadata, consumed by both. |
+| facts-route.ts:21,117,123 and data-route.ts:289–346 | One route imports a peer for state derivation and persistence. | Move the manifest key and recomputation into a shared service. Preserve write order, key, validation and errors. Keep thin admin KV routes. |
+| W/content-presets.ts:1–4,23–51,178 and W/worker.ts:27–28 | Deep imports cross package boundaries. A direct service fetch mixes transport with selection. | One private worker-facing contract names the permitted pure imports. Isolate provider binding, timeout, response size limit and array decoding behind an adapter. Keep package exports unchanged. |
+| config/defaults.rs:16 and reporting.rs:10–17, docs.rs:10,165 and quality.rs:12–14 | Defaults and documentation depend on consumers, creating cycles. | Move defaults and quality identifiers to lower-level owners. Re-export at original public paths. |
+| content_gate.rs:2790–2869 and markdown_adapter.rs:2,529,894, html_content_adapter.rs:419,535 | Domain inputs pull in adapters and markup helpers depend on one another. | Move input types and shared parsing below adapters, preserving public paths. |
+| source_mapping.rs:217–226,430–436, markdown_adapter.rs:101, html_content_adapter.rs:1242, content_adapter.rs:213 | Projection helpers and orchestration share a module, creating back edges. | Split low-level positions from orchestration. Keep all existing report signatures and serialization. |
+| link_report.rs:9,828, link_findings.rs:16,121, site.rs:609–610 and link_evidence.rs:14,430 | Shared models and site helpers are reached through higher layers. | Move shared model or helper definitions below consumers with compatibility re-exports. |
+
+Proceed with those interfaces. Audit runtime TS imports separately from erased type links. Verify source-level Rust cycles with file resolution before moving code. Exclude test-only dependencies, never exempt a runtime cycle solely because it builds.
+
+Additional Phase A trace at runtime/http.rs:16–17, runtime/egress.rs:24, runtime/fetcher.rs:7–8 and runtime/playwright.rs:14–15 found provider modules importing shared origin and fetch helpers from each other. Move these definitions into a lower-level module after confirming the resolved imports.
+
+### Phase B · TypeScript import and transport gate
+
+Oxlint found 18 violations in 0.26 s. A synthetic pair of TypeScript modules referencing each other with .js specifiers triggered two import/no-cycle diagnostics. Verified erased type dependencies do not trigger the rule. Reviewed the exact worker contract exception, separate guard imports and JSX transport rules. Existing lint and Knip passed. Enable CI once clean.
