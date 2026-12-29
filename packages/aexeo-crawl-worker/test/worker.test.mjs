@@ -7,14 +7,19 @@ import { createTestHarness, unstable_startWorker } from "wrangler";
 const TOKEN = "t".repeat(64);
 const SITE_URL = "https://example.com";
 
-async function startWorker(token) {
-  const worker = await unstable_startWorker({
+async function startWorker(token, start = unstable_startWorker) {
+  const worker = await start({
     config: fileURLToPath(new URL("../wrangler.toml", import.meta.url)),
     bindings: token === undefined ? {} : { EVAL_TOKEN: { type: "plain_text", value: token } },
     dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
   });
-  await worker.ready;
-  return worker;
+  try {
+    await worker.ready;
+    return worker;
+  } catch (error) {
+    await worker.dispose();
+    throw error;
+  }
 }
 
 const post = (worker, body, headers = {}) =>
@@ -25,11 +30,11 @@ const post = (worker, body, headers = {}) =>
   });
 
 const assertJsonError = async (response, status, pattern) => {
-  assert.equal(response.status, status);
+  const text = await response.text();
+  assert.equal(response.status, status, text);
   assert.match(response.headers.get("content-type"), /application\/json/);
   assert.equal(response.headers.get("access-control-allow-origin"), SITE_URL);
-  const payload = await response.json();
-  assert.match(payload.error, pattern);
+  assert.match(JSON.parse(text).error, pattern);
 };
 
 describe("worker", () => {
@@ -37,7 +42,7 @@ describe("worker", () => {
   before(async () => {
     worker = await startWorker(TOKEN);
   });
-  after(() => worker.dispose());
+  after(() => worker?.dispose());
 
   describe("auth", () => {
     const valid = JSON.stringify({ documents: [] });
@@ -56,11 +61,12 @@ describe("worker", () => {
 
     it("checks auth before reading the body", async () => {
       const response = await post(worker, "not json", { authorization: "Bearer nope" });
-      assert.equal(response.status, 401);
+      await assertJsonError(response, 401, /unauthorized/);
     });
 
     it("accepts the token", async () => {
-      assert.equal((await post(worker, valid)).status, 200);
+      const response = await post(worker, valid);
+      assert.equal(response.status, 200, await response.text());
     });
   });
 
@@ -123,7 +129,8 @@ describe("worker", () => {
 
     it("reads a large body under the limit", async () => {
       const documents = [{ route: "/large", title: "Large", description: "x".repeat(4 * 1024 * 1024) }];
-      assert.equal((await post(worker, JSON.stringify({ documents }))).status, 200);
+      const response = await post(worker, JSON.stringify({ documents }));
+      assert.equal(response.status, 200, await response.text());
     });
   });
 
@@ -161,6 +168,34 @@ describe("worker", () => {
       await assertJsonError(response, 404, /not found/);
     });
   });
+});
+
+describe("body stream cleanup", () => {
+  const harness = createTestHarness({ workers: [{ config: {
+    name: "stream-test", main: fileURLToPath(new URL("./stream-worker.mjs", import.meta.url)), compatibility_date: "2026-10-01",
+  } }] });
+  before(async () => { await harness.listen(); });
+  after(() => harness.close());
+
+  const tooLarge = { status: 413, error: "request body exceeds 8388608 bytes" };
+  for (const [target, mode, cancellations, result] of [
+    ["request", "complete", 0, { status: 200 }],
+    ["request", "failed", 0, "read failed"],
+    ["request", "declared", 0, tooLarge],
+    ["request", "streamed", 1, tooLarge],
+    ["provider", "complete", 0, "[]"],
+    ["provider", "failed", 0, "read failed"],
+    ["provider", "http", 1, "content gate provider returned HTTP 503"],
+    ["provider", "declared", 1, "content gate provider response too large"],
+    ["provider", "streamed", 1, "content gate provider response too large"],
+  ]) {
+    it(`releases the ${target} stream and preserves the result (${mode})`, { timeout: 5000 }, async () => {
+      const response = await harness.getWorker("stream-test").fetch("https://worker.test/", {
+        method: "POST", body: JSON.stringify({ target, mode }),
+      });
+      assert.deepEqual(await response.json(), { result, cancellations, locked: false });
+    });
+  }
 });
 
 describe("sandbox metadata projection", () => {
@@ -226,7 +261,7 @@ describe("external gate service binding", () => {
     try {
       await harness.listen();
       const response = await post(harness.getWorker("aexeo-test"), JSON.stringify({ documents: [{ route: "/private", title: "Page", body: [{ children: [{ _type: "span", text: "Private draft" }] }] }], collections: ["pages"] }));
-      assert.equal(response.status, 200, await response.clone().text());
+      assert.equal(response.status, 200, await response.text());
     } finally {
       await harness.close();
     }
@@ -244,7 +279,7 @@ describe("external gate service binding", () => {
       const worker = harness.getWorker("aexeo-test");
       const request = { documents: [{ route: "/page", title: "Page", body: [{ children: [{ _type: "span", text: "Short draft" }] }] }], collections: ["pages"] };
       const legacy = await post(worker, JSON.stringify(request));
-      assert.equal(legacy.status, 500);
+      await assertJsonError(legacy, 500, /^evaluation failed$/);
       const modern = await post(worker, JSON.stringify({ ...request, responseFormat: 2 }));
       assert.equal(modern.status, 200, await modern.clone().text());
       const payload = await modern.json();
@@ -291,6 +326,16 @@ describe("external gate service binding", () => {
 });
 
 describe("worker configuration", () => {
+  it("disposes the worker when startup fails", async () => {
+    const failure = new Error("worker not ready");
+    let disposed = 0;
+    await assert.rejects(startWorker(TOKEN, async () => ({
+      ready: Promise.reject(failure),
+      async dispose() { disposed++; },
+    })), failure);
+    assert.equal(disposed, 1);
+  });
+
   it("denies every request when EVAL_TOKEN is unset", async () => {
     const worker = await startWorker(undefined);
     try {
@@ -372,8 +417,9 @@ describe("empty locale preset selection", () => {
       try {
         await harness.listen();
         const response = await post(harness.getWorker("aexeo-empty-preset"), JSON.stringify({ documents: [{ route: "/x", title: "x", lang: "fr-fr", body: [] }], responseFormat: 2 }));
-        assert.equal(response.status, expected, await response.clone().text());
-        if (expected === 500) assert.match((await response.json()).error, /empty selected preset/);
+        const text = await response.text();
+        assert.equal(response.status, expected, text);
+        if (expected === 500) assert.match(JSON.parse(text).error, /empty selected preset/);
       } finally { await harness.close(); }
     });
   }

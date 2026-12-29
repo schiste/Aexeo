@@ -87,26 +87,33 @@ async function authorized(request: Request, env: Env): Promise<boolean> {
 // enforces the limit.
 async function readBody(request: Request): Promise<string | null> {
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    // Let workerd handle the unread upload. Canceling it here can reset the
+    // connection before the client receives the 413.
     return null;
   }
   if (request.body === null) {
     return "";
   }
   const decoder = new TextDecoder();
-  const reader = request.body.getReader();
   let total = 0;
   let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      return text + decoder.decode();
+  const reader = request.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return text + decoder.decode();
+      }
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        // A rejected or stalled cancellation must not interfere with the 413.
+        void reader.cancel().catch(() => console.warn("Could not cancel request body stream"));
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
+  } finally {
+    reader.releaseLock();
   }
 }
 

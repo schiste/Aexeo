@@ -913,3 +913,7 @@ Canceled unused proxy and sidecar streams, including optional host streams on bo
 ### Phase C · Browser WASM fallback
 
 The HTTP fallback discards an unused response when streaming compilation fails. Reviewed original error identity, consumed bodies and singleton module behavior. 21 tests including mocked streaming compilation passed without a generated bridge. Both typechecks and lint passed.
+
+### Phase C · Worker streams
+
+Nine workerd stream cases failed before the patch. Release locks in finally, discard unused provider bodies and report generic cleanup failures without exposing payloads. Tested rejected and stalled cancellation, ready failure and 413. Canceling a declared oversized upload before acquiring its reader caused EPIPE before the 413, so workerd retains ownership there. Reviewed auth order, body caps and error precedence. All 47 worker tests and the configured plugin test passed along with typechecks, resource and error gates.
