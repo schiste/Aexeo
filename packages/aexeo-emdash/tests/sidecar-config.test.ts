@@ -369,7 +369,7 @@ describe("sidecar config storage", () => {
     const leaky: PluginSettingsAccess = {
       get: async () => null,
       set: async (_key, value) => {
-        throw new Error(`failed to encrypt "${String(value)}"`);
+        throw new Error(`private storage failure encrypting "${String(value)}"`);
       },
     };
     const error = await writeSidecarConfig(
@@ -379,6 +379,16 @@ describe("sidecar config storage", () => {
 
     expect((error as Error).message).not.toContain(CONFIG.token);
     expect((error as Error).message).toContain("[redacted]");
+    expect((error as Error).message).not.toContain("private storage");
+  });
+
+  it("distinguishes encrypted success from a failed legacy token cleanup", async () => {
+    const h = harness({ withSettings: true });
+    h.kv.set(CONFIG_TOKEN_KEY, "old-secret");
+    h.store.kv.delete = async () => { throw new Error("private storage"); };
+    await expect(writeSidecarConfig(h.store, CONFIG)).rejects.toThrow(/encrypted.*legacy.*retry/i);
+    expect(h.settings.get(SETTINGS_TOKEN_KEY)).toEqual({ $emdash: "plugin-setting", ciphertext: CONFIG.token });
+    expect(h.kv.get(CONFIG_TOKEN_KEY)).toBe("old-secret");
   });
 
   it("reports unconfigured when the encrypted value cannot be decoded", async () => {

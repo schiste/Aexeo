@@ -282,7 +282,7 @@ async function readStoredToken(
       // (a site downgraded from a build that had it), or when the value was
       // written under a key that is no longer in the rotation set. Report
       // it as unconfigured rather than failing the editor's save.
-      store.log?.warn?.(
+      hostLog(store.log, "warn",
         "aexeo: could not read the encrypted EVAL_TOKEN from plugin settings. Check the host encryption key and re-save the token.",
       );
     }
@@ -306,27 +306,20 @@ async function writeStoredToken(
   }
   try {
     await settings.set(SETTINGS_TOKEN_KEY, token);
-    // An install set up before the token moved out of KV still holds the
-    // plaintext copy. It has to go: readStoredToken treats a KV value as the
-    // newest token, so a leftover would shadow the one just saved.
-    await store.kv.delete(CONFIG_TOKEN_KEY);
-  } catch (err) {
-    // Most often EMDASH_ENCRYPTION_KEY is unset on this host, in which case
-    // every secret setting fails closed. So does this: a bearer credential
-    // never falls back to plaintext.
+  } catch {
+    // The host can include credentials or internal configuration in errors.
     throw new TokenStorageError(
-      `EVAL_TOKEN was not saved because the host could not store it encrypted. Set EMDASH_ENCRYPTION_KEY on the emdash host and try again. Detail: ${describeError(err, token)}`,
+      "EVAL_TOKEN was not saved because the host could not store it encrypted. Check EMDASH_ENCRYPTION_KEY on the emdash host and try again. Detail: [redacted]",
     );
   }
-}
-
-// Error text is only safe to log once the token has been scrubbed out of
-// it. The host's own PluginSettingEncryptionError messages never quote the
-// value, but SettingsAccess is a host-supplied implementation and nothing
-// stops a future one from surfacing the plaintext it was handed.
-function describeError(err: unknown, secret: string): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return secret.length === 0 ? raw : raw.split(secret).join("[redacted]");
+  try {
+    // A legacy KV value takes precedence over the encrypted setting.
+    await store.kv.delete(CONFIG_TOKEN_KEY);
+  } catch {
+    throw new TokenStorageError(
+      "EVAL_TOKEN was saved encrypted, but legacy plaintext cleanup failed. Check KV access and retry before using the new token.",
+    );
+  }
 }
 
 // EmDash context surface used by the plugin, kept local so this package
@@ -371,22 +364,18 @@ function recordContentCoverage(ctx: SandboxCtx, documents: readonly EmdashDocume
   for (const document of documents) {
     counts[cmsBodyCoverage(document)]++;
   }
-  try {
-    hostLog(ctx.log, "info", "aexeo.content_coverage", counts);
-    hostLog(ctx.log, "info", "aexeo.page_coverage", { documents: documents.length, rendered_page: "not_observed", generated_metadata: "not_observed" });
-    const observed = documents.filter((document) => document.description_source_observed === true).length;
-    const withValue = documents.filter((document) => document.description_source_observed === true && !!document.description).length;
-    hostLog(ctx.log, "info", "aexeo.description_coverage", { documents: documents.length, observed, with_value: withValue, unverified: documents.length - observed });
-    hostLog(ctx.log, "info", "aexeo.metadata_projection", {
-      documents: documents.length,
-      supplied_fields: documents.reduce((n, document) => n + Object.keys(document.meta ?? {}).length, 0),
-      coverage_documents: documents.filter((document) => document.observed_metadata_fields !== undefined).length,
-      observed_fields: documents.reduce((n, document) => n + (document.observed_metadata_fields?.length ?? 0), 0),
-      unavailable_fields: documents.reduce((n, document) => n + (document.unavailable_metadata_fields?.length ?? 0), 0),
-    });
-  } catch {
-    // Optional diagnostics must never break an editor workflow.
-  }
+  hostLog(ctx.log, "info", "aexeo.content_coverage", counts);
+  hostLog(ctx.log, "info", "aexeo.page_coverage", { documents: documents.length, rendered_page: "not_observed", generated_metadata: "not_observed" });
+  const observed = documents.filter((document) => document.description_source_observed === true).length;
+  const withValue = documents.filter((document) => document.description_source_observed === true && !!document.description).length;
+  hostLog(ctx.log, "info", "aexeo.description_coverage", { documents: documents.length, observed, with_value: withValue, unverified: documents.length - observed });
+  hostLog(ctx.log, "info", "aexeo.metadata_projection", {
+    documents: documents.length,
+    supplied_fields: documents.reduce((n, document) => n + Object.keys(document.meta ?? {}).length, 0),
+    coverage_documents: documents.filter((document) => document.observed_metadata_fields !== undefined).length,
+    observed_fields: documents.reduce((n, document) => n + (document.observed_metadata_fields?.length ?? 0), 0),
+    unavailable_fields: documents.reduce((n, document) => n + (document.unavailable_metadata_fields?.length ?? 0), 0),
+  });
 }
 
 // Aggregate counts only; never log routes, gate identifiers, source text or reasons.
@@ -421,9 +410,9 @@ function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, do
   if (result.ok && result.fragments) {
     const totals = { evaluated: 0, not_checked: 0 };
     for (const fragments of Object.values(result.fragments)) for (const fragment of fragments) totals[fragment.status]++;
-    try { hostLog(ctx.log, "info", "aexeo.fragment_coverage", totals); } catch { /* best effort */ }
+    hostLog(ctx.log, "info", "aexeo.fragment_coverage", totals);
   }
-  try { hostLog(ctx.log, "info", "aexeo.preset_coverage", { status: result.ok ? "evaluated" : "error", documents: documents.length, assessed_documents: assessedDocuments, missing_assessments: missingDocuments, assessment_errors: errorDocuments, passed, failed, not_checked: notChecked, colliding_findings: collidingFindings, mapping_reports: mappingReports, mapping_eligible: mappingEligible, mapping_mapped: mappingMapped, mapping_unmapped: mappingUnmapped }); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.preset_coverage", { status: result.ok ? "evaluated" : "error", documents: documents.length, assessed_documents: assessedDocuments, missing_assessments: missingDocuments, assessment_errors: errorDocuments, passed, failed, not_checked: notChecked, colliding_findings: collidingFindings, mapping_reports: mappingReports, mapping_eligible: mappingEligible, mapping_mapped: mappingMapped, mapping_unmapped: mappingUnmapped });
   // Keep the existing counter's semantics, and separately account for body
   // findings withheld because the corresponding document was incomplete or
   // absent from this evaluation. These counters contain no routes or rule IDs.
@@ -434,7 +423,7 @@ function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, do
     if (!isLegacyCmsObservableFinding(finding)) withheld++;
     else if (!isLegacyCmsObservableFinding(finding, completeByRoute.get(finding.path) ?? false)) incompleteBodyWithheld++;
   }
-  try { hostLog(ctx.log, "info", "aexeo.cms_finding_coverage", { status: result.ok ? "evaluated" : "error", rendered_findings_withheld: withheld, incomplete_body_findings_withheld: incompleteBodyWithheld }); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.cms_finding_coverage", { status: result.ok ? "evaluated" : "error", rendered_findings_withheld: withheld, incomplete_body_findings_withheld: incompleteBodyWithheld });
 }
 
 // Shape emdash's runtime hands to content:afterSave handlers. The
@@ -605,7 +594,7 @@ function countCmsLocations(counts: { eligible: number; mapped: number }, finding
 }
 
 function recordCmsLocationCoverage(ctx: SandboxCtx, counts: { eligible: number; mapped: number }): void {
-  try { hostLog(ctx.log, "info", "aexeo.cms_location_coverage", { ...counts, unmapped: counts.eligible - counts.mapped }); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.cms_location_coverage", { ...counts, unmapped: counts.eligible - counts.mapped });
 }
 
 type ProjectionCoverageCounts = { documents: number; incomplete_with_blocks: number; projected_blocks_in_incomplete: number };
@@ -620,7 +609,7 @@ function countCmsProjection(counts: ProjectionCoverageCounts, document: EmdashDo
 }
 
 function recordCmsProjectionCoverage(ctx: SandboxCtx, counts: ProjectionCoverageCounts): void {
-  try { hostLog(ctx.log, "info", "aexeo.cms_projection_coverage", counts); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.cms_projection_coverage", counts);
 }
 
 // Parameterized afterSave for the configured plugin path. Runs in
@@ -673,7 +662,7 @@ export async function handleAfterSaveConfigured(
     );
   } catch {
     // No reliable route exists for a new item or an ambiguous prior identity.
-    try { hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 }); } catch { /* best effort */ }
+    hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 });
     hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
     const previous = prior.length === 1 ? prior[0] : undefined;
     if (previous !== undefined) await markAdaptationUnavailable(ctx, event.content, previous);
@@ -975,7 +964,7 @@ export async function evaluateAndPersistAll(
       }
     } while (cursor !== undefined);
   }
-  try { hostLog(ctx.log, "info", "aexeo.cms_listing", listingCoverage); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.cms_listing", listingCoverage);
   summary.documentsScanned = documents.length;
   recordContentCoverage(ctx, documents);
   // An incomplete sweep cannot displace an owner who might still be present.
@@ -1052,7 +1041,7 @@ export async function evaluateAndPersistAll(
     }
   }
   if (adaptationFailures.length > 0) {
-    try { hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length }); } catch { /* best effort */ }
+    hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length });
     for (const { item, collection } of adaptationFailures) {
       for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
         if (documentRoutes.has(stored.document.route)) continue;
@@ -1080,7 +1069,7 @@ export async function evaluateAndPersistAll(
     await kv.set(documentKey(route), stored);
   }
   if (changedRoutes.size) {
-    try { hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size }); } catch { /* best effort */ }
+    hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size });
     summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
     for (const route of changedRoutes) {
       withheldRoutes.add(route);
@@ -1099,7 +1088,7 @@ export async function evaluateAndPersistAll(
   if (!result.ok) {
     hostLog(log, "error", "Aexeo refresh evaluator failure", { reason: result.reason });
     summary.errors.push(`${result.reason}: ${result.detail}`);
-    try { hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: "evaluation_error" }); } catch { /* best effort */ }
+    hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: "evaluation_error" });
     await kv.set(findingsKey("*"), {
       route: "*", findings: [],
       assessment: { status: "error", reason: result.reason, detail: result.detail },
@@ -1127,7 +1116,7 @@ export async function evaluateAndPersistAll(
   const changed = await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
   const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
   const globalCoverageComplete = coverageStatus === "complete";
-  try { hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus }); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus });
   const globalAssessment: DocumentAssessment | undefined = globalCoverageComplete ? undefined : {
     status: "error",
     reason: coverageStatus,
@@ -1316,7 +1305,7 @@ async function routeHasCollision(kv: KvNamespace, route: string): Promise<boolea
 }
 
 function recordRouteCollisions(ctx: SandboxCtx, routes: number, operation: "save" | "refresh"): void {
-  try { hostLog(ctx.log, "info", "aexeo.route_collision", { routes, operation }); } catch { /* best effort */ }
+  hostLog(ctx.log, "info", "aexeo.route_collision", { routes, operation });
 }
 
 async function markRouteCollision(ctx: SandboxCtx, route: string, expected: StoredDocument | null, owners: readonly string[]): Promise<void> {
