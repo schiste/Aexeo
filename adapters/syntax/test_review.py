@@ -5,7 +5,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -615,6 +618,66 @@ class TestSyntaxAdapter(unittest.TestCase):
         self.assertEqual(responses[0]["results"][0]["input"], request["input"])
         self.assertEqual(loads, ["en_core_web_sm"])
         self.assertEqual(model.calls, 2)
+
+    def test_shared_session_isolates_ten_concurrent_observations(self):
+        barrier = threading.Barrier(10)
+        loads, parses = [], []
+
+        class CountingModel(Model):
+            def __call__(self, text):
+                parses.append(text)
+                return super().__call__(text)
+
+        class Spacy:
+            def load(self, name):
+                loads.append(name)
+                time.sleep(0.02)  # Release the GIL during cold initialization.
+                return CountingModel([Sentence(0, 6, 0), Sentence(7, 14, 2)])
+
+        session = review.SyntaxReviewSession(Spacy, telemetry=True)
+
+        def observe(index):
+            text = f"Test{index}. Second."
+            barrier.wait(timeout=10)
+            response = session.observe({"text": text}, PARAMS, text_complete=True)
+            self.assertEqual(response["results"][0]["input"]["text"], text)
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            list(pool.map(observe, range(10)))
+        self.assertEqual(loads, [PARAMS["model"]])
+        self.assertEqual(len(set(parses)), 10)
+        self.assertEqual(session.telemetry["processed"], 10)
+        model = session._cache.model
+        self.assertEqual((model._text, model._doc, model._structure), (None, None, None))
+
+    def test_failed_parse_releases_request_memory_and_can_retry(self):
+        zones = []
+        class ZoningModel(Model):
+            @contextlib.contextmanager
+            def memory_zone(self):
+                zones.append("enter")
+                try:
+                    yield
+                finally:
+                    zones.append("exit")
+
+            def __call__(self, text):
+                if len(zones) == 1:
+                    raise RuntimeError("private text")
+                return super().__call__(text)
+
+        model = ZoningModel([Sentence(0, 6, 0), Sentence(7, 14, 2)])
+        cache = review.ModelCache()
+        fake = type("Fake", (), {"load": staticmethod(lambda _: model)})()
+        with contextlib.redirect_stderr(io.StringIO()):
+            failed = review.evaluate_batch({"text": "First. Second."}, [PARAMS], fake, cache)
+        self.assertEqual(failed, [])
+        self.assertEqual(zones, ["enter", "exit"])
+        self.assertIsNone(cache.model._doc)
+        configs = [PARAMS, {**PARAMS, "max_distance": "0.3"}]
+        self.assertEqual(len(review.evaluate_batch({"text": "First. Second."}, configs, fake, cache)), 2)
+        self.assertEqual(zones, ["enter", "exit"] * 2)
+        self.assertIsNone(cache.model._doc)
 
     def test_python_session_reparses_and_detaches_each_revision(self):
         opening = {"analysis": "opening_pos", "model": "en_core_web_sm", "model_version": "3.8.0", "language": "en", "min_sentences": "2", "max_tokens": "80"}

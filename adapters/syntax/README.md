@@ -234,6 +234,12 @@ remain unavailable. Returned results are detached snapshots, but they contain
 private content and must be handled accordingly. The session cannot authenticate
 the parser or guarantee that an editorial suggestion preserves meaning.
 
+Calls from different threads sharing one session run in sequence. Each batch
+clears its parsed document on exit, including after a failure. With spaCy versions
+that provide memory zones, the adapter also releases temporary vocabulary entries
+after each group of checks using the same model. Keep separate sessions for
+independent users, and let each session own its model.
+
 For opt-in local aggregate telemetry, construct `SyntaxReviewSession(telemetry=True)`
 and read `session.telemetry`. It returns a copy of request and response-status
 counts, the number of observations returned, and cumulative elapsed milliseconds.
