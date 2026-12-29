@@ -534,3 +534,24 @@ Routed plain text, native content and verdict mapping directly to shared positio
 ### Phase D · Architecture verification
 
 Added both gates and graph fixtures to CI, plus the Rust check to the local code suite. In a clean copy with only root dependencies installed the checks took 0.56 s and 0.61 s with zero findings. Gitleaks found no leaks in 9.30 MB. Verified 1,986 workspace tests, both Clippy jobs, formatting, crate isolation, a separate Rust consumer importing the old module paths, 497 plugin tests, 38 workerd tests, typechecks, Knip, docs, quality, eight WASM smoke tests, both bundles and five unchanged declaration hashes. The startup check ran 20 fresh processes. Reviewed diff order, serialization, compatibility exports, cancellations and error paths. No public contract changes identified. GitHub checks remain queued on recent merges.
+
+## #1 · Lifecycle states
+
+### Phase A · Discovery and transition design at 451dc0a
+
+The following transitions are approved for implementation. Terminal or stale deliveries are explicit no-ops where event delivery permits replay. Reject contradictory persisted outcomes and illegal internal moves. Preserve all wire fields, handler names, URLs and persisted keys.
+
+| Location | Defect and risk | Transition design |
+| --- | --- | --- |
+| crates/aexeo-core/src/integrations/indexnow.rs:65–78,351–385,404–465, docs/integrations.md:382 | Independent success and retryable flags permit contradictory ledger records. URL order can resurrect a failed batch after later success. | Explicit submit starts an attempt. Map 2xx to succeeded, 429/5xx or transport failure to retryable, other HTTP to rejected. Retry only the latest retryable outcome. Reconcile older per-order attempt counters using canonical URL sets and append order across permutations. Reject impossible flag/status pairs before I/O. |
+| E/src/plugin.ts:652–707,742,808–826,1052–1079,1107,1173,1237–1244,1276–1304,1372–1385 | An old event can poison a new route owner, a failed adaptation or late evaluation can erase a collision and delayed listings can delete newer moves. | Compare collection, ID and known revisions before destination ownership. Older saves do nothing. Older listings leave inventory incomplete. A foreign owner makes a collision. A collision survives new saves, failed adaptation, late evaluation and partial refresh. Only a complete covering refresh can resolve ownership. Match current document and collision marker before publishing. |
+| E/src/admin/Findings.tsx:38–43,72–147, PillarView.tsx:34–40,49–114 and EntityPresence.tsx:48–90 | Loading, refreshing, error and nullable data admit impossible combinations. A failed presence refresh hides the last good data. | Loading → ready or failed. Failed + retry → loading. Ready + refresh → refreshing with data. Refresh completion → ready with updated data or existing data and a failure notice. Keep the two existing summary messages. |
+| E/src/admin/Facts.tsx:23–45,69–105,165–194 | Edits keep a previous validation and Save can appear enabled for an unchecked draft. | Editing → validating → checked. A changed draft invalidates its report. Only a checked valid draft may save. Saving → saved or recoverable failure. Keep the draft and validation tied together, never overwrite a dirty edit from a late load. |
+| E/src/admin/RevisionReviews.tsx:34–44,60–71 | Nullable history and text allow a loading message alongside unrelated results. | Selection clears history. Use explicit idle, loading, available and failed variants and retain version checks for stale responses. |
+
+Exclude HTTP evidence flags, independent gate measurements, optional manifest properties, worker telemetry toggles and native disabled values. Worker initialization and revision evaluation already use explicit states. No Python adapter lifecycle pair found. Atomic coordination between independent writers remains a separate #8 concern.
+
+
+### Phase B · State checks
+
+The new ast-grep scan caught three-flag hooks, object literals and interface fixtures, and ignored separate scopes and native attributes. No existing group of three matching booleans. The check ran in 0.49 s. Enabling typed switch exhaustiveness also caught E/src/configured.ts:680 where a default masks the missing undefined case. Map it explicitly and retain its Truth label. Knip and regular lint passed. Reviewed dev-only platform dependencies.
