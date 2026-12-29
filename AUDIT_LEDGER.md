@@ -16,7 +16,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 - [x] **#11** Configuration hygiene and secret isolation · GREEN
 - [x] **#5** Type safety and boundary validation · GREEN
 - [x] **#12** Redundant defensive checks · GREEN
-- [ ] **#14** Architectural layer boundaries · RED
+- [x] **#14** Architectural layer boundaries · RED
 
 ### Wave 3 · Domain correctness and concurrency
 
@@ -530,3 +530,7 @@ Moved position mapping, list attribution and entity decoding below the increment
 ### Phase C · Mapping consumers
 
 Routed plain text, native content and verdict mapping directly to shared position helpers. Reviewed gate and destination identity and missing observation paths. 348 focused tests and formatting passed. Both architecture gates report zero.
+
+### Phase D · Architecture verification
+
+Added both gates and graph fixtures to CI, plus the Rust check to the local code suite. In a clean copy with only root dependencies installed the checks took 0.56 s and 0.61 s with zero findings. Gitleaks found no leaks in 9.30 MB. Verified 1,986 workspace tests, both Clippy jobs, formatting, crate isolation, a separate Rust consumer importing the old module paths, 497 plugin tests, 38 workerd tests, typechecks, Knip, docs, quality, eight WASM smoke tests, both bundles and five unchanged declaration hashes. The startup check ran 20 fresh processes. Reviewed diff order, serialization, compatibility exports, cancellations and error paths. No public contract changes identified. GitHub checks remain queued on recent merges.
