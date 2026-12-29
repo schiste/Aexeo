@@ -206,7 +206,47 @@ pub struct Site {
     pub crawl_meta: Option<CrawlMeta>,
 }
 
+/// Shared interpretation for the HTML rules and the snippet inspector.
+/// General noindex exemptions require a separate, unscoped directive.
+pub(crate) struct SnippetControls {
+    pub(crate) directives: BTreeSet<String>,
+    pub(crate) data_nosnippet_blocks: usize,
+}
+
+impl SnippetControls {
+    pub(crate) fn nosnippet(&self) -> bool {
+        self.directives.contains("nosnippet")
+    }
+
+    pub(crate) fn restrictive_max_snippet(&self) -> Option<&str> {
+        self.directives.iter().find_map(|directive| {
+            let value = directive.strip_prefix("max-snippet:")?.trim();
+            let parsed = value.parse::<i64>().ok()?;
+            (parsed <= 0).then_some(directive.as_str())
+        })
+    }
+}
+
 impl Page {
+    pub(crate) fn snippet_controls(&self) -> SnippetControls {
+        let directives = self
+            .metadata("robots")
+            .into_iter()
+            .chain(
+                self.response_headers
+                    .get("x-robots-tag")
+                    .map(String::as_str),
+            )
+            .flat_map(|value| value.split(','))
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .collect();
+        SnippetControls {
+            directives,
+            data_nosnippet_blocks: self.raw_text.matches("data-nosnippet").count(),
+        }
+    }
+
     pub fn meta_description(&self) -> Option<&str> {
         self.meta_by_name.get("description").map(String::as_str)
     }

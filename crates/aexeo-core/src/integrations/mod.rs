@@ -12,13 +12,12 @@
 //! unchanged.
 
 use anyhow::Result;
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::reporting::reports_dir;
-use crate::site::{Page, route_from_urlish};
+use crate::site::route_from_urlish;
 
 mod bing_ai;
 mod indexnow;
@@ -46,20 +45,6 @@ pub use snippet::{
     inspect_snippet_controls_url, inspect_snippet_controls_with_config,
 };
 
-fn normalize_directives(page: &Page) -> BTreeSet<String> {
-    page.metadata("robots")
-        .into_iter()
-        .chain(
-            page.response_headers
-                .get("x-robots-tag")
-                .map(String::as_str),
-        )
-        .flat_map(|value| value.split(','))
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
 fn now_epoch_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -71,14 +56,6 @@ fn ensure_reports_dir(root: &Path) -> Result<PathBuf> {
     let reports_dir = reports_dir(root);
     fs::create_dir_all(&reports_dir)?;
     Ok(reports_dir)
-}
-
-fn restrictive_max_snippet(directives: &BTreeSet<String>) -> Option<String> {
-    directives.iter().find_map(|directive| {
-        let value = directive.strip_prefix("max-snippet:")?.trim();
-        let parsed = value.parse::<i64>().ok()?;
-        (parsed <= 0).then(|| directive.clone())
-    })
 }
 
 fn normalize_audit_path_to_route(path: &str) -> Option<String> {
