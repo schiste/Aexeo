@@ -143,28 +143,6 @@ fn route_display_path(route: &str) -> String {
     }
 }
 
-fn markdown_links(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
-    let mut offset = 0;
-    while let Some(start_rel) = text[offset..].find("](") {
-        let start = offset + start_rel + 2;
-        let Some(end_rel) = text[start..].find(')') else {
-            break;
-        };
-        let end = start + end_rel;
-        let candidate = text[start..end]
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .trim();
-        if !candidate.is_empty() {
-            links.push(candidate.to_string());
-        }
-        offset = end + 1;
-    }
-    links
-}
-
 fn attr_machine_kind(href: &str) -> Option<MachineSurfaceKind> {
     let lowered = href
         .split('#')
@@ -525,11 +503,11 @@ fn add_llms_index_surfaces(
     let Some(text) = site.llms_text.as_deref() else {
         return;
     };
-    for href in markdown_links(text) {
-        let Some(kind) = attr_machine_kind(&href) else {
+    for href in crate::text::llms_link_destinations(text) {
+        let Some(kind) = attr_machine_kind(href) else {
             continue;
         };
-        let path = linked_route_for_href(&href);
+        let path = linked_route_for_href(href);
         let local_status = path
             .as_deref()
             .map(|path| {
@@ -546,7 +524,7 @@ fn add_llms_index_surfaces(
                 kind,
                 status: local_status,
                 discovery_source: MachineSurfaceDiscoverySource::LlmsIndex,
-                url: absolute_url(site_url, &href).or_else(|| Some(href.clone())),
+                url: absolute_url(site_url, href).or_else(|| Some(href.to_string())),
                 path,
                 route: None,
                 source_route: None,
@@ -880,7 +858,7 @@ mod tests {
         );
         write(
             &root.join("llms.txt"),
-            "# Example\n\n## Docs\n- [Missing](/missing.md.txt)\n",
+            "# Example\n\n## Docs\n- [Missing](/missing.md.txt \"Missing page\")\n",
         );
         let site = load_site(root).unwrap();
         let graph = discover_machine_surface_graph(&site, MachineSurfaceOptions::new(None));
