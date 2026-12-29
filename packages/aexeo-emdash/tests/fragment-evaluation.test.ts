@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { withContentPreset } from "../src/content-evaluator.js";
 import type { EmdashContentItem } from "../src/adapter.js";
 import type { EmdashDocument } from "../src/types.js";
-import type { BoundLinkObservations } from "../src/content.js";
+import { evaluateFragments } from "../src/fragment-evaluation.js";
+import type { BoundLinkObservations, ContentReport } from "../src/content.js";
 
 const item: EmdashContentItem = { id: "one", type: "posts", slug: "one", status: "draft", locale: "en", data: {
   intro: "A brief introduction.", body: "The much longer article.", empty: "",
@@ -10,6 +11,90 @@ const item: EmdashContentItem = { id: "one", type: "posts", slug: "one", status:
 const document: EmdashDocument = { route: "/one", title: "Title" };
 const base = async () => ({ ok: true as const, findings: [] });
 const report = { preset: "article", input_id: "/one", gates: [], applied_fixes: [] };
+
+describe("fragment source paths", () => {
+  const block = () => ({ _type: "block", children: [{ _type: "span", text: "Sample", marks: [] }] });
+  const located: ContentReport = {
+    ...report,
+    gates: [{ gate_id: "text", required_capability: "text", blocking: false, status: "failed", scope: "document", reason: null,
+      findings: [{ scope: "page", path: "/one", rule_id: "text", message: "Check", line: 1, column: 1, severity: "warning", suggestion: null }] }],
+    source_locations: [{ gate_id: "text", finding_index: 0, block_index: 0, span_index: 0, utf16_offset: 1 }],
+  };
+  const paths = async (data: Record<string, unknown>, fields = ["first", "second"]) => {
+    const posts = Object.fromEntries(fields.map(field => [field, "fragment"]));
+    const results = await evaluateFragments(document, "posts", { ...item, data },
+      { name: "article", fragmentFieldsByCollection: { posts } }, async () => located,
+      { panel: [{ kind: "richText", field: "rich" }], badge: { inline: [] } });
+    return results.map(result => result.status === "evaluated" ? result.findings[0]?.aexeo_cms_location?.path : result.reason);
+  };
+
+  it("walks unrelated fields once while retaining original, nested, projected and synthesized locations", async () => {
+    const fields = ["first", "second", "inline", "plain", "invalid"];
+    const data = {
+      first: [block()], second: [{ _type: "panel", _key: "x", rich: [block()] }],
+      inline: [{ _type: "block", children: [{ _type: "badge" }, ...block().children] }],
+      plain: "Plain", invalid: [{ _type: "block", children: [{ _type: "span", text: "Fixed", marks: 1 }] }],
+      extra: { unrelatedProperty: [1, 2, 3] },
+    };
+    const checks = vi.spyOn(Object, "hasOwn");
+    try {
+      expect(await paths(data, fields)).toEqual([
+        ["data", "first", 0, "children", 0, "text"],
+        ["data", "second", 0, "rich", 0, "children", 0, "text"],
+        ["data", "inline", 0, "children", 1, "text"],
+        undefined, undefined,
+      ]);
+      expect(checks.mock.calls.filter(([, key]) => key === "unrelatedProperty")).toHaveLength(1);
+    } finally {
+      checks.mockRestore();
+    }
+  });
+
+  it.each(["cycle", "alias", "depth", "visits", "accessor"])("keeps per-field stopping points on %s fallback", async kind => {
+    const first = { ...block(), extra: {} as unknown };
+    const second = block();
+    if (kind === "alias") first.extra = second;
+    if (kind === "cycle") first.extra = first;
+    if (kind === "visits") first.extra = new Array(50_001).fill(null);
+    if (kind === "depth") for (let i = 0; i < 65; i++) first.extra = { child: first.extra };
+    if (kind === "accessor") first.extra = { get hidden() { throw new Error("private"); } };
+    expect(await paths({ first: [first], second: [second] })).toEqual([
+      ["data", "first", 0, "children", 0, "text"],
+      kind === "accessor" ? "fragment_evaluation_failed" : undefined,
+    ]);
+  });
+
+  it("does not probe indexed getters under a field skipped by both ordinary walks", async () => {
+    let reads = 0;
+    const extra = Object.defineProperty([], 0, { get() { reads++; return 0; } });
+    const data = { first: [{ ...block(), extra }], second: "Plain" };
+    await paths(data, ["first", "missing"]);
+    expect(reads).toBe(0);
+  });
+
+  it("isolates evaluator mutations and discards the index before a later capture", async () => {
+    const data = { first: [block()], second: [block()] };
+    const results = await evaluateFragments(document, "posts", { ...item, data },
+      { name: "article", fragmentFieldsByCollection: { posts: { first: "one", second: "two" } } },
+      async (fragment, name) => {
+        if (name === "one") Object.assign(fragment.body?.[0] ?? {}, { cycle: fragment });
+        return located;
+      });
+    expect(() => JSON.stringify(data)).not.toThrow();
+    expect(results[1]).toMatchObject({ findings: [{ aexeo_cms_location: { path: ["data", "second", 0, "children", 0, "text"] } }] });
+    expect(await paths({ first: data.second, second: data.first })).toEqual([
+      ["data", "first", 0, "children", 0, "text"],
+      ["data", "second", 0, "children", 0, "text"],
+    ]);
+  });
+
+  it("rejects cross-field block and span aliases, even with separate configured fields", async () => {
+    const shared = block();
+    expect(await paths({ first: [shared], second: [shared] })).toEqual([undefined, undefined]);
+    const inline = { ...shared, children: [...shared.children, { _type: "badge" }] };
+    expect(await paths({ first: [inline], second: [{ ...inline, children: [...inline.children] }] })).toEqual([undefined, undefined]);
+  });
+});
 
 describe("automatic fragment evaluation", () => {
   it("evaluates explicitly enabled fields independently, including empty and missing fields", async () => {

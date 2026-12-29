@@ -1,3 +1,4 @@
+import { fragmentPaths, type FragmentPaths } from "./fragment-paths.js";
 import type { EmdashDocument, PortableTextBlock, PortableTextSpan, MarkDef } from "./types.js";
 
 /** Ordered fields that the host declares constitute a custom block's content. */
@@ -257,7 +258,11 @@ export function adaptContentItem(content: EmdashContentItem, options: AdaptConte
   return adaptContentItemInternal(content, options, true);
 }
 
-function adaptContentItemInternal(content: EmdashContentItem, options: AdaptContentOptions, includeSourcePaths: boolean): AdaptedContent {
+function adaptContentItemInternal(
+  content: EmdashContentItem,
+  options: AdaptContentOptions & { [fragmentPaths]?: FragmentPaths | undefined },
+  includeSourcePaths: boolean,
+): AdaptedContent {
   const route = options.route ?? deriveRoute(content);
   let sourceTitle: unknown = content.seo?.title ?? content.data["title"];
   let titleObserved = typeof sourceTitle === "string";
@@ -344,8 +349,18 @@ function adaptContentItemInternal(content: EmdashContentItem, options: AdaptCont
     }
   }
 
-  const bodySourcePaths = body === null || !includeSourcePaths ? undefined : portableTextSourcePaths(content.data, body.blocks);
-  const bodySourceSpanPaths = body === null || !includeSourcePaths ? undefined : portableTextSourceSpanPaths(content.data, body.blocks, bodySourcePaths);
+  const shared = options[fragmentPaths];
+  if (shared && shared.index === undefined && body?.blocks.length) {
+    try {
+      shared.index = sourcePathsByIdentity(content.data, "snapshot") ?? null;
+    } catch {
+      // A host accessor can throw in a subtree the field walk would skip.
+      shared.index = null;
+    }
+  }
+  const index = shared?.index ?? undefined;
+  const bodySourcePaths = body === null || !includeSourcePaths ? undefined : portableTextSourcePaths(content.data, body.blocks, index);
+  const bodySourceSpanPaths = body === null || !includeSourcePaths ? undefined : portableTextSourceSpanPaths(content.data, body.blocks, bodySourcePaths, index);
   return {
     document,
     meta: {
@@ -387,11 +402,14 @@ const SOURCE_PATH_LIMIT = 50_000;
 const SOURCE_PATH_DEPTH = 64;
 type SourcePath = Array<string | number>;
 
-/** Each pass gets its own traversal budget. Stop at original blocks in the
- * first pass, but keep walking through projected blocks to detect span aliases. */
+type SourceIndex = WeakMap<object, SourcePath>;
+
+/** A full, alias-free walk within both budgets also proves that every
+ * field-specific walk fits. Otherwise fall back to independent passes:
+ * stopping at an original block can hide an alias or an oversized subtree. */
 function sourcePathsByIdentity(
-  data: Record<string, unknown>, targets: WeakSet<object>, kind: "block" | "span",
-): WeakMap<object, SourcePath> | undefined {
+  data: Record<string, unknown>, kind: "block" | "span" | "snapshot", targets?: WeakSet<object>,
+): SourceIndex | undefined {
   const paths = new WeakMap<object, SourcePath>();
   const seen = new WeakSet<object>();
   const stack: Array<{ value: object; path: SourcePath; portableChild: boolean }> = [
@@ -405,7 +423,23 @@ function sourcePathsByIdentity(
     if (current === undefined) break;
     if (++count > SOURCE_PATH_LIMIT || current.path.length > SOURCE_PATH_DEPTH || seen.has(current.value)) return undefined;
     seen.add(current.value);
-    if (targets.has(current.value)) {
+    let indexedBlock = false;
+    if (kind === "snapshot") {
+      const prototype: unknown = Object.getPrototypeOf(current.value);
+      if (Array.isArray(current.value)) {
+        if (prototype !== Array.prototype) return undefined;
+      } else {
+        if (prototype !== Object.prototype && prototype !== null) return undefined;
+        // Only index plain data. Skip speculative reads of CMS accessors.
+        const type: unknown = Object.getOwnPropertyDescriptor(current.value, "_type")?.value;
+        if (type === "block" && Array.isArray(Object.getOwnPropertyDescriptor(current.value, "children")?.value)) {
+          indexedBlock = true;
+          paths.set(current.value, current.path);
+        } else if (current.portableChild && type === "span" && typeof Object.getOwnPropertyDescriptor(current.value, "text")?.value === "string") {
+          paths.set(current.value, [...current.path, "text"]);
+        }
+      }
+    } else if (targets?.has(current.value)) {
       if (kind === "block") {
         paths.set(current.value, current.path);
         mapped = true;
@@ -419,6 +453,7 @@ function sourcePathsByIdentity(
     if (Array.isArray(current.value)) {
       for (let i = 0; i < current.value.length; i++) {
         if (++inspected > SOURCE_PATH_LIMIT) return undefined;
+        if (kind === "snapshot" && !isDataProperty(current.value, i)) return undefined;
         const value: unknown = current.value[i];
         if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, i], portableChild: current.portableChild });
       }
@@ -426,22 +461,32 @@ function sourcePathsByIdentity(
       for (const key in current.value) {
         if (!Object.hasOwn(current.value, key)) continue;
         if (++inspected > SOURCE_PATH_LIMIT) return undefined;
+        if (kind === "snapshot" && !isDataProperty(current.value, key)) return undefined;
         const value = current.value[key];
         if (typeof value === "object" && value !== null) {
-          const portableChild = kind === "span" && key === "children" && isPortableTextBlockCandidate(current.value);
+          const portableChild = key === "children" && (indexedBlock ||
+            (kind === "span" && isPortableTextBlockCandidate(current.value)));
           stack.push({ value, path: [...current.path, key], portableChild });
         }
       }
     }
   }
-  return mapped ? paths : undefined;
+  return kind === "snapshot" || mapped ? paths : undefined;
+}
+
+function isDataProperty(value: object, key: PropertyKey): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor !== undefined && "value" in descriptor;
 }
 
 /** Synthesized components intentionally have no source path. */
-function portableTextSourcePaths(data: Record<string, unknown>, blocks: readonly PortableTextBlock[]): Array<SourcePath | null> | undefined {
+function portableTextSourcePaths(
+  data: Record<string, unknown>, blocks: readonly PortableTextBlock[], index?: SourceIndex,
+): Array<SourcePath | null> | undefined {
   if (blocks.length === 0) return undefined;
-  const paths = sourcePathsByIdentity(data, new WeakSet(blocks), "block");
-  return paths && blocks.map(block => paths.get(block) ?? null);
+  const paths = index ?? sourcePathsByIdentity(data, "block", new WeakSet(blocks));
+  if (!paths || (index && !blocks.some(block => paths.has(block)))) return undefined;
+  return blocks.map(block => paths.get(block) ?? null);
 }
 
 type ExtractedBody = { blocks: PortableTextBlock[]; capabilities?: BodyCapability[] };
@@ -492,18 +537,21 @@ function portableTextSourceSpanPaths(
   data: Record<string, unknown>,
   blocks: readonly PortableTextBlock[],
   blockPaths?: Array<Array<string | number> | null>,
+  index?: SourceIndex,
 ): Array<Array<Array<string | number> | null> | null> | undefined {
-  const targets = new WeakSet<object>();
+  const targets = index ? undefined : new WeakSet<object>();
+  let mapped = false;
   let targetCount = 0;
   for (const [i, block] of blocks.entries()) {
     if (blockPaths?.[i]) continue;
     for (const child of block.children) {
       if (++targetCount > SOURCE_PATH_LIMIT) return undefined;
-      targets.add(child);
+      if (index?.has(child)) mapped = true;
+      targets?.add(child);
     }
   }
-  if (targetCount === 0) return undefined;
-  const paths = sourcePathsByIdentity(data, targets, "span");
+  if (targetCount === 0 || (index && !mapped)) return undefined;
+  const paths = index ?? sourcePathsByIdentity(data, "span", targets);
   if (!paths) return undefined;
   return blocks.map((block, index) => {
     if (blockPaths?.[index]) return null;
