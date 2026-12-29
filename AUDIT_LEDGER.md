@@ -989,3 +989,7 @@ One bounded pool now fetches llms.txt, sitemap and manifest. HEAD probes share e
 ### Phase C · Link reachability
 
 First-seen unique destinations use the session budget in source order. Four workers maximum, one hop at a time per origin even after redirects. A single origin needs no extra threads. Reviewed timeouts including waits, drop on early return, fragment aliases and errors. The three controlled transport tests passed 50 repetitions each. All 139 combined runtime tests, Clippy and quality passed.
+
+### Phase C · Browser reads
+
+Both runner modes overlap content with headers and overlap protocol reads for completed redirect hops. Reused the executable check. The extended scanner caught all three serial metadata calls in the prior tree. All 31 focused tests passed with local Chromium, including redirect redaction, effective URL capture, error priority and draining reads before page reuse. Reviewed line protocol and cleanup.
