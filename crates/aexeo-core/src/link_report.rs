@@ -7,6 +7,7 @@ pub use aexeo_contracts::{RedirectHop, RedirectedArrival};
 use crate::link_counts::{IncrementalLinkCounts, LinkCounts, count_links};
 use crate::link_evidence::{HtmlLinkMetadata, LinkContext, LinkEvidence, extract_document};
 use crate::link_findings::{LegacyLinkFinding, qualify_legacy_link_findings};
+pub(crate) use crate::link_graph::redirect_chain_consistent;
 use crate::link_graph::{LinkResolution, resolve_link};
 use crate::link_inventory::{
     CrawlSurface, InventoryDisposition, InventoryReconciliation, InventorySnapshot,
@@ -1045,22 +1046,6 @@ fn consistent_chain(
         issues.insert("audit_redirect_chain_inconsistent");
         Vec::new()
     }
-}
-
-/// A chain is evidence only when it starts at the requested URL and every hop
-/// is a status the HTTP crawler follows as a redirect.
-pub(crate) fn redirect_chain_consistent(requested_url: &str, chain: &[RedirectHop]) -> bool {
-    chain.first().is_some_and(|hop| hop.url == requested_url)
-        && chain.iter().all(|hop| {
-            matches!(hop.status_code, 301 | 302 | 303 | 307 | 308)
-                && Url::parse(&hop.url).is_ok_and(|url| {
-                    matches!(url.scheme(), "http" | "https")
-                        && url.host().is_some()
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && url.fragment().is_none()
-                })
-        })
 }
 
 /// Every request that ended on the page, as its requested URL and recorded

@@ -502,3 +502,7 @@ Moved the rule table into a private registry module. Reviewed the exact IDs, des
 ### Phase C · List input
 
 Moved the list observation below the Markdown and HTML adapters. A private content input module preserves the single existing public Markdown type path. Reviewed field names, derives and public function arguments. Core tests and formatting passed. The direct Markdown cycle is clear.
+
+### Phase C · Redirect predicate
+
+Moved redirect consistency into the link graph module. Reviewed the unchanged predicate, redirect order and caller paths. 178 link tests, core tests, formatting and the focused edge check passed.
