@@ -1,3 +1,4 @@
+import { collisionIndex, coversOwners, isOlderRevision, parseRouteCollision, type RouteCollision } from "./route-lifecycle.js";
 import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
 import { parseJson, isObject } from "./json.js";
@@ -654,6 +655,10 @@ export async function handleAfterSaveConfigured(
   const prior = (await readAllStoredDocuments(ctx.kv)).filter((stored) =>
     stored.meta.id === event.content.id && stored.meta.collection === event.content.type,
   );
+  if (prior.some(previous => isOlderRevision(content.updatedAt, previous.meta.updatedAt))) {
+    hostLog(ctx.log, "info", "Aexeo afterSave skipped: a newer save exists");
+    return;
+  }
   let adapted: Awaited<ReturnType<typeof adaptContentItemWithContext>>;
   try {
     adapted = await adaptContentItemWithContext(
@@ -682,21 +687,18 @@ export async function handleAfterSaveConfigured(
   // Persist the WASM-shaped document and metadata, including the exact
   // public URL resolved by EmDash, so the admin needs no second lookup.
   const stored: StoredDocument = { document, meta: adapted.meta };
-  if (await routeHasCollision(kv, document.route)) {
-    // A single save cannot establish that the other owner disappeared.
-    await markRouteCollision(ctx, document.route, await readStoredDocument(kv, document.route), [adapted.meta.collection]);
-    recordRouteCollisions(ctx, 1, "save");
-    return;
-  }
   const persisted = await persistDocument(ctx, stored);
-  if (persisted.status === "collision") {
-    await markRouteCollision(ctx, document.route, persisted.existing, [persisted.existing.meta.collection, adapted.meta.collection]);
-    recordRouteCollisions(ctx, 1, "save");
-    return;
-  }
-  if (persisted.status === "older") {
-    hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
-    return;
+  switch (persisted.status) {
+    case "older":
+      hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
+      return;
+    case "collision":
+      // A single save cannot establish that the other owner disappeared.
+      await markRouteCollision(ctx, document.route, persisted.existing, persisted.owners);
+      recordRouteCollisions(ctx, 1, "save");
+      return;
+    case "saved":
+      break;
   }
 
   const result = await evaluateSafely(evaluator, [document], { collections: [adapted.meta.collection], sourceItems: [sourceSnapshot] });
@@ -876,7 +878,17 @@ export async function evaluateAndPersistAll(
   // Taken before listing content, so anything stored after this point is
   // recognizably newer than the sweep. See removeStaleDocuments.
   const storedAtStart = await readAllStoredDocuments(kv);
-  const findingsAtStart = await kv.list<unknown>("findings:");
+  const collisionsAtStart = collisionIndex(await kv.list<unknown>("findings:"));
+  const initialByRoute = new Map(storedAtStart.map((stored) => [stored.document.route, stored]));
+  // A move changes the route, but the revision still belongs to the CMS identity.
+  const storedByCollection = new Map<string, Map<string, StoredDocument[]>>();
+  for (const stored of storedAtStart) {
+    const byId = storedByCollection.get(stored.meta.collection) ?? new Map<string, StoredDocument[]>();
+    const entries = byId.get(stored.meta.id) ?? [];
+    entries.push(stored);
+    byId.set(stored.meta.id, entries);
+    storedByCollection.set(stored.meta.collection, byId);
+  }
 
   // 1. Pull every document from each collection. The bridge
   //    enforces a per-call limit of 100; iterate by cursor so the full
@@ -908,6 +920,11 @@ export async function evaluateAndPersistAll(
           if (!isObject(item) || typeof item.id !== "string" || item.id.trim() === "") {
             listingCoverage.invalid_items += 1;
             summary.errors.push(`${collection}: invalid content listing item`);
+            continue;
+          }
+          const prior = storedByCollection.get(collection)?.get(item.id);
+          if (prior?.some(previous => isOlderRevision(item.updatedAt, previous.meta.updatedAt))) {
+            summary.errors.push(`${collection}: listing contains an older revision`);
             continue;
           }
           try {
@@ -961,12 +978,12 @@ export async function evaluateAndPersistAll(
   try { hostLog(ctx.log, "info", "aexeo.cms_listing", listingCoverage); } catch { /* best effort */ }
   summary.documentsScanned = documents.length;
   recordContentCoverage(ctx, documents);
-  // A partial sweep cannot displace an owner from an unscanned collection.
+  // An incomplete sweep cannot displace an owner who might still be present.
   const scannedCollections = new Set(collections);
   for (const prior of storedAtStart) {
     const candidate = adaptedByRoute.get(prior.document.route);
     if (candidate && (prior.meta.id !== candidate.meta.id || prior.meta.collection !== candidate.meta.collection) &&
-        !scannedCollections.has(prior.meta.collection)) {
+        (summary.errors.length > 0 || !scannedCollections.has(prior.meta.collection))) {
       duplicateRoutes.add(prior.document.route);
     }
   }
@@ -975,13 +992,8 @@ export async function evaluateAndPersistAll(
     recordRouteCollisions(ctx, duplicateRoutes.size, "refresh");
   }
   const withheldRoutes = new Set(duplicateRoutes);
-  const selectedCollections = new Set(collections);
-  for (const entry of findingsAtStart) {
-    const route = entry.key.slice("findings:".length);
-    if (documentRoutes.has(route)) continue;
-    const collision = parseRouteCollision(entry.value);
-    if (collision !== null && (collision.collections === null ||
-        collision.collections.some((collection) => !selectedCollections.has(collection)))) {
+  for (const [route, collision] of collisionsAtStart) {
+    if (!documentRoutes.has(route) && !coversOwners(collision, scannedCollections)) {
       summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
       break;
     }
@@ -991,8 +1003,8 @@ export async function evaluateAndPersistAll(
     const batch = routesToCheck.slice(offset, offset + 16);
     const collisions = await Promise.all(batch.map(async route => ({ route, collision: await readRouteCollision(kv, route) })));
     for (const { route, collision } of collisions) {
-      if (collision !== null && (summary.errors.length > 0 || collision.collections === null ||
-          collision.collections.some((collection) => !selectedCollections.has(collection)))) {
+      if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
+          (collision !== null && (summary.errors.length > 0 || !coversOwners(collision, scannedCollections)))) {
         withheldRoutes.add(route);
       }
     }
@@ -1029,11 +1041,11 @@ export async function evaluateAndPersistAll(
       }
     }
     dropDocuments(withheldRoutes);
-    const initial = new Map(storedAtStart.map((entry) => [entry.document.route, entry]));
     for (const route of withheldRoutes) {
       adaptedByRoute.delete(route);
       documentRoutes.delete(route);
-      const prior = initial.get(route) ?? null;
+      if (!duplicateRoutes.has(route)) continue;
+      const prior = initialByRoute.get(route) ?? null;
       const owners = documentsForCollision.get(route) ?? [];
       if (prior) owners.push(prior.meta.collection);
       await markRouteCollision(ctx, route, prior, owners);
@@ -1041,14 +1053,6 @@ export async function evaluateAndPersistAll(
   }
   if (adaptationFailures.length > 0) {
     try { hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length }); } catch { /* best effort */ }
-    const storedByCollection = new Map<string, Map<string, StoredDocument[]>>();
-    for (const stored of storedAtStart) {
-      const byId = storedByCollection.get(stored.meta.collection) ?? new Map<string, StoredDocument[]>();
-      const entries = byId.get(stored.meta.id) ?? [];
-      entries.push(stored);
-      byId.set(stored.meta.id, entries);
-      storedByCollection.set(stored.meta.collection, byId);
-    }
     for (const { item, collection } of adaptationFailures) {
       for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
         if (documentRoutes.has(stored.document.route)) continue;
@@ -1060,7 +1064,6 @@ export async function evaluateAndPersistAll(
   // 2. Persist documents (with metadata) in KV — the score widget
   //    and admin findings page both read these. Metadata carries the
   //    editor identity and EmDash-resolved public URL.
-  const initialByRoute = new Map(storedAtStart.map((stored) => [stored.document.route, stored]));
   const changedRoutes = new Set<string>();
   for (const stored of adaptedByRoute.values()) {
     const route = stored.document.route;
@@ -1074,9 +1077,7 @@ export async function evaluateAndPersistAll(
       changedRoutes.add(route);
       continue;
     }
-    if (!isOlderRevision(stored.meta.updatedAt, current?.meta.updatedAt)) {
-      await kv.set(documentKey(route), stored);
-    }
+    await kv.set(documentKey(route), stored);
   }
   if (changedRoutes.size) {
     try { hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size }); } catch { /* best effort */ }
@@ -1104,7 +1105,7 @@ export async function evaluateAndPersistAll(
       assessment: { status: "error", reason: result.reason, detail: result.detail },
     });
     for (const [route, stored] of adaptedByRoute) {
-      if (!(await isSuperseded(kv, stored))) {
+      if (!collisionsAtStart.has(route) && !(await isSuperseded(kv, stored))) {
         await kv.set(findingsKey(route), {
           route, findings: [],
           assessment: { status: "error", reason: result.reason, detail: result.detail },
@@ -1123,7 +1124,7 @@ export async function evaluateAndPersistAll(
   const allBodiesComplete = documents.every(hasCompleteBody);
   // Compare after evaluation: saves, deletions, and creations can invalidate
   // every cross-document conclusion, even if their own page writes are guarded.
-  const changed = await refreshInputChanged(kv, collections, adaptedByRoute, storedAtStart);
+  const changed = await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
   const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
   const globalCoverageComplete = coverageStatus === "complete";
   try { hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus }); } catch { /* best effort */ }
@@ -1168,12 +1169,9 @@ export async function evaluateAndPersistAll(
   for (const [route, findings] of findingsByRoute) {
     const stored = adaptedByRoute.get(route);
     // A save or delete that landed during the sweep owns this route now.
-    if (
-      stored !== undefined &&
-      (await isSuperseded(kv, stored))
-    ) {
-      continue;
-    }
+    const expected = collisionsAtStart.get(route);
+    if (expected && (!inventoryComplete || changed)) continue;
+    if (stored && await isSuperseded(kv, stored, expected)) continue;
     const context = {
       route,
       ...(stored?.meta.collection === undefined
@@ -1205,17 +1203,14 @@ export async function evaluateAndPersistAll(
   recordCmsProjectionCoverage(ctx, projectionCounts);
   summary.totalFindings = totalAfterSuppression;
   if (inventoryComplete && !changed) {
-    await removeStaleDocuments(ctx, collections, documentRoutes, storedAtStart);
+    await removeStaleDocuments(ctx, scannedCollections, documentRoutes, initialByRoute, collisionsAtStart);
     // Clear orphaned collision markers only when the same marker existed at
     // the start and every known owner collection was fully scanned.
-    for (const entry of findingsAtStart) {
-      const route = entry.key.slice("findings:".length);
-      if (route === "*" || documentRoutes.has(route)) continue;
-      const previous = parseRouteCollision(entry.value);
-      if (previous?.collections == null || previous.collections.some((collection) => !selectedCollections.has(collection))) continue;
+    for (const [route, previous] of collisionsAtStart) {
+      if (route === "*" || documentRoutes.has(route) || !coversOwners(previous, scannedCollections)) continue;
       if (await readStoredDocument(kv, route) !== null) continue;
-      const current = await kv.get<unknown>(entry.key);
-      if (JSON.stringify(current) === JSON.stringify(entry.value)) await kv.delete(entry.key);
+      const current = await readRouteCollision(kv, route);
+      if (current?.snapshot === previous.snapshot) await kv.delete(findingsKey(route));
     }
   }
   return summary;
@@ -1227,32 +1222,26 @@ export async function evaluateAndPersistAll(
 // observation, not a transaction: the KV API has no compare-and-set.
 async function refreshInputChanged(
   kv: KvNamespace,
-  collections: readonly string[],
+  selected: ReadonlySet<string>,
   evaluated: ReadonlyMap<string, StoredDocument>,
-  initial: readonly StoredDocument[],
+  initialByRoute: ReadonlyMap<string, StoredDocument>,
+  initialCollisions: ReadonlyMap<string, RouteCollision>,
 ): Promise<boolean> {
-  const current = await readAllStoredDocuments(kv);
+  const [current, findings] = await Promise.all([readAllStoredDocuments(kv), kv.list<unknown>("findings:")]);
+  const collisions = collisionIndex(findings);
+  if (collisions.size !== initialCollisions.size) return true;
+  for (const [route, previous] of initialCollisions) {
+    if (collisions.get(route)?.snapshot !== previous.snapshot) return true;
+  }
   const currentByRoute = new Map(current.map((entry) => [entry.document.route, entry]));
-  const initialByRoute = new Map(initial.map((entry) => [entry.document.route, entry]));
   for (const [route, entry] of evaluated) {
     if (!sameStoredDocument(entry, currentByRoute.get(route))) return true;
   }
-  const selected = new Set(collections);
   for (const entry of current) {
     const route = entry.document.route;
     if (!evaluated.has(route) && (entry.meta.collection === "" || selected.has(entry.meta.collection)) && !sameStoredDocument(entry, initialByRoute.get(route))) return true;
   }
   return false;
-}
-
-// True when `revision` is known to predate `other`. Entries stored before
-// revisions were recorded have none, and nothing can be said about them.
-function isOlderRevision(
-  revision: string | undefined,
-  other: string | undefined,
-): boolean {
-  if (revision === undefined || other === undefined) return false;
-  return Date.parse(revision) < Date.parse(other);
 }
 
 async function readStoredDocument(
@@ -1271,22 +1260,22 @@ function sameStoredDocument(a: StoredDocument | null | undefined, b: StoredDocum
   return JSON.stringify(a) === current || JSON.stringify(toStoredDocument(a)) === current;
 }
 
-// True when the stored snapshot is gone or no longer matches what was evaluated.
+// Only a covering refresh may replace a collision it observed before listing.
 // The host KV offers no atomic compare-and-set; a later write can still race.
-async function isSuperseded(kv: KvNamespace, evaluated: StoredDocument): Promise<boolean> {
-  return !sameStoredDocument(evaluated, await readStoredDocument(kv, evaluated.document.route));
+async function isSuperseded(kv: KvNamespace, evaluated: StoredDocument, expected?: RouteCollision): Promise<boolean> {
+  const route = evaluated.document.route;
+  const [current, collision] = await Promise.all([readStoredDocument(kv, route), readRouteCollision(kv, route)]);
+  return !sameStoredDocument(evaluated, current) || collision?.snapshot !== expected?.snapshot;
 }
 
-// Refuse older revisions and route ownership conflicts before moving any keys.
-async function persistDocument(
-  ctx: SandboxCtx,
-  stored: StoredDocument,
-): Promise<{ status: "saved" | "older" } | { status: "collision"; existing: StoredDocument }> {
+type SaveOutcome =
+  | { status: "saved" }
+  | { status: "older" }
+  | { status: "collision"; existing: StoredDocument | null; owners: string[] };
+
+// Recheck revisions after adaptation, before evaluating any claim on a route.
+async function persistDocument(ctx: SandboxCtx, stored: StoredDocument): Promise<SaveOutcome> {
   const route = stored.document.route;
-  const existing = await readStoredDocument(ctx.kv, route);
-  if (existing !== null && (existing.meta.id !== stored.meta.id || existing.meta.collection !== stored.meta.collection)) {
-    return { status: "collision", existing };
-  }
   const sameEntry = (await ctx.kv.list<unknown>("document:")).flatMap((entry) => {
     const previous = toStoredDocument(entry.value);
     return previous !== null &&
@@ -1302,6 +1291,11 @@ async function persistDocument(
   ) {
     return { status: "older" };
   }
+  const [existing, collision] = await Promise.all([readStoredDocument(ctx.kv, route), readRouteCollision(ctx.kv, route)]);
+  if (collision || (existing && (existing.meta.id !== stored.meta.id || existing.meta.collection !== stored.meta.collection))) {
+    const owners = existing ? [existing.meta.collection, stored.meta.collection] : [stored.meta.collection];
+    return { status: "collision", existing, owners };
+  }
   for (const { key, previous } of sameEntry) {
     if (previous.document.route === route) continue;
     await ctx.kv.delete(key);
@@ -1313,15 +1307,7 @@ async function persistDocument(
   return { status: "saved" };
 }
 
-function parseRouteCollision(value: unknown): { collections: string[] | null } | null {
-  if (!isObject(value) || !isObject(value.assessment)) return null;
-  if (value.assessment.status !== "error" || value.assessment.reason !== "route_collision") return null;
-  const owners = value.collision_collections;
-  return { collections: Array.isArray(owners) && owners.length > 0 && owners.every((value) => typeof value === "string" && value.length > 0)
-    ? owners : null };
-}
-
-async function readRouteCollision(kv: KvNamespace, route: string): Promise<{ collections: string[] | null } | null> {
+async function readRouteCollision(kv: KvNamespace, route: string): Promise<RouteCollision | null> {
   return parseRouteCollision(await kv.get<unknown>(findingsKey(route)));
 }
 
@@ -1354,17 +1340,11 @@ async function markRouteCollision(ctx: SandboxCtx, route: string, expected: Stor
 // that does not see their route removes them.
 async function removeStaleDocuments(
   ctx: SandboxCtx,
-  collections: readonly string[],
+  scannedCollections: ReadonlySet<string>,
   currentRoutes: ReadonlySet<string>,
-  storedAtStart: readonly StoredDocument[],
+  initialByRoute: ReadonlyMap<string, StoredDocument>,
+  initialCollisions: ReadonlyMap<string, RouteCollision>,
 ): Promise<void> {
-  const scannedCollections = new Set(collections);
-  const revisionAtStart = new Map(
-    storedAtStart.map((stored) => [
-      stored.document.route,
-      stored.meta.updatedAt,
-    ]),
-  );
   const entries = await ctx.kv.list<unknown>("document:");
   for (const entry of entries) {
     const stored = toStoredDocument(entry.value);
@@ -1373,14 +1353,13 @@ async function removeStaleDocuments(
       (stored.meta.collection !== "" &&
         !scannedCollections.has(stored.meta.collection)) ||
       currentRoutes.has(stored.document.route) ||
-      !revisionAtStart.has(stored.document.route) ||
-      revisionAtStart.get(stored.document.route) !== stored.meta.updatedAt
+      !sameStoredDocument(initialByRoute.get(stored.document.route), stored)
     ) {
       continue;
     }
     const collision = await readRouteCollision(ctx.kv, stored.document.route);
-    if (collision !== null && (collision.collections === null ||
-        collision.collections.some((collection) => !scannedCollections.has(collection)))) continue;
+    if (collision?.snapshot !== initialCollisions.get(stored.document.route)?.snapshot ||
+        (collision && !coversOwners(collision, scannedCollections))) continue;
     await ctx.kv.delete(entry.key);
     await ctx.kv.delete(findingsKey(stored.document.route));
   }
