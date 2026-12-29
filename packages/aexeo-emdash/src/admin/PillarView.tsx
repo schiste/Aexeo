@@ -11,25 +11,54 @@ import {
   type Layer,
 } from "../types.js";
 
-export async function refreshPillar(signal: AbortSignal) {
-  const { payload, summary } = await refreshFindings(signal);
-  const errors = summary?.errors.length ?? 0;
-  const notice = errors > 0
-    ? `Refresh completed with ${errors} error${errors === 1 ? "" : "s"}. Some findings may be outdated. Try refreshing again.`
-    : `Refreshed ${payload.totals.routes} routes`;
-  return { data: payload, notice };
+type Payload = Awaited<ReturnType<typeof loadFindings>>;
+
+function displayFields({ rule_id, message, suggestion, severity, layers }: Payload["sitewideFindings"][number]) {
+  return { rule_id, message, suggestion, severity, ...(layers ? { layers } : {}) };
 }
 
-export function PillarView({
-  layer,
-  extraSlot,
-}: {
-  layer: Layer;
-  // Optional extra slot rendered above the finding list. Used by the
-  // EntityLegitimacy pillar to surface the truth-manifest authoring UI.
-  extraSlot?: React.ReactNode;
-}): React.JSX.Element {
-  const { state, retry, refresh } = useResource(loadFindings, refreshPillar);
+export function selectPillar(payload: Payload, layer: Layer) {
+  const rows = payload.findings.filter(f => primaryLayer(f) === layer);
+  const sitewide = payload.sitewideFindings.filter(f => primaryLayer(f) === layer);
+  const paths = new Set(rows.map(f => f.route));
+  // Older payloads omit accessibility from the four-bucket summary.
+  const breakdown = payload.layerBreakdown.find(b => b.layer === layer)
+    ?? summarizeLayers([layer], [...rows, ...sitewide])[0];
+  return {
+    breakdown,
+    findings: rows.map(f => ({ ...displayFields(f), route: f.route })),
+    sitewide: sitewide.map(displayFields),
+    routes: payload.routes.filter(r => paths.has(r.route))
+      .map(({ route, status, editUrl, publishedUrl }) => ({ route, status, editUrl, publishedUrl })),
+  };
+}
+
+export function pillarRequests(layer: Layer) {
+  return {
+    async load(signal: AbortSignal) {
+      return selectPillar(await loadFindings(signal), layer);
+    },
+    async update(signal: AbortSignal) {
+      const { payload, summary } = await refreshFindings(signal);
+      const errors = summary?.errors.length ?? 0;
+      const notice = errors > 0
+        ? `Refresh completed with ${errors} error${errors === 1 ? "" : "s"}. Some findings may be outdated. Try refreshing again.`
+        : `Refreshed ${payload.totals.routes} routes`;
+      return { data: selectPillar(payload, layer), notice };
+    },
+  };
+}
+
+type PillarProps = { layer: Layer; extraSlot?: React.ReactNode };
+
+export function PillarView(props: PillarProps): React.JSX.Element {
+  // A layer change must drop the previous selection and abort any pending read.
+  return <PillarContent key={props.layer} {...props} />;
+}
+
+function PillarContent({ layer, extraSlot }: PillarProps): React.JSX.Element {
+  const { load, update } = React.useMemo(() => pillarRequests(layer), [layer]);
+  const { state, retry, refresh } = useResource(load, update);
   if (state.status === "loading") {
     return <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>;
   }
@@ -40,11 +69,7 @@ export function PillarView({
   const refreshing = state.status === "refreshing";
   const toast = state.status === "ready" ? state.notice : null;
 
-  const findings = payload.findings.filter(f => primaryLayer(f) === layer);
-  const sitewide = payload.sitewideFindings.filter(f => primaryLayer(f) === layer);
-  // The existing data route omits accessibility from its four-bucket summary.
-  const breakdown = payload.layerBreakdown.find(b => b.layer === layer)
-    ?? summarizeLayers([layer], [...findings, ...sitewide])[0];
+  const { findings, sitewide, breakdown } = payload;
 
   return (
     <div className="space-y-4 p-4">

@@ -1035,3 +1035,7 @@ Project the validated response at selection time. Three repeated findings with 1
 ### Phase C · SciFact import
 
 Plan claims once and stream corpus validation, storing only referenced sentence positions. A weak-reference test failed before and now verifies unrelated text is released during iteration. Nine import and split tests and Ruff passed. Reviewed repeated indices, order, malformed unused documents and duplicate IDs. If both files are invalid, a claims error may now appear first.
+
+### Phase C · Layer views
+
+Load and refresh now project the selected layer before updating state. Four route link fields and visible finding fields remain. A fixture with 100 KB paths and titles retains less than 1 KiB. Reviewed remounts on layer change, cancellation, legacy defaults, secondary chips, original totals and fallback counts. Both typechecks, 28 tests and scoped gates passed.
