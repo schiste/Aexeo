@@ -1,3 +1,4 @@
+import { hostLog } from "./host-log.js";
 import { parseJson } from "./json.js";
 import type { SandboxCtx } from "./plugin.js";
 import type { EmdashDocument } from "./types.js";
@@ -22,7 +23,7 @@ export async function sandboxListCoverage(
       }
     } catch {
       status = "unavailable";
-      try { ctx.log?.warn?.("Aexeo list structure settings unavailable; list-dependent gates remain unverified"); } catch { /* advisory */ }
+      try { hostLog(ctx.log, "warn", "Aexeo list structure settings unavailable; list-dependent gates remain unverified"); } catch { /* advisory */ }
     }
   }
   const attestedCollections = new Set(attested);
@@ -33,6 +34,6 @@ export async function sandboxListCoverage(
     count++;
     return { ...document, list_structure_complete: true };
   });
-  try { ctx.log?.info?.("aexeo.sandbox_list_coverage", { status, documents: documents.length, attested_documents: count }); } catch { /* advisory */ }
+  try { hostLog(ctx.log, "info", "aexeo.sandbox_list_coverage", { status, documents: documents.length, attested_documents: count }); } catch { /* advisory */ }
   return projected;
 }

@@ -406,3 +406,7 @@ Narrow revision snapshots, provider responses, inventory pages and crawl IDs as 
 ### Phase C · Fragment inputs
 
 Resolve the source and verify the host data once before iterating fragment fields. Keep per-field status, missing-field handling and adaptation errors. Rechecked the projected source path and empty settings. Typed lint, both compiler checks and the 146 focused tests passed.
+
+### Phase C · Host capabilities
+
+Consolidated support for partial loggers and checked untrusted pages and items before use. Dispatch the normalized final form case directly. Reviewed optional logger method binding, error propagation and invalid listing counters. Both compiler checks, typed lint and 112 focused plugin tests including the host build passed.

@@ -1,3 +1,5 @@
+import { isObject } from "./json.js";
+import { hostLog } from "./host-log.js";
 import { readEvaluatorHost } from "./env.js";
 import { sandboxListCoverage } from "./sandbox-list-coverage.js";
 import type {
@@ -108,8 +110,8 @@ async function handleAdminRoute(
   input: RouteInput,
   ctx: SandboxCtx,
 ): Promise<BlockResponse> {
-  const body = normalizeInteraction(input?.input);
-  ctx.log?.info?.("aexeo.admin_interaction", { type: body.type });
+  const body = normalizeInteraction(isObject(input) ? input.input : undefined);
+  hostLog(ctx.log, "info", "aexeo.admin_interaction", { type: body.type });
   const dispatch: DispatchCtx = { body, kv: ctx.kv, ctx };
   if (body.type === "page_load") {
     return handlePageLoad(dispatch, body.page);
@@ -121,14 +123,7 @@ async function handleAdminRoute(
       body.value,
     );
   }
-  if (body.type === "form_submit") {
-    return handleFormSubmit(
-      dispatch,
-      body.action_id,
-      body.values,
-    );
-  }
-  return handlePageLoad(dispatch, "findings");
+  return handleFormSubmit(dispatch, body.action_id, body.values);
 }
 
 async function handleFormSubmit(
