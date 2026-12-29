@@ -153,9 +153,8 @@ const inProcessEvaluator: EvaluatorFn = async (documents) => {
       };
     }
     return { ok: true, findings };
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: "wasm_error", detail };
+  } catch {
+    return { ok: false, reason: "wasm_error", detail: "The WASM bridge could not evaluate the documents." };
   }
 };
 

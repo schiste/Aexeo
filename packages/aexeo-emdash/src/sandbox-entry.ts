@@ -241,8 +241,10 @@ async function renderSetupPage(
   // Read the existing config so the operator can see what's currently
   // wired up. The token is never re-displayed (secret_input.has_value
   // tells the renderer to show "••• stored" without leaking the value);
-  // the URL is shown in plain text since it's not sensitive on its own.
+  // only show a validated base URL, including for legacy stored values.
   const existing = await readSidecarConfig(ctx.ctx);
+  const storedUrl = existing === null ? null : validateSidecarUrl(existing.url);
+  const displayUrl = storedUrl?.ok ? storedUrl.url : "";
   const tokenInPlaintext = await isTokenStoredInPlaintext(ctx.ctx);
   const blocks: unknown[] = [
     { type: "header", text: "Aexeo setup" },
@@ -287,7 +289,7 @@ async function renderSetupPage(
           label: "Sidecar URL",
           placeholder: "https://aexeo-crawl-worker.<subdomain>.workers.dev",
           initial_value:
-            options.initialUrl ?? existing?.url ?? "",
+            options.initialUrl ?? displayUrl,
         },
         {
           type: "secret_input",
@@ -310,7 +312,7 @@ async function renderSetupPage(
       text:
         existing === null
           ? "Status: not configured. Refresh on the findings page will fail until both fields are saved."
-          : `Status: configured. Sidecar at ${existing.url}. Token stored ${tokenInPlaintext ? "unencrypted" : "encrypted"} — paste a new one above to rotate.`,
+          : `Status: configured. Sidecar at ${displayUrl || "(replace invalid URL)"}. Token stored ${tokenInPlaintext ? "unencrypted" : "encrypted"} — paste a new one above to rotate.`,
     },
   );
   return { blocks };
@@ -350,7 +352,7 @@ async function handleSetupSubmit(
   if (!validated.ok) {
     return renderSetupPage(ctx, {
       bannerError: validated.error,
-      initialUrl: url,
+      initialUrl: "",
     });
   }
 

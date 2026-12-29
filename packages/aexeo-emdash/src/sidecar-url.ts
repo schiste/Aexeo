@@ -50,7 +50,7 @@ export function validateSidecarUrl(
   try {
     parsed = new URL(url);
   } catch {
-    return { ok: false, error: `Sidecar URL is not a valid URL: ${url}` };
+    return { ok: false, error: "Sidecar URL is not a valid URL." };
   }
 
   if (parsed.protocol !== "https:") {
@@ -60,6 +60,12 @@ export function validateSidecarUrl(
         `Sidecar URL must be https: — the EVAL_TOKEN is sent as a bearer ` +
         `header and must never travel in cleartext. Got ${parsed.protocol}`,
     };
+  }
+
+  // The URL goes to plaintext KV and the setup form. Credentials belong
+  // in the separate encrypted setting. /evaluate is appended to the path.
+  if (parsed.username || parsed.password || url.includes("?") || url.includes("#")) {
+    return { ok: false, error: "Remove credentials, query strings and fragments from the sidecar URL." };
   }
 
   const host = parsed.hostname.toLowerCase();
