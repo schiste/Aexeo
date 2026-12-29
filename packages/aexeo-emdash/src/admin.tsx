@@ -27,7 +27,7 @@ import { Retrievability } from "./admin/Retrievability.js";
 
 function guarded(Page: () => React.JSX.Element) {
   return function AdminPage() {
-    return <AdminBoundary area="page"><Page /></AdminBoundary>;
+    return <AdminBoundary area="page" managed={Page === Facts}><Page /></AdminBoundary>;
   };
 }
 

@@ -7,6 +7,28 @@ type AdminRoute =
   | "audit-revision" | "get-revision-audit"
   | "set-revision-review" | "get-revision-review" | "get-revision-review-history";
 
+// Host pages are session-scoped. Never retain an identity or response here.
+// A 403 for the optional management panels need not hide a readable pillar.
+const access = new EventTarget();
+
+export function onAccessLoss(page: boolean, managed: boolean, clear: () => void) {
+  const restore = (event: PageTransitionEvent) => {
+    if (event.persisted) clear();
+  };
+  if (page) {
+    access.addEventListener("session", clear);
+    window.addEventListener("pageshow", restore);
+  }
+  if (managed) access.addEventListener("management", clear);
+  return () => {
+    if (page) {
+      access.removeEventListener("session", clear);
+      window.removeEventListener("pageshow", restore);
+    }
+    if (managed) access.removeEventListener("management", clear);
+  };
+}
+
 export async function post<T>(
   route: AdminRoute,
   input: object,
@@ -20,6 +42,14 @@ export async function post<T>(
     body: JSON.stringify(input),
     ...(signal === undefined ? {} : { signal }),
   });
+  if (response.status === 401 || response.status === 403) {
+    void cancelUnusedBody(response);
+    if (!signal?.aborted) {
+      const panel = response.status === 403 && (route === "facts" || route === "presence");
+      access.dispatchEvent(new Event(panel ? "management" : "session"));
+    }
+    throw new Error(`Access denied (HTTP ${response.status})`);
+  }
   return readData(response, guard);
 }
 
