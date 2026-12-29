@@ -30,7 +30,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 - [x] **#2** Memory leaks and resource cleanup · YELLOW
 - [x] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
 - [x] **#6** Over-fetching and payload bloat · GREEN
-- [ ] **#10** CPU hotspots and render thrashing · YELLOW
+- [x] **#10** CPU hotspots and render thrashing · YELLOW
 - [ ] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
 
 GREEN uses direct worker execution. YELLOW scopes discovery and patching to one directory or module at a time (max discovery, xhigh patching). RED requires frontier planner or human design review before a lightweight worker proceeds past Phase A.
@@ -1159,3 +1159,7 @@ Serialize the borrowed snapshot with one sorted set of route references at a tim
 ### Phase C · Browser runner artifacts
 
 Both runners await directory creation and event file writes. Capture event counts before either file write so appends during I/O cannot extend an artifact. Encode one record at a time into chunks of at most 64 KiB. Existing event arrays and a single large record can still occupy memory. Verified byte parity for multibyte data and 3,000 requests, no empty files, trace order, and failed writes stopping the next artifact. All 32 cases passed with real Chromium enabled. Reviewed guard, trace and error paths.
+
+### Phase D · CPU and render verification
+
+Enabled both CPU checks after clearing 28 targeted operations and two regex findings. On an isolated install they took 1.35 and 0.31 seconds. The gates rejected a planted synchronous read and loop-compiled regex. Compared 725,459 generated pattern and route pairs against the former matcher without a difference. All 2,051 Rust, 653 plugin and 51 Worker checks passed, plus 32 focused cases with Chromium enabled, 60 Jev, 30 semantic, 42 syntax including the pinned English model, 11 revision, 24 release checks, 28 corpus splits and four receipt interop tests. Both Clippy runs, formatting, clean installs, all typechecks, Knip, Gitleaks, npm production audits, all bundle limits, WASM smoke tests, five unchanged public declaration hashes and repository quality passed. Duplication measured 1.478%. WASM grew from 4,590,590 to 4,628,169 bytes. The browser writer still retains the collected events during navigation. Diff review covered contracts, async ordering and explicit failures. All 26 performance budgets, isolated crate and config checks, the installer smoke test and 162 independent schema checks passed. GitHub CI is processing the earlier batches.
