@@ -1,3 +1,4 @@
+import { parseJson } from "./json.js";
 import type { SandboxCtx } from "./plugin.js";
 import type { EmdashDocument } from "./types.js";
 
@@ -14,7 +15,7 @@ export async function sandboxListCoverage(
       const raw = await ctx.settings.get<unknown>(SETTINGS_LIST_STRUCTURE_KEY);
       if (raw !== null && raw !== undefined && raw !== "") {
         if (typeof raw !== "string" || raw.length > 65536) throw new Error("invalid setting");
-        const parsed: unknown = JSON.parse(raw);
+        const parsed = parseJson(raw);
         if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string" && item.length > 0)) throw new Error("invalid setting");
         attested = parsed;
         status = "configured";

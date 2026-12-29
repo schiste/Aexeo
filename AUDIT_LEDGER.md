@@ -305,3 +305,7 @@ A nested severity array passed the old check. The new finding decoder rejects ma
 ### Phase C · Worker evaluation
 
 The Worker accepted an array as configJson. A malformed collection reached the provider and a malformed report could reach assessments. Worker ingress now decodes unknown data and checks consumed fields before publishing, with complete finding validation at HTTP output. All 38 workerd tests, 15 sidecar tests, TypeScript, Knip and targeted Oxlint passed. Reviewed legacy failures, v2 coverage fallback, optional bindings and raw provider text passed to Rust.
+
+### Phase C · CMS projection and inventory
+
+Removed ten assertions and a portable block double cast. Translation and stack checks narrow live values. Inventory workers retain independent concurrency limits, assign by input position and explicitly handle missing entries. Replaced both sparse array constructors flagged by Oxlint. Reviewed reference identity, order, iterable boundaries and failed classification. Both typechecks, 153 focused tests, the double-cast gate and targeted Oxlint passed.

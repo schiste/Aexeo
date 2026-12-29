@@ -165,21 +165,16 @@ export async function adaptContentItemWithContext(
     content.id,
   );
   const alternates = await Promise.all(
-    translationSet.translations
-      .filter(
-        (translation) =>
-          translation.status === "published" &&
-          typeof translation.locale === "string" &&
-          translation.locale.length > 0,
-      )
-      .map(async (translation) => {
-        const href =
-          translation.id === content.id
-            ? publicUrl
-            : await contentApi.getPublicUrl(content.type, translation.id);
-        if (href === null) return null;
-        return { lang: translation.locale!, href };
-      }),
+    translationSet.translations.map(async (translation) => {
+      const lang = translation.locale;
+      if (translation.status !== "published" || typeof lang !== "string" || !lang) return null;
+      const href =
+        translation.id === content.id
+          ? publicUrl
+          : await contentApi.getPublicUrl(content.type, translation.id);
+      if (href === null) return null;
+      return { lang, href };
+    }),
   );
   const uniqueAlternates = new Map<string, { lang: string; href: string }>();
   for (const alternate of alternates) {
@@ -355,8 +350,9 @@ function portableTextSourcePaths(data: Record<string, unknown>, blocks: readonly
   const stack: Array<{ value: unknown; path: Array<string | number> }> = [{ value: data, path: ["data"] }];
   let count = 0;
   let inspected = 0;
-  while (stack.length > 0) {
-    const current = stack.pop()!;
+  for (;;) {
+    const current = stack.pop();
+    if (current === undefined) break;
     if (typeof current.value !== "object" || current.value === null) continue;
     if (++count > 50_000 || current.path.length > 64 || seen.has(current.value)) return undefined;
     seen.add(current.value);
@@ -431,9 +427,9 @@ function portableTextSourceSpanPaths(
 ): Array<Array<Array<string | number> | null> | null> | undefined {
   const targets = new WeakSet<object>();
   let targetCount = 0;
-  for (let i = 0; i < blocks.length; i++) {
+  for (const [i, block] of blocks.entries()) {
     if (blockPaths?.[i]) continue;
-    for (const child of blocks[i]!.children) {
+    for (const child of block.children) {
       if (++targetCount > 50_000) return undefined;
       targets.add(child);
     }
@@ -446,8 +442,9 @@ function portableTextSourceSpanPaths(
   ];
   let count = 0;
   let inspected = 0;
-  while (stack.length > 0) {
-    const current = stack.pop()!;
+  for (;;) {
+    const current = stack.pop();
+    if (current === undefined) break;
     if (typeof current.value !== "object" || current.value === null) continue;
     if (++count > 50_000 || current.path.length > 64 || seen.has(current.value)) return undefined;
     seen.add(current.value);
@@ -580,15 +577,12 @@ function extractFirstPortableText(
   return foundEmptyBody ? { blocks: [] } : null;
 }
 
+function isPortableTextBlock(value: unknown): value is PortableTextBlock {
+  return isPortableTextBlockCandidate(value) && isWireSafeBlock(value);
+}
+
 function isPortableTextArray(value: unknown): value is PortableTextBlock[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every(
-      (item) =>
-        isPortableTextBlockCandidate(item) && isWireSafeBlock(item),
-    )
-  );
+  return Array.isArray(value) && value.length > 0 && value.every(isPortableTextBlock);
 }
 
 function isPortableTextSpan(value: unknown): boolean {
@@ -624,8 +618,8 @@ function isWireSafeBlock(block: Record<string, unknown>): boolean {
 
 // Validate the explicitly selected revision body against the exact projected blocks.
 export function revisionListCoverage(data: Record<string, unknown>, fields: readonly string[] | undefined, document: EmdashDocument) {
-  if (fields?.length !== 1) return { reason: "single_body_field_required" } as const;
-  const field = fields[0]!;
+  const field = fields?.[0];
+  if (field === undefined || fields?.length !== 1) return { reason: "single_body_field_required" } as const;
   const value = data[field];
   if (!Array.isArray(value)) return { reason: "native_portable_text_required", path: [field] } as const;
   if (value.length > 100_000) return { reason: "block_limit_exceeded", path: [field] } as const;
@@ -688,8 +682,8 @@ function mapMixedPortableText(blocks: unknown[], mappings: CustomBlockMappings |
   const result: PortableTextBlock[] = [];
   let capabilities = [...BODY_CAPABILITIES];
   for (const block of blocks) {
-    if (isPortableTextArray([block])) {
-      result.push(block as unknown as PortableTextBlock);
+    if (isPortableTextBlock(block)) {
+      result.push(block);
       continue;
     }
     if (isPortableTextBlockCandidate(block)) {

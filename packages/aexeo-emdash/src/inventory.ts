@@ -145,14 +145,14 @@ export async function exportLinkInventory(
       const items = excess ? batch.items.slice(0, MAX_ITEMS_PER_PAGE) : batch.items;
       // Resolve concurrently without changing classification order or allowing an
       // unbounded number of CMS requests. A failed item does not abort a batch.
-      const urls: ({ url: string | null } | { error: true } | { malformed: true })[] = new Array(items.length);
+      const urls: ({ url: string | null } | { error: true } | { malformed: true })[] = [];
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
         for (;;) {
           const index = next++;
           if (index >= items.length) return;
           try {
-            const item = items[index]!;
+            const item = items[index];
             if (!item || typeof item !== "object" || typeof item.id !== "string" || item.id.trim() === ""
                 || (item.locale != null && typeof item.locale !== "string")) {
               urls[index] = { malformed: true };
@@ -170,7 +170,7 @@ export async function exportLinkInventory(
       }));
       // Classifiers may need host I/O (for example a separate static-release
       // status). Bound those calls independently and preserve result ordering.
-      const classifications: ({ value: LinkInventoryClassification } | { error: true } | undefined)[] = new Array(items.length);
+      const classifications: ({ value: LinkInventoryClassification } | { error: true } | undefined)[] = [];
       if (options.classify) {
         const classificationStarted = options.onTelemetry ? Date.now() : 0;
         const classify = options.classify;
@@ -179,10 +179,11 @@ export async function exportLinkInventory(
           for (;;) {
             const index = nextClassification++;
             if (index >= items.length) return;
-            const resolution = urls[index]!;
-            if (!("url" in resolution) || !resolution.url) continue;
+            const resolution = urls[index];
+            const item = items[index];
+            if (!item || !resolution || !("url" in resolution) || !resolution.url) continue;
             try {
-              const value = await classify(items[index]!, resolution.url, collection);
+              const value = await classify(item, resolution.url, collection);
               if (!value || !DISPOSITIONS.has(value.disposition)
                   || (value.target != null && typeof value.target !== "string")
                   || (value.locale != null && typeof value.locale !== "string")) {
@@ -198,8 +199,8 @@ export async function exportLinkInventory(
       }
       for (const [index, item] of items.entries()) {
         scanned += 1;
-        const resolution = urls[index]!;
-        if ("malformed" in resolution) {
+        const resolution = urls[index];
+        if (!resolution || "malformed" in resolution) {
           issues.add("invalid_collection_item");
           malformedEntries += 1;
           omitted += 1;
