@@ -1,3 +1,4 @@
+import { hostLog } from "./host-log.js";
 import { parseJson, isObject } from "./json.js";
 import { assertMetadataFields, isBlockMappings, isFieldSelection } from "./settings-schema.js";
 import { readStoredFindings, toStoredDocument } from "./stored-records.js";
@@ -369,12 +370,12 @@ function recordContentCoverage(ctx: SandboxCtx, documents: readonly EmdashDocume
     counts[cmsBodyCoverage(document)]++;
   }
   try {
-    ctx.log?.info?.("aexeo.content_coverage", counts);
-    ctx.log?.info?.("aexeo.page_coverage", { documents: documents.length, rendered_page: "not_observed", generated_metadata: "not_observed" });
+    hostLog(ctx.log, "info", "aexeo.content_coverage", counts);
+    hostLog(ctx.log, "info", "aexeo.page_coverage", { documents: documents.length, rendered_page: "not_observed", generated_metadata: "not_observed" });
     const observed = documents.filter((document) => document.description_source_observed === true).length;
     const withValue = documents.filter((document) => document.description_source_observed === true && !!document.description).length;
-    ctx.log?.info?.("aexeo.description_coverage", { documents: documents.length, observed, with_value: withValue, unverified: documents.length - observed });
-    ctx.log?.info?.("aexeo.metadata_projection", {
+    hostLog(ctx.log, "info", "aexeo.description_coverage", { documents: documents.length, observed, with_value: withValue, unverified: documents.length - observed });
+    hostLog(ctx.log, "info", "aexeo.metadata_projection", {
       documents: documents.length,
       supplied_fields: documents.reduce((n, document) => n + Object.keys(document.meta ?? {}).length, 0),
       coverage_documents: documents.filter((document) => document.observed_metadata_fields !== undefined).length,
@@ -418,9 +419,9 @@ function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, do
   if (result.ok && result.fragments) {
     const totals = { evaluated: 0, not_checked: 0 };
     for (const fragments of Object.values(result.fragments)) for (const fragment of fragments) totals[fragment.status]++;
-    try { ctx.log?.info?.("aexeo.fragment_coverage", totals); } catch { /* best effort */ }
+    try { hostLog(ctx.log, "info", "aexeo.fragment_coverage", totals); } catch { /* best effort */ }
   }
-  try { ctx.log?.info?.("aexeo.preset_coverage", { status: result.ok ? "evaluated" : "error", documents: documents.length, assessed_documents: assessedDocuments, missing_assessments: missingDocuments, assessment_errors: errorDocuments, passed, failed, not_checked: notChecked, colliding_findings: collidingFindings, mapping_reports: mappingReports, mapping_eligible: mappingEligible, mapping_mapped: mappingMapped, mapping_unmapped: mappingUnmapped }); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.preset_coverage", { status: result.ok ? "evaluated" : "error", documents: documents.length, assessed_documents: assessedDocuments, missing_assessments: missingDocuments, assessment_errors: errorDocuments, passed, failed, not_checked: notChecked, colliding_findings: collidingFindings, mapping_reports: mappingReports, mapping_eligible: mappingEligible, mapping_mapped: mappingMapped, mapping_unmapped: mappingUnmapped }); } catch { /* best effort */ }
   // Keep the existing counter's semantics, and separately account for body
   // findings withheld because the corresponding document was incomplete or
   // absent from this evaluation. These counters contain no routes or rule IDs.
@@ -431,7 +432,7 @@ function recordAssessmentCoverage(ctx: SandboxCtx, result: EvaluationOutcome, do
     if (!isLegacyCmsObservableFinding(finding)) withheld++;
     else if (!isLegacyCmsObservableFinding(finding, completeByRoute.get(finding.path) ?? false)) incompleteBodyWithheld++;
   }
-  try { ctx.log?.info?.("aexeo.cms_finding_coverage", { status: result.ok ? "evaluated" : "error", rendered_findings_withheld: withheld, incomplete_body_findings_withheld: incompleteBodyWithheld }); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.cms_finding_coverage", { status: result.ok ? "evaluated" : "error", rendered_findings_withheld: withheld, incomplete_body_findings_withheld: incompleteBodyWithheld }); } catch { /* best effort */ }
 }
 
 // Shape emdash's runtime hands to content:afterSave handlers. The
@@ -483,7 +484,7 @@ export async function readSandboxBlockMappings(ctx: SandboxCtx): Promise<CustomB
     if (!isBlockMappings(value)) throw new Error("invalid block mappings");
     return value;
   } catch {
-    ctx.log?.warn?.("Aexeo custom block mappings unavailable; custom content remains unverified");
+    hostLog(ctx.log, "warn", "Aexeo custom block mappings unavailable; custom content remains unverified");
     return undefined;
   }
 }
@@ -501,7 +502,7 @@ async function readSandboxFields<T>(ctx: SandboxCtx, key: string, warning: strin
     if (!isFieldSelection(value, validField)) throw new Error("invalid selection");
     return { fields: value, unavailable: false };
   } catch {
-    ctx.log?.warn?.(warning);
+    hostLog(ctx.log, "warn", warning);
     return { fields: undefined, unavailable: true };
   }
 }
@@ -529,7 +530,7 @@ export async function readSandboxMetadataFields(ctx: SandboxCtx): Promise<{ fiel
     assertMetadataFields(value);
     return { fields: value, unavailable: false };
   } catch {
-    ctx.log?.warn?.("Aexeo metadata field selection unavailable; metadata projection remains unverified");
+    hostLog(ctx.log, "warn", "Aexeo metadata field selection unavailable; metadata projection remains unverified");
     return { fields: undefined, unavailable: true };
   }
 }
@@ -543,7 +544,7 @@ export async function handleAfterSave(
 ): Promise<void> {
   const runtime = await readSidecarConfig(ctx);
   if (runtime === null) {
-    ctx.log?.warn?.(
+    hostLog(ctx.log, "warn",
       "Aexeo afterSave skipped: configure the evaluator URL and token on the Setup page",
     );
     return;
@@ -620,7 +621,7 @@ function countCmsLocations(counts: { eligible: number; mapped: number }, finding
 }
 
 function recordCmsLocationCoverage(ctx: SandboxCtx, counts: { eligible: number; mapped: number }): void {
-  try { ctx.log?.info?.("aexeo.cms_location_coverage", { ...counts, unmapped: counts.eligible - counts.mapped }); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.cms_location_coverage", { ...counts, unmapped: counts.eligible - counts.mapped }); } catch { /* best effort */ }
 }
 
 type ProjectionCoverageCounts = { documents: number; incomplete_with_blocks: number; projected_blocks_in_incomplete: number };
@@ -635,7 +636,7 @@ function countCmsProjection(counts: ProjectionCoverageCounts, document: EmdashDo
 }
 
 function recordCmsProjectionCoverage(ctx: SandboxCtx, counts: ProjectionCoverageCounts): void {
-  try { ctx.log?.info?.("aexeo.cms_projection_coverage", counts); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.cms_projection_coverage", counts); } catch { /* best effort */ }
 }
 
 // Parameterized afterSave for the configured plugin path. Runs in
@@ -684,8 +685,8 @@ export async function handleAfterSaveConfigured(
     );
   } catch {
     // No reliable route exists for a new item or an ambiguous prior identity.
-    try { ctx.log?.info?.("aexeo.adaptation_coverage", { failed: 1 }); } catch { /* best effort */ }
-    ctx.log?.error?.("Aexeo afterSave adaptation failed");
+    try { hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: 1 }); } catch { /* best effort */ }
+    hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
     const previous = prior.length === 1 ? prior[0] : undefined;
     if (previous !== undefined) await markAdaptationUnavailable(ctx, event.content, previous);
     return;
@@ -711,14 +712,14 @@ export async function handleAfterSaveConfigured(
     return;
   }
   if (persisted.status === "older") {
-    log?.info?.("Aexeo afterSave skipped: a newer save exists");
+    hostLog(log, "info", "Aexeo afterSave skipped: a newer save exists");
     return;
   }
 
   const result = await evaluateSafely(evaluator, [document], { collections: [adapted.meta.collection], sourceItems: [sourceSnapshot] });
   recordAssessmentCoverage(ctx, result, [document]);
   if (!result.ok) {
-    log?.error?.("Aexeo afterSave evaluator failure", { reason: result.reason });
+    hostLog(log, "error", "Aexeo afterSave evaluator failure", { reason: result.reason });
     // Findings from a previous revision are not results for this one.
     if (!(await isSuperseded(kv, stored))) {
       await kv.set(findingsKey(document.route), {
@@ -756,7 +757,7 @@ export async function handleAfterSaveConfigured(
   // Its findings describe a superseded revision if so; the newer writer owns
   // this route now.
   if (await isSuperseded(kv, stored)) {
-    log?.info?.("Aexeo afterSave discarded: document changed while evaluating");
+    hostLog(log, "info", "Aexeo afterSave discarded: document changed while evaluating");
     return;
   }
   const cmsLocationCounts = { eligible: 0, mapped: 0 };
@@ -915,13 +916,13 @@ export async function evaluateAndPersistAll(
           limit: 100,
           ...(cursor === undefined ? {} : { cursor }),
         });
-        if (!page || !Array.isArray(page.items) || typeof page.hasMore !== "boolean") {
+        if (!isObject(page) || !Array.isArray(page.items) || typeof page.hasMore !== "boolean") {
           listingCoverage.invalid_responses += 1;
           summary.errors.push(`${collection}: invalid content listing response`);
           break;
         }
         for (const item of page.items) {
-          if (!item || typeof item !== "object" || typeof item.id !== "string" || item.id.trim() === "") {
+          if (!isObject(item) || typeof item.id !== "string" || item.id.trim() === "") {
             listingCoverage.invalid_items += 1;
             summary.errors.push(`${collection}: invalid content listing item`);
             continue;
@@ -974,7 +975,7 @@ export async function evaluateAndPersistAll(
       }
     } while (cursor !== undefined);
   }
-  try { ctx.log?.info?.("aexeo.cms_listing", listingCoverage); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.cms_listing", listingCoverage); } catch { /* best effort */ }
   summary.documentsScanned = documents.length;
   recordContentCoverage(ctx, documents);
   // A partial sweep cannot displace an owner from an unscanned collection.
@@ -1056,7 +1057,7 @@ export async function evaluateAndPersistAll(
     }
   }
   if (adaptationFailures.length > 0) {
-    try { ctx.log?.info?.("aexeo.adaptation_coverage", { failed: adaptationFailures.length }); } catch { /* best effort */ }
+    try { hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length }); } catch { /* best effort */ }
     const storedByCollection = new Map<string, Map<string, StoredDocument[]>>();
     for (const stored of storedAtStart) {
       const byId = storedByCollection.get(stored.meta.collection) ?? new Map<string, StoredDocument[]>();
@@ -1095,7 +1096,7 @@ export async function evaluateAndPersistAll(
     }
   }
   if (changedRoutes.size) {
-    try { ctx.log?.info?.("aexeo.refresh_concurrent_changes", { routes: changedRoutes.size }); } catch { /* best effort */ }
+    try { hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size }); } catch { /* best effort */ }
     summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
     for (const route of changedRoutes) {
       withheldRoutes.add(route);
@@ -1112,9 +1113,9 @@ export async function evaluateAndPersistAll(
   const result = await evaluateSafely(options.evaluator, documents, { collections: documentCollections, sourceItems });
   recordAssessmentCoverage(ctx, result, documents);
   if (!result.ok) {
-    log?.error?.("Aexeo refresh evaluator failure", { reason: result.reason });
+    hostLog(log, "error", "Aexeo refresh evaluator failure", { reason: result.reason });
     summary.errors.push(`${result.reason}: ${result.detail}`);
-    try { ctx.log?.info?.("aexeo.sitewide_coverage", { status: "evaluation_error" }); } catch { /* best effort */ }
+    try { hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: "evaluation_error" }); } catch { /* best effort */ }
     await kv.set(findingsKey("*"), {
       route: "*", findings: [],
       assessment: { status: "error", reason: result.reason, detail: result.detail },
@@ -1142,7 +1143,7 @@ export async function evaluateAndPersistAll(
   const changed = await refreshInputChanged(kv, collections, adaptedByRoute, storedAtStart);
   const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
   const globalCoverageComplete = coverageStatus === "complete";
-  try { ctx.log?.info?.("aexeo.sitewide_coverage", { status: coverageStatus }); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus }); } catch { /* best effort */ }
   const globalAssessment: DocumentAssessment | undefined = globalCoverageComplete ? undefined : {
     status: "error",
     reason: coverageStatus,
@@ -1346,7 +1347,7 @@ async function routeHasCollision(kv: KvNamespace, route: string): Promise<boolea
 }
 
 function recordRouteCollisions(ctx: SandboxCtx, routes: number, operation: "save" | "refresh"): void {
-  try { ctx.log?.info?.("aexeo.route_collision", { routes, operation }); } catch { /* best effort */ }
+  try { hostLog(ctx.log, "info", "aexeo.route_collision", { routes, operation }); } catch { /* best effort */ }
 }
 
 async function markRouteCollision(ctx: SandboxCtx, route: string, expected: StoredDocument | null, owners: readonly string[]): Promise<void> {
