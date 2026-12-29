@@ -33,6 +33,7 @@
 //                         we cache aggressively.
 //   Common Crawl CDX:     no cap; community-run service.
 
+import { webUrl } from "./presence-schema.js";
 import { isObject, parseJson, readJson } from "./json.js";
 
 const FETCH_TIMEOUT_MS = 5_000;
@@ -97,25 +98,6 @@ export function entityFromManifest(
   if (typeof org.website === "string") result.website = org.website;
   if (Array.isArray(org.aliases) && org.aliases.every((alias) => typeof alias === "string")) result.aliases = org.aliases;
   return result;
-}
-
-function webUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value);
-    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
-  } catch {
-    return false;
-  }
-}
-
-export function isSourceResult(value: unknown): value is SourceResult {
-  return isObject(value) && typeof value.source === "string" &&
-    (value.status === "found" || value.status === "not_found" ||
-      value.status === "unreachable" || value.status === "skipped") &&
-    typeof value.checkedAt === "string" && Number.isFinite(Date.parse(value.checkedAt)) &&
-    (value.url === undefined || webUrl(value.url)) &&
-    [value.label, value.extra, value.error].every((field) => field === undefined || typeof field === "string");
 }
 
 export async function checkAllSources(
