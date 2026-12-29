@@ -825,3 +825,7 @@ IndexNow plans validate normalized groups. Direct, ledger, retry and publish pat
 ### Phase C · Admin display
 
 Shared display of links, severity, sitewide findings and retry controls across overview and pillar pages. Reviewed destination escaping, status badges, locations in overview and secondary layers in pillar views. Eight targeted tests and all 586 plugin tests passed with typechecks.
+
+### Phase C · Review policy
+
+Centralized the decision set, runtime guard and explanation limit for the configured schema and stored records. Checked trimming at 2,000 characters, malformed and legacy decisions. 21 focused tests, all 586 plugin tests and typechecks passed.

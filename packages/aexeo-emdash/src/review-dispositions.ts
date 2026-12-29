@@ -1,8 +1,9 @@
+import { EXPLANATION_LIMIT, isReviewDecision, type ReviewDecision } from "./review-policy.js";
 import { isObject } from "./json.js";
 import { hasAuditIdentity } from "./revision-audit.js";
 import type { KvNamespace } from "./plugin.js";
 
-export type ReviewDecision = "retain_with_explanation" | "needs_revision" | "not_applicable";
+export type { ReviewDecision } from "./review-policy.js";
 export interface ReviewRequest {
   audit_id: string;
   gate_id: string;
@@ -31,10 +32,6 @@ function isKey(value: ReviewKey): value is CheckedKey {
     && Number.isSafeInteger(value.finding_index) && value.finding_index >= 0;
 }
 
-function isDecision(value: unknown): value is ReviewDecision {
-  return value === "retain_with_explanation" || value === "needs_revision" || value === "not_applicable";
-}
-
 async function findingBinding(kv: KvNamespace, request: CheckedKey): Promise<AuditBinding | undefined> {
   const audit = await kv.get(`revision-audit:${request.audit_id}`);
   if (!isObject(audit) || !hasAuditIdentity(audit) || audit.status !== "evaluated" || audit.audit_id !== request.audit_id
@@ -55,8 +52,8 @@ function isActor(value: unknown): value is ReviewActor {
 function isReview(value: unknown, request: CheckedKey, audit: AuditBinding): value is StoredReview {
   return isObject(value) && value.audit_id === request.audit_id && value.gate_id === request.gate_id
     && value.finding_index === request.finding_index && value.revision === audit.revision
-    && value.collection === audit.collection && value.id === audit.id && isDecision(value.decision)
-    && typeof value.explanation === "string" && value.explanation.trim() !== "" && value.explanation.length <= 2000
+    && value.collection === audit.collection && value.id === audit.id && isReviewDecision(value.decision)
+    && typeof value.explanation === "string" && value.explanation.trim() !== "" && value.explanation.length <= EXPLANATION_LIMIT
     && typeof value.recorded_at === "string" && Number.isFinite(Date.parse(value.recorded_at))
     // Current reviews predate actor attribution. History always includes it.
     && (value.actor === undefined || isActor(value.actor));
@@ -72,7 +69,7 @@ export async function setReviewDisposition(kv: KvNamespace, input: ReviewRequest
   // Snapshot the validated identity and decision before the first KV read.
   const request = { ...input };
   const explanation = typeof request.explanation === "string" ? request.explanation.trim() : "";
-  if (!explanation || explanation.length > 2000 || !isKey(request) || !isDecision(request.decision)) {
+  if (!explanation || explanation.length > EXPLANATION_LIMIT || !isKey(request) || !isReviewDecision(request.decision)) {
     return { status: "not_recorded", reason: "invalid_review" } as const;
   }
   // The host may reuse its user object while the audit read is pending.
