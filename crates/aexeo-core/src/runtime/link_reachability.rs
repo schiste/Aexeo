@@ -11,6 +11,10 @@ use url::Url;
 
 use super::egress::CrawlEgress;
 
+mod batch;
+#[cfg(test)]
+mod parallel_tests;
+
 const MAX_LINKS: usize = 10_000;
 const MAX_CHECKS: usize = 100;
 const MAX_URL_BYTES: usize = 8_192;
@@ -49,7 +53,7 @@ struct Response {
     location: Option<String>,
 }
 
-trait Transport {
+trait Transport: Sync {
     fn send(&self, url: &Url, get: bool, remaining: Duration) -> Result<Response>;
 }
 
@@ -100,9 +104,10 @@ fn valid_target(url: &Url) -> bool {
 
 fn observe(
     transport: &impl Transport,
+    origins: &batch::Origins,
     initial: Url,
     timeout: Duration,
-) -> (ReachabilityStatus, &'static str, Option<u16>) {
+) -> Outcome {
     let started = Instant::now();
     let mut current = initial;
     let mut redirects = 0;
@@ -111,6 +116,12 @@ fn observe(
         if !valid_target(&current) {
             return (ReachabilityStatus::Uncertain, "refused_target", None);
         }
+        // Release this hop before acquiring another origin, even on a redirect.
+        let Some(_permit) =
+            origins.acquire(current.origin(), timeout.saturating_sub(started.elapsed()))
+        else {
+            return (ReachabilityStatus::Uncertain, "timeout", None);
+        };
         let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return (ReachabilityStatus::Uncertain, "timeout", None);
@@ -291,7 +302,64 @@ pub fn gate_observations(
         .collect()
 }
 
-type ObservationCache = BTreeMap<String, (ReachabilityStatus, &'static str, Option<u16>)>;
+type Outcome = (ReachabilityStatus, &'static str, Option<u16>);
+type ObservationCache = BTreeMap<String, Outcome>;
+
+enum Planned {
+    Known(Outcome),
+    Pending(usize),
+}
+
+/// Reserve the shared budget in source order. Every pending occurrence refers
+/// to one of at most MAX_CHECKS URLs, including duplicates after exhaustion.
+fn plan(
+    destinations: &[String],
+    max_checks: usize,
+    cache: &ObservationCache,
+) -> (Vec<Url>, Vec<Planned>) {
+    let mut targets = Vec::new();
+    let mut pending = BTreeMap::new();
+    let occurrences = destinations
+        .iter()
+        .map(|destination| {
+            if destination.len() > MAX_URL_BYTES {
+                return Planned::Known((ReachabilityStatus::Skipped, "url_too_long", None));
+            }
+            let Ok(mut url) = Url::parse(destination) else {
+                return Planned::Known((
+                    ReachabilityStatus::Skipped,
+                    "relative_or_invalid_destination",
+                    None,
+                ));
+            };
+            if !matches!(url.scheme(), "http" | "https") {
+                return Planned::Known((ReachabilityStatus::Skipped, "non_http_destination", None));
+            }
+            if !valid_target(&url) {
+                return Planned::Known((ReachabilityStatus::Uncertain, "refused_target", None));
+            }
+            url.set_fragment(None);
+            if let Some(&known) = cache.get(url.as_str()) {
+                return Planned::Known(known);
+            }
+            if let Some(&index) = pending.get(url.as_str()) {
+                return Planned::Pending(index);
+            }
+            if cache.len() + targets.len() >= max_checks {
+                return Planned::Known((
+                    ReachabilityStatus::Skipped,
+                    "check_budget_exhausted",
+                    None,
+                ));
+            }
+            let index = targets.len();
+            pending.insert(url.to_string(), index);
+            targets.push(url);
+            Planned::Pending(index)
+        })
+        .collect();
+    (targets, occurrences)
+}
 
 #[cfg(test)]
 fn check_with(
@@ -317,46 +385,28 @@ fn check_with_cache(
     cache: &mut ObservationCache,
 ) -> ReachabilityReport {
     let started = Instant::now();
-    let initial_checks = cache.len();
-    let mut observations = Vec::with_capacity(destinations.len());
-    for (offset, destination) in destinations.iter().enumerate() {
-        let result = if destination.len() > MAX_URL_BYTES {
-            (ReachabilityStatus::Skipped, "url_too_long", None)
-        } else if let Ok(mut url) = Url::parse(destination) {
-            if !matches!(url.scheme(), "http" | "https") {
-                (ReachabilityStatus::Skipped, "non_http_destination", None)
-            } else if !valid_target(&url) {
-                (ReachabilityStatus::Uncertain, "refused_target", None)
-            } else {
-                url.set_fragment(None);
-                if let Some(result) = cache.get(url.as_str()) {
-                    *result
-                } else if cache.len() >= max_checks {
-                    (ReachabilityStatus::Skipped, "check_budget_exhausted", None)
-                } else {
-                    let result = observe(transport, url.clone(), timeout);
-                    cache.insert(url.to_string(), result);
-                    result
-                }
+    let (targets, occurrences) = plan(destinations, max_checks, cache);
+    batch::observe_all(transport, &targets, timeout, cache);
+    let observations = occurrences
+        .into_iter()
+        .enumerate()
+        .map(|(offset, occurrence)| {
+            let (status, reason, http_status) = match occurrence {
+                Planned::Known(result) => result,
+                Planned::Pending(index) => cache[targets[index].as_str()],
+            };
+            LinkObservation {
+                index: offset + 1,
+                status,
+                reason,
+                http_status,
             }
-        } else {
-            (
-                ReachabilityStatus::Skipped,
-                "relative_or_invalid_destination",
-                None,
-            )
-        };
-        observations.push(LinkObservation {
-            index: offset + 1,
-            status: result.0,
-            reason: result.1,
-            http_status: result.2,
-        });
-    }
+        })
+        .collect();
     ReachabilityReport {
         version: 1,
         observations,
-        network_checks: cache.len() - initial_checks,
+        network_checks: targets.len(),
         elapsed_ms: started.elapsed().as_millis(),
     }
 }
@@ -364,15 +414,15 @@ fn check_with_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
     struct Fake {
-        calls: RefCell<Vec<(String, bool)>>,
-        replies: RefCell<Vec<Response>>,
+        calls: Mutex<Vec<(String, bool)>>,
+        replies: Mutex<Vec<Response>>,
     }
     impl Transport for Fake {
         fn send(&self, url: &Url, get: bool, _: Duration) -> Result<Response> {
-            self.calls.borrow_mut().push((url.to_string(), get));
-            Ok(self.replies.borrow_mut().remove(0))
+            self.calls.lock().unwrap().push((url.to_string(), get));
+            Ok(self.replies.lock().unwrap().remove(0))
         }
     }
     fn response(status: u16, location: Option<&str>) -> Response {
@@ -442,8 +492,8 @@ mod tests {
     #[test]
     fn exhausted_budget_never_requests_and_preserves_relative_links() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(vec![]),
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(vec![]),
         };
         let urls = vec![
             "https://example.org/a".into(),
@@ -451,7 +501,7 @@ mod tests {
             "mailto:x@example.org".into(),
         ];
         let report = check_with(&fake, &urls, 0, Duration::from_secs(1));
-        assert!(fake.calls.borrow().is_empty());
+        assert!(fake.calls.lock().unwrap().is_empty());
         assert_eq!(report.network_checks, 0);
         assert_eq!(
             gate_observations(&urls, &report),
@@ -466,8 +516,8 @@ mod tests {
     #[test]
     fn checks_redirect_and_falls_back_from_head_without_duplicate_requests() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(vec![
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(vec![
                 response(302, Some("/next")),
                 response(405, None),
                 response(200, None),
@@ -489,7 +539,8 @@ mod tests {
         );
         assert_eq!(
             fake.calls
-                .borrow()
+                .lock()
+                .unwrap()
                 .iter()
                 .map(|(_, get)| *get)
                 .collect::<Vec<_>>(),
@@ -499,8 +550,8 @@ mod tests {
     #[test]
     fn batch_cache_reuses_observations_and_enforces_one_global_budget() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(vec![response(404, None), response(200, None)]),
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(vec![response(404, None), response(200, None)]),
         };
         let mut cache = BTreeMap::new();
         let timeout = Duration::from_secs(1);
@@ -523,7 +574,7 @@ mod tests {
             &mut cache,
         );
         assert_eq!((first.network_checks, second.network_checks), (1, 1));
-        assert_eq!(fake.calls.borrow().len(), 2);
+        assert_eq!(fake.calls.lock().unwrap().len(), 2);
         assert_eq!(
             second
                 .observations
@@ -542,8 +593,8 @@ mod tests {
     #[test]
     fn incomplete_and_forbidden_cases_never_claim_not_found() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(vec![
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(vec![
                 response(403, None),
                 response(302, Some("http://127.0.0.1/")),
             ]),
@@ -570,13 +621,13 @@ mod tests {
                 ReachabilityStatus::Skipped
             ]
         );
-        assert_eq!(fake.calls.borrow().len(), 2);
+        assert_eq!(fake.calls.lock().unwrap().len(), 2);
     }
     #[test]
     fn classifies_not_found_and_other_http_failures_separately() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(vec![
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(vec![
                 response(404, None),
                 response(410, None),
                 response(429, None),
@@ -605,8 +656,8 @@ mod tests {
     #[test]
     fn redirect_loop_is_bounded() {
         let fake = Fake {
-            calls: RefCell::new(vec![]),
-            replies: RefCell::new(
+            calls: Mutex::new(vec![]),
+            replies: Mutex::new(
                 (0..=MAX_REDIRECTS)
                     .map(|_| response(302, Some("/again")))
                     .collect(),
@@ -620,7 +671,7 @@ mod tests {
         );
         assert_eq!(report.observations[0].status, ReachabilityStatus::Uncertain);
         assert_eq!(report.observations[0].reason, "redirect_limit");
-        assert_eq!(fake.calls.borrow().len(), MAX_REDIRECTS + 1);
+        assert_eq!(fake.calls.lock().unwrap().len(), MAX_REDIRECTS + 1);
     }
 
     #[test]

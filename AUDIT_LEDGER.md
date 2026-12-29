@@ -985,3 +985,7 @@ Four ordered row workers with two reads each share URL promises for one page. A 
 ### Phase C · Optional HTTP artifacts
 
 One bounded pool now fetches llms.txt, sitemap and manifest. HEAD probes share exact trimmed targets only after robots checks. Delay mode stays serial. Tests observed three concurrent GETs and 60 unique HEADs under the 64-candidate cap with aliases and denials. Reviewed refusal order, fallback paths, timing and worker creation failure. All 139 combined runtime tests, Clippy, quality and I/O checks passed.
+
+### Phase C · Link reachability
+
+First-seen unique destinations use the session budget in source order. Four workers maximum, one hop at a time per origin even after redirects. A single origin needs no extra threads. Reviewed timeouts including waits, drop on early return, fragment aliases and errors. The three controlled transport tests passed 50 repetitions each. All 139 combined runtime tests, Clippy and quality passed.
