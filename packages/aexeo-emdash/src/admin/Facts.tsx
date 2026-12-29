@@ -16,41 +16,14 @@
 
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { readData } from "./api.js";
+import {
+  isManifestData, isManifestPrompt, isManifestSaved, isValidationResult,
+  type ManifestData, type ValidationResult,
+} from "./payloads.js";
 
 const PLUGIN_ID = "aexeo-emdash";
 const API_BASE = "/_emdash/api";
-
-interface ManifestData {
-  manifest: unknown | null;
-  present: boolean;
-}
-
-interface ValidationResult {
-  validation: {
-    valid: boolean;
-    errors: string[];
-    warnings: string[];
-    organization_present: boolean;
-    product_count: number;
-    preferred_term_count: number;
-    forbidden_term_count: number;
-  };
-  assessment: {
-    score: number;
-    score_ceiling: number;
-    pages_analyzed: number;
-    pages_with_schema: number;
-    structured_truth_source: string;
-    mismatches: Array<{
-      route: string;
-      field: string;
-      expected: string;
-      observed: string;
-      source: string;
-      severity: "error" | "warning";
-    }>;
-  };
-}
 
 export function Facts(): React.JSX.Element {
   const [data, setData] = useState<ManifestData | null>(null);
@@ -63,11 +36,11 @@ export function Facts(): React.JSX.Element {
   const loadCurrent = useCallback(async () => {
     setLoadError(null);
     try {
-      const res = await callRoute("data", {});
-      setData(res as ManifestData);
+      const res = await callRoute("data", {}, isManifestData);
+      setData(res);
       // Pre-populate the textarea with the stored manifest so editing
       // an existing manifest is a one-click flow, not a re-paste.
-      const stored = (res as ManifestData).manifest;
+      const stored = res.manifest;
       if (stored !== null) {
         setDraft(JSON.stringify(stored, null, 2));
       }
@@ -84,7 +57,7 @@ export function Facts(): React.JSX.Element {
     setBusy("prompt");
     setToast(null);
     try {
-      const res = (await callRoute("prompt", {})) as { prompt: string };
+      const res = await callRoute("prompt", {}, isManifestPrompt);
       await navigator.clipboard.writeText(res.prompt);
       setToast(
         "Prompt copied to clipboard — paste it into Claude/GPT, answer the LLM's questions, then come back and paste the resulting JSON below.",
@@ -103,9 +76,7 @@ export function Facts(): React.JSX.Element {
     setToast(null);
     setValidation(null);
     try {
-      const res = (await callRoute("validate", {
-        manifest_json: draft,
-      })) as ValidationResult;
+      const res = await callRoute("validate", { manifest_json: draft }, isValidationResult);
       setValidation(res);
     } catch (err) {
       setToast(
@@ -120,7 +91,7 @@ export function Facts(): React.JSX.Element {
     setBusy("save");
     setToast(null);
     try {
-      await callRoute("save", { manifest_json: draft });
+      await callRoute("save", { manifest_json: draft }, isManifestSaved);
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
       await loadCurrent();
     } catch (err) {
@@ -335,15 +306,11 @@ function MismatchList({
   );
 }
 
-interface ApiEnvelope<T> {
-  data?: T;
-  error?: { code: string; message: string };
-}
-
-async function callRoute(
-  kind: string,
+async function callRoute<T>(
+  kind: "data" | "validate" | "prompt" | "save",
   extra: Record<string, unknown>,
-): Promise<unknown> {
+  guard: (value: unknown) => value is T,
+): Promise<T> {
   const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/facts`, {
     method: "POST",
     headers: {
@@ -352,12 +319,5 @@ async function callRoute(
     },
     body: JSON.stringify({ kind, ...extra }),
   });
-  const body = (await res.json()) as ApiEnvelope<unknown>;
-  if (body.error !== undefined) {
-    throw new Error(`${body.error.code}: ${body.error.message}`);
-  }
-  if (body.data === undefined) {
-    throw new Error(`Empty response (HTTP ${res.status})`);
-  }
-  return body.data;
+  return readData(res, guard);
 }
