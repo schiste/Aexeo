@@ -1,4 +1,5 @@
 // Run after the plugin build: this exercises the real WASM, not the mock bridge.
+import "./test-strict-json-wasm.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { evaluateContent, evaluateContentCollection, adaptContentItem, projectContentAdapter, projectAdaptedContentAdapter, projectContentInput, projectLinkDestinations } from "../dist/content.js";
