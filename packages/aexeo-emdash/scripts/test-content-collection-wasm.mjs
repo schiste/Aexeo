@@ -401,12 +401,22 @@ const cmsInput = await projectContentInput(cmsDocument);
 assert.equal(cmsInput.metadata.title, undefined);
 assert.deepEqual(cmsInput.metadata_coverage.observed_fields, []);
 const cmsResults = [{ ...results[0], input: cmsInput }];
-assert.equal((await evaluateContent(cmsDocument, "custom", { custom: extensionPreset }, undefined, undefined, cmsResults)).gates[0].status, "failed");
+const checkCmsResults = entries => evaluateContent(cmsDocument, "custom", { custom: extensionPreset }, undefined, undefined, entries);
+assert.equal((await checkCmsResults(cmsResults)).gates[0].status, "failed");
 const cmsObservedAbsent = { ...cmsDocument, observed_metadata_fields: ["description"] };
 assert.equal((await evaluateContent(cmsObservedAbsent, "custom", { custom: extensionPreset }, undefined, undefined, cmsResults)).gates[0].status, "not_checked");
 const oldInput = { ...cmsInput };
 delete oldInput.metadata_coverage;
-assert.equal((await evaluateContent(cmsDocument, "custom", { custom: extensionPreset }, undefined, undefined, [{ ...cmsResults[0], input: oldInput }])).gates[0].status, "not_checked");
+const staleResult = { ...cmsResults[0], input: oldInput };
+const otherResult = { ...staleResult, extension: "other.rule" };
+assert.equal((await checkCmsResults([staleResult])).gates[0].status, "not_checked");
+// The current result still contributes findings when an unrelated result is stale.
+assert.deepEqual(await checkCmsResults([otherResult, ...cmsResults]), await checkCmsResults(cmsResults));
+await assert.rejects(() => checkCmsResults([{ ...otherResult, diagnostics: [{ message: "", line: 1, column: 1 }] }, ...cmsResults]),
+  /invalid extension results: .*diagnostics/);
+for (const duplicate of [cmsResults[0], staleResult]) {
+  await assert.rejects(() => checkCmsResults([...cmsResults, duplicate]), /invalid extension results: .*unique/);
+}
 const observedTitle = await projectContentInput({ ...cmsDocument, observed_metadata_fields: ["title"] });
 assert.equal(observedTitle.metadata.title, "fallback");
 const unavailableTitle = await projectContentInput({ ...cmsDocument, observed_metadata_fields: ["title"], unavailable_metadata_fields: ["title"] });
