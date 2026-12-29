@@ -901,3 +901,7 @@ Reproduced open bodies on a live loopback redirect and a mocked provider failure
 ### Phase C · Local model transport
 
 Scoped the HTTP response separately from its connection. Oversize, read-error and successful response assertions failed before the patch and now pass. Reviewed exceptions, byte cap and original model validation. All 30 semantic adapter tests passed with resource warnings treated as errors, plus Ruff and applicable static checks.
+
+### Phase C · Presence responses
+
+A single deadline covers headers and body for each source request. Discard unused bodies without waiting on a failed or locked remote stream. Reviewed 403, 404, 429 and 503 handling, CDX dependency and sanitized errors. Forty-one tests including delayed headers, stalled bodies, cancellation failure and zero residual timers passed with both typechecks and targeted lint. Header-only deadline finding cleared.
