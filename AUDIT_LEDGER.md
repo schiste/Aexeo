@@ -1047,3 +1047,7 @@ Adopted a 1 MiB single-response budget consistent with the semantic adapter, inc
 ### Phase C · Findings list metadata
 
 Validate documents at the host boundary, then keep route keys or five metadata fields. Discard validated fragments on list paths and count without duplicate arrays. A fixture with 960 KB of private text retained less than 1 KiB in serialized projections. The full host read remains. Reviewed malformed records, legacy documents, finding extensions and detail parity. 90 tests, both typechecks, lint and I/O checks passed.
+
+### Phase C · Stored response fields
+
+Project audit writer fields, review bindings, history events and actor identity explicitly. Three tests initially returned extra private data. All 102 focused cases, typechecks and lint passed after the change. Reviewed legacy identity and actor omissions, report extensions, candidate fields, read-time status and event ordering.

@@ -24,6 +24,33 @@ describe("revision audits", () => {
     expect(ctx.content.get).not.toHaveBeenCalled();
   });
 
+  it("publishes only stored audit fields while retaining optional candidate data and report extensions", async () => {
+    const { ctx } = host();
+    const unexpected = async (): Promise<never> => { throw new Error("unexpected host call"); };
+    const runtime: Parameters<typeof auditCandidate>[0] = {
+      content: { ...ctx.content, list: unexpected, getPublicUrl: unexpected, getTranslations: unexpected },
+      http: { fetch: unexpected },
+      kv: { ...ctx.kv, delete: unexpected, list: unexpected,
+        get: async <T>(key: string) => (await ctx.kv.get(key) ?? null) as T | null },
+    };
+    const identity = { collection: "posts", id: "one", revision: "rev1" };
+    const options = {
+      preset: { name: "article", fragmentFieldsByCollection: { posts: { content: "article" } } },
+      evaluate: async () => ({ ...report, extension: "public" }),
+    };
+    const saved = await auditCandidate(runtime, { ...identity, field: "content", candidate: "proposed" }, options);
+    if (saved.status !== "evaluated") throw new Error("missing audit");
+    const key = "revision-audit:" + saved.audit_id;
+    const record = await ctx.kv.get(key);
+    if (!record || typeof record !== "object") throw new Error("missing record");
+    await ctx.kv.set(key, { ...record, internal_note: "private".repeat(10_000) });
+    expect(await getRevisionAudit(runtime, saved.audit_id)).toStrictEqual(saved);
+    await ctx.kv.set("revision-audit:legacy", identity);
+    expect(await getRevisionAudit(runtime, "legacy")).toStrictEqual({
+      ...identity, revision_status: "published", locale_status: "unknown",
+    });
+  });
+
   it("binds the candidate field before waiting for its digest", async () => {
     const { ctx } = host();
     const request = { collection: "posts", id: "one", revision: "rev1", field: "content", candidate: "proposed" };
