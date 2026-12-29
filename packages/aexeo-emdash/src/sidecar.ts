@@ -1,3 +1,6 @@
+import { isObject, parseJson } from "./json.js";
+import { isFinding } from "./finding-schema.js";
+import { isDocumentAssessment } from "./content-schema.js";
 import type { EmdashDocument, Finding } from "./types.js";
 import { PACKAGE_VERSION } from "./version.js";
 import type { DocumentAssessment } from "./plugin.js";
@@ -115,54 +118,30 @@ export async function evaluateViaSidecar(
   // Older workers return an array. New workers return an envelope with the
   // per-document gate status so an incomplete evaluation cannot look complete.
   try {
-    const value: unknown = JSON.parse(raw);
+    const value = parseJson(raw);
     const needsMetadataCoverage = documents.some((document) => document.observed_metadata_fields !== undefined);
     if (Array.isArray(value)) {
       if (needsMetadataCoverage) return { ok: false, reason: "invalid_response", detail: "sidecar does not advertise metadata coverage support; upgrade the worker" };
-      return { ok: true, findings: value as Finding[] };
+      if (!value.every(isFinding)) return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid findings" };
+      return { ok: true, findings: value };
     }
-    if (!value || typeof value !== "object" || !("findings" in value) || !Array.isArray(value.findings) ||
-        !("assessments" in value) || !value.assessments || typeof value.assessments !== "object" || Array.isArray(value.assessments)) {
-      return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid assessment envelope" };
+    if (!isObject(value) || !Array.isArray(value.findings) || !value.findings.every(isFinding)
+        || !isSidecarAssessments(value.assessments)) {
+      return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid findings or assessments" };
     }
-    if (needsMetadataCoverage && !("capabilities" in value && Array.isArray(value.capabilities) && value.capabilities.includes("observed_metadata_fields_v1"))) {
+    if (needsMetadataCoverage && !(Array.isArray(value.capabilities) && value.capabilities.includes("observed_metadata_fields_v1"))) {
       return { ok: false, reason: "invalid_response", detail: "sidecar does not advertise metadata coverage support; upgrade the worker" };
     }
-    for (const finding of value.findings) {
-      if (finding && typeof finding === "object" && "aexeo_source_location" in finding &&
-          !validCounts(finding.aexeo_source_location, ["block_index", "span_index", "utf16_offset"])) {
-        return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid source location" };
-      }
-    }
-    for (const assessment of Object.values(value.assessments)) {
-      if (assessment && typeof assessment === "object" && "source_mapping" in assessment &&
-          (!validCounts(assessment.source_mapping, ["eligible", "mapped", "unmapped"]) ||
-           assessment.source_mapping.mapped + assessment.source_mapping.unmapped !== assessment.source_mapping.eligible)) {
-        return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid source mapping coverage" };
-      }
-      if (!assessment || typeof assessment !== "object" || !("status" in assessment) || assessment.status !== "evaluated" ||
-          !("preset" in assessment) || typeof assessment.preset !== "string" || !("gates" in assessment) || !Array.isArray(assessment.gates) ||
-          assessment.gates.some((gate: unknown) => !gate || typeof gate !== "object" || !("gate_id" in gate) || typeof gate.gate_id !== "string" ||
-            !("status" in gate) || !["passed", "failed", "not_checked"].includes(String(gate.status)) ||
-            !("blocking" in gate) || typeof gate.blocking !== "boolean" ||
-            !("scope" in gate) || !["document", "collection", "site"].includes(String(gate.scope)) ||
-            !("required_capability" in gate) || typeof gate.required_capability !== "string" ||
-            !("reason" in gate) || (gate.reason !== null && typeof gate.reason !== "string") ||
-            ("measurements" in gate && (gate.measurements === null || typeof gate.measurements !== "object" || Array.isArray(gate.measurements) || Object.values(gate.measurements).some((v) => typeof v !== "number" || !Number.isFinite(v)))))) {
-        return { ok: false, reason: "invalid_response", detail: "sidecar returned invalid gate assessment" };
-      }
-    }
-    return { ok: true, findings: value.findings as Finding[], assessments: value.assessments as Record<string, DocumentAssessment> };
+    return { ok: true, findings: value.findings, assessments: value.assessments };
   } catch {
     return { ok: false, reason: "invalid_response", detail: "The sidecar returned an invalid response." };
   }
 }
 
-function validCounts<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, number> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) && keys.every((key) => {
-    const count = (value as Record<string, unknown>)[key];
-    return typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
-  });
+// A successful worker response can only supply evaluated assessments.
+// Local storage additionally supports errors and unconfigured presets.
+function isSidecarAssessments(value: unknown): value is Record<string, DocumentAssessment> {
+  return isObject(value) && Object.values(value).every(item => isDocumentAssessment(item) && item.status === "evaluated");
 }
 
 function trimTrailingSlash(url: string): string {
