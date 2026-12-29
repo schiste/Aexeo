@@ -197,6 +197,26 @@ raise SystemExit(clef.main())
             fetch.assert_not_called()
             self.assertEqual(cases.read_text(encoding="utf-8"), "[]")
 
+    def test_failed_transport_releases_body_and_preserves_http_error(self):
+        body = io.BytesIO(b"private content")
+        failure = urllib.error.HTTPError(clef.ENDPOINT, 503, "failed", {}, body)
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = failure
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                clef.fetch_review("claim", "source", clef.MODEL, "uncertain", 0.9, "")
+        self.assertIs(raised.exception, failure)
+        self.assertTrue(body.closed)
+
+    def test_checkpoint_error_removes_temp_and_keeps_previous_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / "checkpoint.json"
+            checkpoint.write_bytes(b"[]")
+            with patch("os.fsync", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    clef.write_checkpoint(checkpoint, [{"id": "one"}])
+            self.assertEqual(list(Path(folder).iterdir()), [checkpoint])
+            self.assertEqual(checkpoint.read_bytes(), b"[]")
+
     def test_http_error_reports_status_without_response_body(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "source.txt"
