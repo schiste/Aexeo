@@ -651,3 +651,7 @@ Missing ledger and key behavior is unchanged. Read failures and truncated key or
 ### Phase C · Evaluation fallbacks
 
 Fragment and provider failures retain explicit unchecked outcomes. Dual WASM failures retain both causes and allow retry. Verified a lost cause with fault injection, real WASM retry and 111 focused tests. Reviewed success telemetry, fallback and data privacy. Lint and typechecks passed.
+
+### Phase C · Save diagnostics
+
+Distinguish failed encryption from failed plaintext cleanup after successful encryption. Never splice host error text into a setup message. Route save and coverage logs through the shared observer boundary. Reviewed legacy KV precedence, log binding, failure persistence and both new tests including the mock encrypted envelope.
