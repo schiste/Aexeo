@@ -803,3 +803,9 @@ Content reports now validate count measurements as nonnegative safe integers. Sh
 ### Phase C · Worker parity
 
 Applied shared gate and source guards to present worker metadata, preserving legacy partial records. Three previously failing cases pass. Reviewed v1 and v2 behavior, worker-only imports and source mapping arithmetic. All 38 tests, typechecks and lint passed.
+
+Phase C discovery follow-up for CSV parity at crates/aexeo-core/src/integrations/mod.rs:61–76, publish_hook.rs:68–104 and search_console.rs:25–45. The new one-page integration comparison exposed Unix build paths becoming public-looking routes in standalone CSV and omitted page counts in the hook. Reproduced 12 page findings outside the root row. Use a private site-root-aware projection for publishing and its in-project artifact export. Retain the original stored artifact paths and the detached and crawl artifact handling. Test CSV bytes, changed-route counts and absence of temporary paths.
+
+### Phase C · Incremental baselines
+
+Item and composed baselines now use one compile-time dispatch for source, evidence and link paths. A missing-observation guard precedes both. Reviewed denial result, exit status, ordering and per-collection resource accounting. 39 CLI tests and Clippy passed. Integrated production duplication is 1.519%.
