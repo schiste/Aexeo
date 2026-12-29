@@ -345,3 +345,7 @@ Four negative cases failed against unchecked validation results and stored data.
 ### Phase C · Admin boundary
 
 Added a checked host envelope and typed findings and refresh decoders. Negative fixtures cover malformed counts, records, assessments, summaries and failed HTTP responses with plausible data. Reviewed legacy optional fields, successful extensions and preservation of safe host error messages. Both typechecks, 43 tests, Knip and targeted lint passed.
+
+### Phase C · Admin facts
+
+Malformed validation, save and presence payloads were accepted by the prior helpers. Added strict display guards on top of shared fact validation. Checked successful save confirmation, draft loading and the Rust mismatch fields. Both typechecks, 61 admin and facts tests, targeted lint, Knip, WASM and declaration checks passed.

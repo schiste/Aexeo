@@ -8,7 +8,7 @@ interface FactValidationResult {
   };
 }
 
-function isFactValidationResult(value: unknown): value is FactValidationResult {
+export function isFactValidationResult(value: unknown): value is FactValidationResult {
   if (!isObject(value)) return false;
   const { validation, assessment } = value;
   return isObject(validation) && typeof validation.valid === "boolean"
