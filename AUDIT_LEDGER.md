@@ -1067,3 +1067,7 @@ Project only direct artifact paths with a streaming visitor. Retain at most 64 c
 ### Phase C · WASM extension inputs
 
 All-current extension results move directly into validation. Mixed coverage copies only selected rows before validating the full set and the selection. Reviewed malformed stale diagnostics, cross-coverage duplicates, all-stale input and unchanged error categories. Eight WASM suites, five declaration hashes, five bundle budgets, focused lint, typecheck and formatting passed.
+
+### Phase C · CLI comparison reads
+
+Verify loads the projected baseline, including findings and partial status. Perf diff and baseline use metrics projections. Reviewed late corruption, legacy inputs, guarded baseline promotion and sanitized errors. All 32 CLI runtime integration tests passed including an exit-code test for invalid unused rows. Formatting, quality, I/O and payload checks passed.
