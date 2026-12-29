@@ -1235,3 +1235,7 @@ Invalidate to a fresh loading state, even during another read. Ignore stale comp
 ### Phase C · Manifest dependencies
 
 Before changing a document projection or saving facts, withdraw cached validation. Share the decision only within one serialized write turn and recheck ownership across asynchronous invalidation. Eight regressions reproduced on the old code. All 266 focused cases, typechecks, lint, I/O, concurrency and payload checks passed. A 60-document refresh invalidates once. Reviewed partial writes, route changes, deletion and validator isolation. The host still provides no cross-client atomic compare-and-set.
+
+### Phase C · Save and read back
+
+After saving, reload findings and presence without triggering a probe. Keep the editor mounted across invalidation and readback failure. Three cases reproduced stale panels before the fix. All 22 focused tests passed, including a late result, a rejected save and editing the next draft during readback. Reviewed request ownership and failure visibility. Both typechecks, static checks, five bundle limits, WASM checks and all five public declaration comparisons passed.

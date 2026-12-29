@@ -23,6 +23,7 @@
 // what is publicly observable; the static audit doesn't grade it."
 
 import * as React from "react";
+import { ManifestUpdates } from "./PillarView.js";
 import { useResource } from "./use-resource.js";
 import type { SourceResult, SourceStatus } from "../presence-check.js";
 import { loadPresence } from "./manifest-api.js";
@@ -52,6 +53,11 @@ async function refreshPresence(signal: AbortSignal) {
 }
 
 export function EntityPresence(): React.JSX.Element {
+  const updates = React.useContext(ManifestUpdates);
+  return <PresenceContent key={updates?.revision ?? 0} />;
+}
+
+function PresenceContent(): React.JSX.Element {
   const { state, retry, refresh } = useResource(currentPresence, refreshPresence);
   if (state.status === "failed") {
     return (
