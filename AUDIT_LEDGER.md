@@ -458,3 +458,7 @@ Additional Rust paths for the source dependency gate include link_rules.rs:7 →
 ### Phase C · Worker provider adapter
 
 Replaced six deep imports with a single private workspace contract and isolated the provider transport. Seven gate findings cleared. Verified the same provider URL, 5 s timeout, 2 MiB limit, JSON body, error and cancellation paths. Knip, package typechecks, 37 worker tests and 15 sidecar tests passed. No published export changed.
+
+### Phase C · Findings client
+
+Four fetch calls in two views now use a typed client. Reviewed POST paths, exact empty JSON body, CSRF header, abort and error identity and distinct refresh response. Component timing and toast wording are unchanged. Both compiler checks, declarations, budgets, Knip, lint and 49 focused tests passed.

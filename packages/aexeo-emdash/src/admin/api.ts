@@ -1,4 +1,34 @@
 import { isObject, readJson } from "../json.js";
+import { isFindingsData, isRefreshData } from "./findings-data.js";
+
+type AdminRoute =
+  | "data" | "refresh" | "facts" | "presence"
+  | "audit-revision" | "get-revision-audit"
+  | "set-revision-review" | "get-revision-review" | "get-revision-review-history";
+
+export async function post<T>(
+  route: AdminRoute,
+  input: object,
+  guard: (value: unknown) => value is T,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(`/_emdash/api/plugins/aexeo-emdash/${route}`, {
+    method: "POST",
+    // EmDash requires this CSRF header for every private plugin POST.
+    headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+    body: JSON.stringify(input),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return readData(response, guard);
+}
+
+export function loadFindings(signal?: AbortSignal) {
+  return post("data", {}, isFindingsData, signal);
+}
+
+export function refreshFindings(signal?: AbortSignal) {
+  return post("refresh", {}, isRefreshData, signal);
+}
 
 // The host always wraps route results. Never accept a data field on a failed
 // request, even when a proxy returned an otherwise plausible success payload.

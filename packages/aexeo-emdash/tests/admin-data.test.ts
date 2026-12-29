@@ -1,11 +1,43 @@
-import { describe, expect, it } from "vitest";
-import { readData } from "../src/admin/api.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadFindings, post, readData, refreshFindings } from "../src/admin/api.js";
 import { isFindingsData, isRefreshData } from "../src/admin/findings-data.js";
 
 const payload = {
   routes: [], findings: [], layerBreakdown: [], sitewideFindings: [],
   totals: { routes: 0, findings: 0, errors: 0, warnings: 0, documentsIndexed: 0 },
 };
+
+describe("admin client", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("uses the private host routes and keeps data and refresh envelopes distinct", async () => {
+    const refreshed = { payload, summary: null };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: payload }))
+      .mockResolvedValueOnce(Response.json({ data: refreshed }))
+      .mockResolvedValueOnce(Response.json({ data: payload }));
+    vi.stubGlobal("fetch", request);
+    const { signal } = new AbortController();
+    await expect(loadFindings(signal)).resolves.toEqual(payload);
+    await expect(refreshFindings()).resolves.toEqual(refreshed);
+    const init = {
+      method: "POST", body: "{}",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+    };
+    expect(request).toHaveBeenNthCalledWith(1, "/_emdash/api/plugins/aexeo-emdash/data", { ...init, signal });
+    expect(request).toHaveBeenNthCalledWith(2, "/_emdash/api/plugins/aexeo-emdash/refresh", init);
+    await expect(refreshFindings()).rejects.toThrow("Invalid response data");
+  });
+
+  it("propagates cancellation and host failures without rewriting them", async () => {
+    const aborted = new DOMException("Cancelled", "AbortError");
+    const request = vi.fn<typeof fetch>().mockRejectedValueOnce(aborted)
+      .mockResolvedValueOnce(Response.json({ error: { code: "busy", message: "Retry" } }, { status: 409 }));
+    vi.stubGlobal("fetch", request);
+    await expect(post("data", {}, isFindingsData)).rejects.toBe(aborted);
+    await expect(refreshFindings()).rejects.toThrow("busy: Retry");
+  });
+});
 
 describe("findings responses", () => {
   it("keeps successful legacy payloads and null refresh summaries", async () => {

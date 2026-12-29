@@ -25,8 +25,7 @@
 // plugin and admin and is intentionally additive — fields can be
 // appended in future versions, never renamed or removed.
 
-import { readData } from "./api.js";
-import { isFindingsData, isRefreshData } from "./findings-data.js";
+import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { RevisionReviews } from "./RevisionReviews.js";
 import { useCallback, useEffect, useState } from "react";
@@ -35,9 +34,6 @@ import { describeGate, describeSourceMapping, summarizeGates } from "../assessme
 import type { FindingsPayload, RouteSummary } from "../data-route.js";
 import type { DocumentAssessment } from "../plugin.js";
 import type { FindingSeverity } from "../types.js";
-
-const PLUGIN_ID = "aexeo-emdash";
-const API_BASE = "/_emdash/api";
 
 interface FetchState {
   loading: boolean;
@@ -84,12 +80,7 @@ export function Findings(): React.JSX.Element {
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/data`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: "{}",
-      });
-      const payload = await readData(res, isFindingsData);
+      const payload = await loadFindings();
       setState({ loading: false, error: null, payload });
     } catch (err) {
       setState({
@@ -104,12 +95,7 @@ export function Findings(): React.JSX.Element {
     setRefreshing(true);
     setToast(null);
     try {
-      const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/refresh`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: "{}",
-      });
-      const data = await readData(res, isRefreshData);
+      const data = await refreshFindings();
       setState({ loading: false, error: null, payload: data.payload });
       if (data.summary) {
         const { documentsScanned, routesUpdated, totalFindings, errors } = data.summary;
@@ -340,14 +326,4 @@ function SeverityBadge({ severity }: { severity: FindingSeverity }): React.JSX.E
       {severity}
     </span>
   );
-}
-
-function csrfHeaders(): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    // emdash's apiFetch wrapper sets this on every mutation;
-    // mirroring it here so the plugin's REST endpoints get past the
-    // server's CSRF check the same way emdash's own admin does.
-    "X-EmDash-Request": "1",
-  };
 }
