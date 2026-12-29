@@ -929,3 +929,7 @@ First confirmed the new check at content_revision_loop.rs:114. The process guard
 ### Phase C · Resource regression checks
 
 The repository quality scan flagged unwrap in the Unix evaluator test after the previous batch. Changed the fixture to propagate spawn failures and reran the full-pipe regression successfully. Extended the gate to package scripts, matching AbortController identity and Node removeListener. The synthetic wrong-controller case fails as expected. The clean-install scan passed in 0.66 s along with quality, lint, dependency and diff checks.
+
+### Phase C · Browser and child lifetimes
+
+Guarded acquisition, tracing, listener removal and nested page-context and browser shutdown. The child is owned at spawn, stderr drains into a 64 KiB tail and closing stdin starts bounded session shutdown. Test servers stop and join. A one-shot input pipe worker is cancellable on Linux and macOS. Elsewhere an inherited open pipe can outlive the 100 ms join wait. Existing custom commands can still hold stdout or stderr via descendants. Normal teardown does not cover forced process termination. Tested three failed trace starts, setup and close failures, stderr pressure, unread input, child reaping and reuse. 31 focused cases passed with installed Chromium. After moving mock failure selection to an argument and propagating fixture errors, 30 Playwright tests passed again. Reviewed timing, diagnostics, RAII and session replacement. Clippy, quality and gate checks passed.

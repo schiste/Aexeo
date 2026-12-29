@@ -2204,6 +2204,9 @@ fn materialize_runtime_site(
         }
     }
 
+    // The remaining artifact probes use HTTP only. Release the browser now.
+    drop(fetcher);
+
     // SPEC.md: an unreachable crawl target is exit 2, not a result. An error status
     // or one failed page on a target that does answer stays a `partial` audit.
     if let Some(cause) = robots_no_response.filter(|_| !origin_responded) {
@@ -2861,7 +2864,7 @@ mod tests {
         stream.flush().unwrap();
     }
 
-    struct FixtureServer {
+    pub(super) struct FixtureServer {
         stop: Arc<AtomicBool>,
         thread: Option<thread::JoinHandle<()>>,
     }
@@ -2882,7 +2885,7 @@ mod tests {
         }
     }
 
-    fn spawn_fixture_server<F>(handler: F) -> (String, FixtureServer)
+    pub(super) fn spawn_fixture_server<F>(handler: F) -> (String, FixtureServer)
     where
         F: Fn(TcpStream, String, SocketAddr) + Send + 'static,
     {
