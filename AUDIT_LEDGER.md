@@ -1227,3 +1227,7 @@ An active denied response discards the affected mounted subtree, its drafts and 
 ### Phase C · Review history
 
 Cancel pending history and clear cached submissions before writing. Block fresh reads during the write even after switching away and back. Treat a lost response or unconfirmed result as uncertain, preserve drafts and reset the decision on a different finding or audit. Reviewed request and history versions, unmount behavior and failed submissions. 43 focused cases, both typechecks, lifecycle and concurrency guards, five budgets and public declaration comparisons passed.
+
+### Phase C · Read ownership
+
+Invalidate to a fresh loading state, even during another read. Ignore stale completions in the reducer before effect cleanup and abort superseded work on cleanup. Reviewed repeated invalidation, failure and manual refresh semantics. Both typechecks, 19 focused cases and the lifecycle, concurrency, resource, layer and lint checks passed.

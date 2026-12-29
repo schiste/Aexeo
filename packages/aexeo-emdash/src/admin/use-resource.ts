@@ -8,17 +8,22 @@ type State<T> =
 
 type Result<T> = { data: T; notice: string | null };
 type Action<T> =
+  | { type: "invalidate" }
   | { type: "retry" }
   | { type: "refresh" }
-  | ({ type: "success" } & Result<T>)
-  | { type: "failure"; message: string };
+  | ({ type: "success"; owner?: State<T> } & Result<T>)
+  | { type: "failure"; message: string; owner?: State<T> };
 
 class InvalidStateTransitionError extends Error {
   override name = "InvalidStateTransitionError";
 }
 
 export function transition<T>(state: State<T>, action: Action<T>): State<T> {
+  // A read can settle between invalidation and React running the cleanup.
+  if ("owner" in action && action.owner !== state) return state;
   switch (action.type) {
+    case "invalidate":
+      return { status: "loading" };
     case "retry":
       if (state.status === "loading") return state;
       if (state.status === "failed") return { status: "loading" };
@@ -49,25 +54,26 @@ export function useResource<T>(
   update: (signal: AbortSignal) => Promise<Result<T>>,
 ) {
   const [state, dispatch] = useReducer(transition<T>, { status: "loading" });
-  const status = state.status;
   useEffect(() => {
+    const status = state.status;
     if (status !== "loading" && status !== "refreshing") return;
     const controller = new AbortController();
     const { signal } = controller;
     async function request() {
       try {
         const result = status === "loading" ? { data: await load(signal), notice: null } : await update(signal);
-        if (!signal.aborted) dispatch({ type: "success", ...result });
+        if (!signal.aborted) dispatch({ type: "success", ...result, owner: state });
       } catch (error) {
-        if (!signal.aborted) dispatch({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+        if (!signal.aborted) dispatch({ type: "failure", owner: state, message: error instanceof Error ? error.message : String(error) });
       }
     }
     void request();
     return () => controller.abort();
-  }, [status, load, update]);
+  }, [state, load, update]);
 
   return {
     state,
+    invalidate: () => dispatch({ type: "invalidate" }),
     retry: () => dispatch({ type: "retry" }),
     refresh: () => dispatch({ type: "refresh" }),
   };
