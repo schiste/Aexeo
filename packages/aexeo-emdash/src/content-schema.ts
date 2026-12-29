@@ -1,8 +1,9 @@
 import { isObject } from "./json.js";
-import { isCount, isFinding, isPath, isSourceLocation } from "./finding-schema.js";
+import { isCount, isFinding, isPath } from "./finding-schema.js";
+import { isGateSummary, isIndexedSourceLocation, isSourceMapping } from "./gate-schema.js";
 import type { DocumentAssessment } from "./plugin.js";
 import type { EmdashDocument, PortableTextBlock, PortableTextSpan } from "./types.js";
-import type { ContentAdapterProjection, ContentGateResult, ContentReport, ExtensionInput, LinkDestinationProjection } from "./content.js";
+import type { ContentAdapterProjection, ContentReport, ExtensionInput, LinkDestinationProjection } from "./content.js";
 
 // These constructors only close over their arguments. Mark them pure so
 // the descriptor import can omit decoders used exclusively in the worker.
@@ -26,27 +27,6 @@ function shape<T>(fields: Record<keyof T, Check>) {
   return (v: unknown): v is T => isObject(v) && keys.every(key => checks[key]?.(v[key]));
 }
 
-const capabilities: readonly ContentGateResult["required_capability"][] = [
-  "text", "source_text", "metadata", "headings", "heading_levels", "section_structure", "structured_lists",
-  "classified_paragraphs", "paragraphs", "links", "link_destinations", "link_reachability", "literal_markdown_links",
-  "collection_metadata", "site", "extension", "text_and_evidence",
-];
-
-const isGateSummary = /* @__PURE__ */ schema<Omit<ContentGateResult, "findings">>(() => ({
-  gate_id: string,
-  status: v => v === "passed" || v === "failed" || v === "not_checked",
-  blocking: boolean,
-  scope: v => v === "document" || v === "collection" || v === "site",
-  required_capability: v => capabilities.some(capability => capability === v),
-  reason: nullable(string),
-  measurements: optional(v => isObject(v) && Object.values(v).every(Number.isFinite)),
-}));
-
-function isSourceMapping(v: unknown): v is NonNullable<ContentReport["source_mapping"]> {
-  return isObject(v) && isCount(v.eligible) && isCount(v.mapped) && isCount(v.unmapped)
-    && v.eligible === v.mapped + v.unmapped;
-}
-
 export function isDocumentAssessment(v: unknown): v is DocumentAssessment {
   if (!isObject(v)) return false;
   if (v.status === "error") return string(v.reason) && string(v.detail);
@@ -55,7 +35,7 @@ export function isDocumentAssessment(v: unknown): v is DocumentAssessment {
   return v.status === "evaluated" && string(v.preset)
     && (source === undefined || source === "collection_locale" || source === "locale"
       || source === "collection" || source === "fallback" || source === "none")
-    && Array.isArray(v.gates) && v.gates.every(isGateSummary)
+    && Array.isArray(v.gates) && v.gates.every(gate => isGateSummary(gate))
     && (v.source_mapping === undefined || isSourceMapping(v.source_mapping));
 }
 
@@ -67,7 +47,7 @@ export const isContentReport = /* @__PURE__ */ schema<ContentReport>(() => ({
   summary: optional(shape<NonNullable<ContentReport["summary"]>>({
     passed: isCount, failed: isCount, not_checked: isCount, blocking_failed: isCount, blocking_not_checked: isCount,
   })),
-  source_locations: optional(array(v => isObject(v) && string(v.gate_id) && isCount(v.finding_index) && isSourceLocation(v))),
+  source_locations: optional(array(isIndexedSourceLocation)),
   source_mapping: optional(isSourceMapping),
 }));
 
