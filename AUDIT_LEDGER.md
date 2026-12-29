@@ -474,3 +474,7 @@ Extracted the coverage and unmapped-component guards from stored records. The sa
 ### Phase C · Manifest service
 
 The data and facts routes now share manifest operations through a KV interface. Verified facts and cache keys, save-before-recompute order and missing-manifest handling. Existing catch-to-empty behavior is recorded for #7. Both typechecks, Knip, typed lint and 140 focused tests passed.
+
+### Phase C · Source locations
+
+Shared mapping now takes adapted content directly. Removed the fragment dependency on plugin orchestration. Reviewed UTF-16 boundaries, span and block identity, stale location clearing and missing-source behavior. 121 tests and all compiler and lint checks passed.

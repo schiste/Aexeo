@@ -4,7 +4,7 @@ import type { ContentPresetOptions } from "./content-evaluator.js";
 import type { ContentReport } from "./content.js";
 import { selectFragmentPreset } from "./fragment-selection.js";
 import { fragmentListStructureAttested } from "./list-structure-attestation.js";
-import { withCmsSourceLocation, type StoredDocument } from "./plugin.js";
+import { withCmsSourceLocation } from "./cms-source-location.js";
 import type { EmdashDocument, Finding } from "./types.js";
 
 /** Independent field results, not part of the whole-document assessment. */
@@ -48,12 +48,11 @@ export async function evaluateFragments(
       delete adapted.document.description_source_observed;
       const report = await evaluate(adapted.document, name, preset.sources, field);
       const locations = new Map((report.source_locations ?? []).map((location) => [`${location.gate_id}:${location.finding_index}`, location]));
-      const stored: StoredDocument = { document: adapted.document, meta: adapted.meta };
       const findings = report.gates.flatMap((gate) => gate.findings.map((finding, index) => {
         const location = locations.get(`${gate.gate_id}:${index}`);
         return withCmsSourceLocation({ ...finding, aexeo_origin: "content_preset", ...(location ? { aexeo_source_location: {
           block_index: location.block_index, span_index: location.span_index, utf16_offset: location.utf16_offset,
-        } } : {}) }, stored);
+        } } : {}) }, adapted);
       }));
       assessments.push({ field, preset: name, status: "evaluated", report, findings });
     } catch {
