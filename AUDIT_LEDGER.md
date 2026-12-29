@@ -783,3 +783,7 @@ Jev follow-up at adapters/jev/review.py:35–53,105, evaluate.py:9,35–51,102, 
 ### Phase B · Clone and formatter gates
 
 Pinned jscpd 5.5.0 with a 60-token minimum and a 2% ceiling. Reproduced 136 production clones and 2.106% in 0.94 s. Input covers crate and package sources plus all Python adapters. Removed test-only Rust modules and ignored generated bindings. The detector counted 243 of 252 inputs at its minimum size. The AST check detects both synthetic ad-hoc formatting sites, permits lib/formatters and found no existing ad-hoc Intl or toLocaleDateString calls. Knip, lint, dependency gate and diff review passed.
+
+### Phase C · CLI option policy
+
+Shared exact-match argument groups across crawl, verify, profile, perf and IndexNow. Kept distinct page limits and performance defaults explicit. Captured and compared seven full help outputs byte-for-byte. 98 integration cases passed. Reviewed ordering and value parsers. Production duplication dropped to 1.856% in 0.58 s. Continue addressing semantic differences independently of the threshold.
