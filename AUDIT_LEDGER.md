@@ -837,3 +837,7 @@ Applied the same decision tuple and guard to payload parsing and reviewed all op
 ### Phase C · Manifest shape
 
 Editor, stored state and route acceptance share one shape predicate. Error-level mismatch policy remains specific to the editor. Reviewed parse failures and route responses. 32 focused tests, both typechecks and 586 plugin cases passed.
+
+### Phase C · Visibility rules
+
+Shared body coverage and graph visibility across data route, Block Kit and panel. Checked preset origins when rule IDs collide, failed site evaluation and sitewide findings. 167 targeted tests, full plugin suite and typechecks passed.
