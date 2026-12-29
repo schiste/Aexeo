@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use reqwest::blocking::Client;
 
-use super::{ensure_reports_dir, now_epoch_seconds};
+use super::now_epoch_seconds;
 use crate::error::{UserContext, missing_as_none};
+use crate::file_lock::FileLock;
 use crate::link_graph::redact_url;
-use crate::reporting::reports_dir;
+use crate::reporting::{reports_dir, write_private_file};
 use url::Url;
 
 const KEY_VALIDATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -359,8 +360,11 @@ pub fn plan_indexnow_submission(
 }
 
 pub fn load_indexnow_ledger(root: &Path) -> Result<IndexNowLedger> {
-    let path = indexnow_ledger_path(root);
-    let Some(text) = missing_as_none(fs::read_to_string(&path))
+    read_ledger(&indexnow_ledger_path(root))
+}
+
+fn read_ledger(path: &Path) -> Result<IndexNowLedger> {
+    let Some(text) = missing_as_none(fs::read_to_string(path))
         .user_context("cannot read the IndexNow ledger")?
     else {
         return Ok(IndexNowLedger::default());
@@ -368,11 +372,68 @@ pub fn load_indexnow_ledger(root: &Path) -> Result<IndexNowLedger> {
     serde_json::from_str(&text).user_context("invalid IndexNow ledger")
 }
 
-fn write_indexnow_ledger(root: &Path, ledger: &IndexNowLedger) -> Result<PathBuf> {
-    let path = indexnow_ledger_path(root);
-    ensure_reports_dir(root)?;
-    fs::write(&path, serde_json::to_string_pretty(ledger)?)?;
-    Ok(path)
+/// Keep one stable path across the locked read, external effect and durable
+/// append, even when project configuration changes during a network call.
+struct LockedLedger<'a> {
+    _lock: FileLock,
+    path: &'a Path,
+    ledger: IndexNowLedger,
+}
+
+fn lock_ledger(path: &Path) -> Result<LockedLedger<'_>> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let lock = FileLock::acquire(path).context("cannot lock the IndexNow ledger")?;
+    Ok(LockedLedger {
+        _lock: lock,
+        path,
+        ledger: read_ledger(path)?,
+    })
+}
+
+impl LockedLedger<'_> {
+    fn submit(
+        &mut self,
+        root: &Path,
+        endpoint: &str,
+        site_url: &str,
+        key: &str,
+        urls: &[String],
+    ) -> Result<IndexNowLedgerEntry> {
+        let validation = validate_indexnow(site_url, key, Some(root))?;
+        if !validation.errors.is_empty() {
+            bail!(
+                "IndexNow validation failed: {}",
+                validation.errors.join("; ")
+            );
+        }
+        let attempt = next_attempt_number(&self.ledger, endpoint, site_url, urls)?;
+        let (status_code, response_body, error) =
+            match submit_indexnow(endpoint, site_url, key, urls) {
+                Ok(submission) => (Some(submission.status_code), submission.response_body, None),
+                Err(error) => (None, None, Some(error.to_string())),
+            };
+        let (success, retryable) = AttemptOutcome::from_status(status_code).flags();
+        let entry = IndexNowLedgerEntry {
+            submitted_at: now_epoch_seconds(),
+            attempt,
+            endpoint: endpoint.to_string(),
+            site_url: site_url.to_string(),
+            host: validation.host,
+            key_location: validation.key_location,
+            urls: urls.to_vec(),
+            submitted_urls: urls.len(),
+            status_code,
+            success,
+            retryable,
+            response_body,
+            error,
+        };
+        self.ledger.entries.push(entry.clone());
+        write_private_file(self.path, &serde_json::to_vec_pretty(&self.ledger)?)?;
+        Ok(entry)
+    }
 }
 
 pub fn submit_indexnow_with_ledger(
@@ -382,38 +443,14 @@ pub fn submit_indexnow_with_ledger(
     key: &str,
     urls: &[String],
 ) -> Result<IndexNowLedgerEntry> {
-    let validation = validate_indexnow(site_url, key, Some(root))?;
-    if !validation.errors.is_empty() {
-        bail!(
-            "IndexNow validation failed: {}",
-            validation.errors.join("; ")
-        );
-    }
-    let mut ledger = load_indexnow_ledger(root)?;
-    let attempt = next_attempt_number(&ledger, endpoint, site_url, urls)?;
-    let (status_code, response_body, error) = match submit_indexnow(endpoint, site_url, key, urls) {
-        Ok(submission) => (Some(submission.status_code), submission.response_body, None),
-        Err(error) => (None, None, Some(error.to_string())),
-    };
-    let (success, retryable) = AttemptOutcome::from_status(status_code).flags();
-    let entry = IndexNowLedgerEntry {
-        submitted_at: now_epoch_seconds(),
-        attempt,
-        endpoint: endpoint.to_string(),
-        site_url: site_url.to_string(),
-        host: validation.host,
-        key_location: validation.key_location,
-        urls: urls.to_vec(),
-        submitted_urls: urls.len(),
-        status_code,
-        success,
-        retryable,
-        response_body,
-        error,
-    };
-    ledger.entries.push(entry.clone());
-    let _ = write_indexnow_ledger(root, &ledger)?;
-    Ok(entry)
+    let path = indexnow_ledger_path(root);
+    lock_ledger(&path)?.submit(root, endpoint, site_url, key, urls)
+}
+
+type AttemptId<'a> = (&'a str, &'a str, &'a [String], usize);
+
+fn attempt_id(entry: &IndexNowLedgerEntry) -> AttemptId<'_> {
+    (&entry.endpoint, &entry.site_url, &entry.urls, entry.attempt)
 }
 
 pub fn retry_indexnow_submissions(
@@ -421,22 +458,22 @@ pub fn retry_indexnow_submissions(
     key: &str,
     limit: usize,
 ) -> Result<IndexNowRetryReport> {
-    let ledger = load_indexnow_ledger(root)?;
     let ledger_path = indexnow_ledger_path(root);
-    let pending = pending_retries(&ledger)?;
-    let mut retried = Vec::new();
-    let mut succeeded = 0usize;
-    let mut failed = 0usize;
-    for entry in pending.into_iter().take(limit) {
-        let result =
-            submit_indexnow_with_ledger(root, &entry.endpoint, &entry.site_url, key, &entry.urls)?;
-        if result.success {
-            succeeded += 1;
-        } else {
-            failed += 1;
-        }
-        retried.push(result);
-    }
+    // Observe the actual attempts before joining the queue. A concurrent
+    // retry may finish with another 429. That new attempt belongs to a
+    // future invocation, never to the callers already waiting on this one.
+    let before = read_ledger(&ledger_path)?;
+    let observed = pending_retries(&before)?
+        .into_iter()
+        .map(attempt_id)
+        .collect::<BTreeSet<_>>();
+    let retried = if limit > 0 && !observed.is_empty() {
+        lock_and_retry(root, &ledger_path, key, limit, &observed)?
+    } else {
+        Vec::new()
+    };
+    let succeeded = retried.iter().filter(|entry| entry.success).count();
+    let failed = retried.len() - succeeded;
     Ok(IndexNowRetryReport {
         ledger_path: ledger_path.to_string_lossy().into_owned(),
         attempted: retried.len(),
@@ -445,6 +482,31 @@ pub fn retry_indexnow_submissions(
         entries: retried,
     })
 }
+
+fn lock_and_retry(
+    root: &Path,
+    ledger_path: &Path,
+    key: &str,
+    limit: usize,
+    observed: &BTreeSet<AttemptId<'_>>,
+) -> Result<Vec<IndexNowLedgerEntry>> {
+    let mut retried = Vec::new();
+    let mut locked = lock_ledger(ledger_path)?;
+    let pending = pending_retries(&locked.ledger)?
+        .into_iter()
+        .filter(|entry| observed.contains(&attempt_id(entry)))
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>();
+    for entry in pending {
+        retried.push(locked.submit(root, &entry.endpoint, &entry.site_url, key, &entry.urls)?);
+    }
+
+    Ok(retried)
+}
+
+#[cfg(test)]
+mod concurrency;
 
 #[cfg(test)]
 mod tests {
@@ -651,7 +713,10 @@ mod tests {
                 recorded_attempt(&[urls[1], urls[0], urls[1]], 1, 202),
             ],
         };
-        write_indexnow_ledger(root.path(), &ledger).unwrap();
+        write(
+            &indexnow_ledger_path(root.path()),
+            &serde_json::to_string_pretty(&ledger).unwrap(),
+        );
         let retry = retry_indexnow_submissions(root.path(), "key", 10).unwrap();
         assert_eq!(retry.attempted, 0);
         assert_eq!(load_indexnow_ledger(root.path()).unwrap(), ledger);
@@ -669,7 +734,10 @@ mod tests {
                 contradictory,
             ],
         };
-        write_indexnow_ledger(root.path(), &ledger).unwrap();
+        write(
+            &indexnow_ledger_path(root.path()),
+            &serde_json::to_string_pretty(&ledger).unwrap(),
+        );
         let error = retry_indexnow_submissions(root.path(), "key", 1).unwrap_err();
         assert!(error.is::<attempt::InvalidStateTransitionError>());
         assert_eq!(load_indexnow_ledger(root.path()).unwrap(), ledger);
