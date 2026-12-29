@@ -869,3 +869,27 @@ Use the root resolved for the actual audit and a single projection for both CSV 
 ### Phase D · Verification and review
 
 Enabled the pinned duplication gate in CI. Production duplication went from 1,807 of 85,795 lines (2.106%) to 1,297 of 85,440 (1.518%) in 1.25 s. A clean offline install measured 1.55 s. Reviewed residual matches including independently distributed strict readers, serialized variants, literal tag sets and the two CSV writers covered by parity tests. The percentage measures similar code. The parity tests check behavior. Passed 2,024 Rust tests, 586 plugin tests, 38 Worker tests, 52 Jev tests, three typechecks, both Clippy passes, WASM checks, five bundle budgets, public API probe, byte-identical declaration comparisons, release tests, graph and cycle checks, Gitleaks, cargo audit, cargo deny, docs, config and quality. Reviewed credential handling, validation order, lock scope, error paths and contract preservation. GitHub jobs can still be queued after local validation.
+
+## Wave 4 · Audit #2 · Resource cleanup
+
+### Phase A · Discovery at 50ec969
+
+Each row covers one module. E and W refer to the EmDash and Worker package roots.
+
+| Location | Defect and risk | Proposed change |
+| --- | --- | --- |
+| crates/aexeo-core/src/runtime/playwright.rs:207–238,291–336,396–424 | Three rejected trace starts left three console and three response listeners on a reused page. Initialization and context close failures bypass browser cleanup. | Guard startup and per-request listeners, unwind each resource even on a failing close and exercise the embedded runners with a mock browser. |
+| Same runtime file:647–671,718,750–770,910–928,1313–1339 and runtime.rs:1928,2205 | A failed initial write precedes session ownership. Undrained stderr can block stdout and shutdown writes can block before the deadline. The one-shot writer and a test server detach. The browser lives into HTTP postprocessing. | Own the child at spawn, drain bounded diagnostics, use EOF and timed shutdown, reap children and scope test listeners. Review writer ownership and close the fetcher after its last use. |
+| crates/aexeo-cli/src/commands/content_revision_loop.rs:103–131 | Oversized or failed reads join the writer before stopping the child. A full input pipe can then hold the reader indefinitely. | Kill and reap on read failure before joining input. Guard setup and wait errors. |
+| E/src/presence-check.ts:137–139,183–184,229–234,273–275,321–346,387–404 | Timeout ends at headers. A stalled body outlives the five-second budget. Early errors leave streams open. | Keep the timer through consumption and discard unused bodies without replacing the original result. |
+| E/src/admin/api.ts:40, sidecar.ts:90–103, wasm-init.ts:94–95 | Early server and streaming-compiler failures leave bodies unread. The sidecar host may be text-only. | Cancel only available, unused streams. Test rejected cancellation while retaining redaction, original error and host contract. |
+| W/src/content-gate-provider.ts:12–34 and worker.ts:88–110 | Reader locks survive completed reads and failures. Rejected cancellation can replace the size limit result. Early provider failures retained unread bodies in a stream probe. | Release in finally, discard unused provider bodies, isolate cancellation errors. Keep auth before body reads. |
+| W/test/worker.test.mjs:10–17,37–40,58–63,126,229,247,375 | A rejected readiness promise skips disposal. Some status assertions discard response branches. | Guard startup and teardown and consume responses once. |
+| adapters/jev/review.py:65, clef.py:33,80–90 | HTTPError owns an open body even though the successful response uses a context manager. A failed descriptor handoff can leave the temporary file open. | Close errors before rethrow and use a managed temporary file with atomic replacement. |
+| adapters/semantic/ollama_review.py:177–194 | Connection close alone can leave a partly read detached response alive on oversized bodies and errors. | Close the response separately and test read failure and limits. |
+
+Excluded managed WASM singletons, JSX handlers, request slots with abort and stale-delivery guards, Rust RAII files and joined presence threads, context-managed Python files, host-owned inbound connection lifetimes and automatic timeout signals. No app-owned Redis, database or live socket subscription pools found. Avoid process-wide signal handlers inside the reusable Rust library. The release benchmark baseline passed 26 budgets and the local installation smoke test.
+
+### Phase B · Resource gates
+
+The AST scan rejected both live reader leaks in 0.28 s and synthetic raw pipes, mismatched listener capture and identity, missing observer, interval, socket and Blob cleanup. Python checks found three unmanaged HTTP error or response paths, two unguarded page listeners and the header-only deadline in 0.06 s. An omitted hook dependency failed a synthetic lint at the expected line. Existing Oxlint plugins remain enabled. The React plugin also flagged a synchronous error reset at E/src/admin/Facts.tsx:62,78 when mounting a request. Separate manual retries from automatic loading. Reviewed scopes and ran Knip, lint and diff checks.

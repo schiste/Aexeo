@@ -1,8 +1,10 @@
 {
+  "plugins": ["unicorn", "typescript", "oxc", "react"],
   "overrides": [
     {
       "files": ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx"],
       "rules": {
+        "react/exhaustive-deps": "error",
         "typescript/no-explicit-any": "error",
         "typescript/no-non-null-assertion": "error",
         "typescript/ban-ts-comment": "error",
