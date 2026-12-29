@@ -6,13 +6,16 @@ import json
 import math
 import re
 import sys
+import threading
 import time
 import unicodedata
 from collections import Counter
+from contextlib import ExitStack
 
 EXTENSION = "syntax.similarity"
 MAX_TEXT = 200_000
 MAX_SENTENCES = 1_000
+MAX_SENTENCE_TOKENS = 100
 MAX_JSON_BYTES = 32 * 1024 * 1024
 MAX_PARAMETERS_BYTES = 16 * 1024
 MAX_BATCH = 16
@@ -59,7 +62,7 @@ def parameters(raw):
         opening_tokens = int(raw.get("opening_tokens", "1")) if mode == "opening_pos" else None
     except ValueError as exc:
         raise ValueError("invalid numeric parameters") from exc
-    if (threshold is not None and (not math.isfinite(threshold) or not 0 <= threshold <= 1)) or not (1 if mode in {"coordinated_nouns", "colon_pos_pattern"} else 2) <= minimum <= MAX_SENTENCES or not 1 <= max_tokens <= 100:
+    if (threshold is not None and (not math.isfinite(threshold) or not 0 <= threshold <= 1)) or not (1 if mode in {"coordinated_nouns", "colon_pos_pattern"} else 2) <= minimum <= MAX_SENTENCES or not 1 <= max_tokens <= MAX_SENTENCE_TOKENS:
         raise ValueError("numeric parameters are out of range")
     if opening_tokens is not None and not 1 <= opening_tokens <= min(8, max_tokens):
         raise ValueError("opening token count is out of range")
@@ -151,11 +154,11 @@ def distance(first, second):
     Deletes/inserts an entire subtree; ordered child alignments use dynamic
     programming. This is not general node-promoting tree edit distance.
     """
-    @functools.lru_cache(maxsize=None)
+    @functools.lru_cache(maxsize=2 * MAX_SENTENCE_TOKENS)
     def size(tree):
         return 1 + sum(size(child) for child in tree[1])
 
-    @functools.lru_cache(maxsize=None)
+    @functools.lru_cache(maxsize=MAX_SENTENCE_TOKENS ** 2)
     def compare(left, right):
         a, b = left[1], right[1]
         row = [0]
@@ -168,7 +171,12 @@ def distance(first, second):
             row = next_row
         return (left[0] != right[0]) + row[-1]
 
-    return compare(first, second) / (size(first) + size(second))
+    try:
+        return compare(first, second) / (size(first) + size(second))
+    finally:
+        # Recursive wrappers form reference cycles. Release their keys now.
+        compare.cache_clear()
+        size.cache_clear()
 
 
 def sentence_bounds(text, sentence):
@@ -428,16 +436,25 @@ def evaluate_batch(data, configs, spacy, cache=None):
     """Return individually available observations, reusing at most one model."""
     results = []
     cache = cache if cache is not None else ModelCache()
-    try:
+    with ExitStack() as batch:
+        active = None
         for config in configs:
             try:
-                model = cache.get(config["model"], spacy)
+                if active != config["model"]:
+                    # Close the previous zone before switching models. The
+                    # parsed Doc must be released before its allocator exits.
+                    batch.close()
+                    active = None
+                    model = cache.get(config["model"], spacy)
+                    zone = getattr(model.model, "memory_zone", None)
+                    if zone is not None:
+                        batch.enter_context(zone())
+                    batch.callback(cache.clear_document)
+                    active = config["model"]
                 results.extend(evaluate(data, config, model))
             except Exception as exc:  # Do not expose private input in diagnostics.
                 print(f"syntax gate not checked: {type(exc).__name__}", file=sys.stderr)
-        return results
-    finally:
-        cache.clear_document()
+    return results
 
 
 def strict_json(data):
@@ -497,6 +514,7 @@ class SyntaxReviewSession:
 
     def __init__(self, load_spacy=None, *, telemetry=False):
         self._load_spacy = load_spacy if load_spacy is not None else import_spacy
+        self._lock = threading.RLock()
         self._cache = ModelCache()
         self._spacy = None
         self._requests = 0
@@ -507,10 +525,16 @@ class SyntaxReviewSession:
     @property
     def telemetry(self):
         """Return opt-in aggregate counts and time, with no content or paths."""
-        return dict(self._telemetry) if self._telemetry is not None else None
+        with self._lock:
+            return dict(self._telemetry) if self._telemetry is not None else None
 
     def observe(self, input_data, raw_parameters, *, text_complete):
         """Evaluate a detached snapshot; no source is modified or transmitted."""
+        # A session owns one model slot and exactly one active document.
+        with self._lock:
+            return self._observe_locked(input_data, raw_parameters, text_complete=text_complete)
+
+    def _observe_locked(self, input_data, raw_parameters, *, text_complete):
         started = time.perf_counter() if self._telemetry is not None else None
         result = self._observe(input_data, raw_parameters, text_complete=text_complete)
         if self._telemetry is not None:

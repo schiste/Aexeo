@@ -1207,3 +1207,7 @@ A controlled resolver reproduced reuse of a public verdict after a changed answe
 ### Phase C · Document evidence
 
 Withhold stale results before changing a route owner or snapshot. Remove old fragment results even for identical page projections. Only keep observable same-owner graph evidence until refresh. Recheck ownership and result identity after invalidation. Reviewed cross-client replacement, collisions and error propagation. Six tests reproduced stale evidence before the fix. 162 focused tests, both typechecks, lint and concurrency, payload and I/O checks passed.
+
+### Phase C · Local syntax session
+
+Ten synchronized callers reproduced repeated model loading. Serialize one session, keep results detached and release the parsed document before leaving each supported spaCy memory zone. Bound recursive memoization by the existing token limit and clear its keys deterministically. Verified one cold load, ten distinct results, no retained document, retry after a failed parse, and all 44 syntax cases including the pinned real English model. Reviewed CLI compatibility and exception cleanup. Ruff and docs checks passed.
