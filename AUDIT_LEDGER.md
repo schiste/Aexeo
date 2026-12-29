@@ -498,3 +498,7 @@ Reporting now re-exports the existing log limit from an internal config module. 
 ### Phase C · Quality registry
 
 Moved the rule table into a private registry module. Reviewed the exact IDs, descriptions and sequence. Both quality exports are unchanged and docs no longer depends on the quality runner. Verified core tests and the generated reference check.
+
+### Phase C · List input
+
+Moved the list observation below the Markdown and HTML adapters. A private content input module preserves the single existing public Markdown type path. Reviewed field names, derives and public function arguments. Core tests and formatting passed. The direct Markdown cycle is clear.

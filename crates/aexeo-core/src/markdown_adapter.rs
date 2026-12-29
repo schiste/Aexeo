@@ -1,4 +1,5 @@
 //! CommonMark adapter. Locations in reports refer to the extracted text.
+pub use crate::content_gate::list::StructuredList;
 use crate::content_gate::{ContentContext, ContentInput, ContentParagraph, collapse_whitespace};
 use crate::text_index::LineIndex;
 use anyhow::{Result, anyhow, bail};
@@ -520,17 +521,6 @@ fn link_destinations_from_root(
     }
     let mut links = Vec::new();
     collect_links(root, definitions, &mut links, source).map(|_| links)
-}
-
-/// An observed structural list. `item_count` counts direct items only;
-/// nested lists are separate observations. Positions are one-based source
-/// coordinates, not offsets into the projected plain text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StructuredList {
-    pub item_count: usize,
-    pub depth: usize,
-    pub line: usize,
-    pub column: usize,
 }
 
 /// Observe Markdown list structure without treating unobserved HTML as empty.
