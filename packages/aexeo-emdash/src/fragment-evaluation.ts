@@ -1,4 +1,5 @@
 import { isObject } from "./json.js";
+import { projectPresetFindings } from "./gate-projection.js";
 import { adaptContentItem, type CustomBlockMappings, type EmdashContentItem } from "./adapter.js";
 import type { ContentPresetOptions } from "./content-evaluator.js";
 import type { ContentReport } from "./content.js";
@@ -47,13 +48,7 @@ export async function evaluateFragments(
       adapted.document.observed_metadata_fields = [];
       delete adapted.document.description_source_observed;
       const report = await evaluate(adapted.document, name, preset.sources, field);
-      const locations = new Map((report.source_locations ?? []).map((location) => [`${location.gate_id}:${location.finding_index}`, location]));
-      const findings = report.gates.flatMap((gate) => gate.findings.map((finding, index) => {
-        const location = locations.get(`${gate.gate_id}:${index}`);
-        return withCmsSourceLocation({ ...finding, aexeo_origin: "content_preset", ...(location ? { aexeo_source_location: {
-          block_index: location.block_index, span_index: location.span_index, utf16_offset: location.utf16_offset,
-        } } : {}) }, adapted);
-      }));
+      const findings = projectPresetFindings(report).map(finding => withCmsSourceLocation(finding, adapted));
       assessments.push({ field, preset: name, status: "evaluated", report, findings });
     } catch {
       // Preserve the main document result; exception details may contain content.

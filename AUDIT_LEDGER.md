@@ -841,3 +841,7 @@ Editor, stored state and route acceptance share one shape predicate. Error-level
 ### Phase C · Visibility rules
 
 Shared body coverage and graph visibility across data route, Block Kit and panel. Checked preset origins when rule IDs collide, failed site evaluation and sitewide findings. 167 targeted tests, full plugin suite and typechecks passed.
+
+### Phase C · Preset projections
+
+Gate summaries share an explicit field allow-list. Full and fragment evaluation use the same gate-indexed finding coordinates and unchecked reason policy. Reviewed provider details, location indexing and error propagation. 57 focused tests including multi-gate coordinates and all three typechecks passed.

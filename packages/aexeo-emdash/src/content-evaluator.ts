@@ -1,4 +1,5 @@
 import { isObject } from "./json.js";
+import { explainUnchecked, gateSummary, projectPresetFindings } from "./gate-projection.js";
 import { collectionListStructureAttested } from "./list-structure-attestation.js";
 import { emptyPresetSelectionCounts, selectContentPreset, type PresetSelectionCounts } from "./preset-selection.js";
 import { emitTelemetry } from "./telemetry.js";
@@ -224,25 +225,20 @@ export function withContentPreset(
           }
         }
         if (linkUnavailableReason) {
-          const reason = linkUnavailableReason;
-          report = { ...report, gates: report.gates.map((gate) => gate.required_capability === "link_reachability" && gate.status === "not_checked"
-            ? { ...gate, reason } : gate) };
+          report = { ...report, gates: explainUnchecked(report.gates, "link_reachability", linkUnavailableReason) };
         }
         if (evidenceFailure) {
-          report = { ...report, gates: report.gates.map((gate) => gate.required_capability === "text_and_evidence" && gate.status === "not_checked"
-            ? { ...gate, reason: "evidence source provider failed" } : gate) };
+          report = { ...report, gates: explainUnchecked(report.gates, "text_and_evidence", "evidence source provider failed") };
         }
         if (externalFailure) {
-          report = { ...report, gates: report.gates.map((gate) => gate.required_capability === "extension" && gate.status === "not_checked"
-            ? { ...gate, reason: "external gate provider failed" } : gate) };
+          report = { ...report, gates: explainUnchecked(report.gates, "extension", "external gate provider failed") };
         }
         assessments[document.route] = {
           status: "evaluated",
           preset: name,
           selection_source: selected.source,
           ...(report.source_mapping === undefined ? {} : { source_mapping: report.source_mapping }),
-          gates: report.gates.map(({ gate_id, status, blocking, scope, required_capability, reason, measurements }) =>
-            ({ gate_id, status, blocking, scope, required_capability, reason, ...(measurements === undefined ? {} : { measurements }) })),
+          gates: report.gates.map(gateSummary),
         };
         if (preset.autoAuditFragments === true && collection !== undefined) {
           const evaluateFragment = async (fragment: EmdashDocument, fragmentPreset: string, sources?: Record<string, string>, field?: string) => {
@@ -269,19 +265,11 @@ export function withContentPreset(
             } finally {
               if (onLinkProviderTelemetry) emitTelemetry(onLinkProviderTelemetry, { duration_ms: performance.now() - started, status });
             }
-            return { ...fragmentReport, gates: fragmentReport.gates.map((gate) =>
-              gate.required_capability === "link_reachability" && gate.status === "not_checked" ? { ...gate, reason } : gate) };
+            return { ...fragmentReport, gates: explainUnchecked(fragmentReport.gates, "link_reachability", reason) };
           };
           fragments[document.route] = await evaluateFragments(document, collection, sourceSnapshots?.[index], preset, evaluateFragment, fragmentBlockMappings);
         }
-        const locations = new Map((report.source_locations ?? []).map((location) => [
-          `${location.gate_id}:${location.finding_index}`, location,
-        ]));
-        for (const gate of report.gates) findings.push(...gate.findings.map((finding, index) => {
-          const location = locations.get(`${gate.gate_id}:${index}`);
-          return { ...finding, aexeo_origin: "content_preset" as const,
-            ...(location === undefined ? {} : { aexeo_source_location: { block_index: location.block_index, span_index: location.span_index, utf16_offset: location.utf16_offset } }) };
-        }));
+        for (const finding of projectPresetFindings(report)) findings.push(finding);
       }
       selectionStatus = "success";
       return { ok: true, findings, assessments, ...(preset.autoAuditFragments === true ? { fragments } : {}) };

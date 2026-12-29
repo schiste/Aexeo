@@ -32,6 +32,17 @@ describe("configured content preset", () => {
     const unlocated = await withContentPreset(base, { name: "custom" }, async () => report)([doc]);
     expect(unlocated.ok && unlocated.findings[0]).not.toHaveProperty("aexeo_source_location");
   });
+  it("keeps evaluator details out of gates and projected coordinates", async () => {
+    const gate = report.gates[0];
+    if (!gate) throw new Error("expected heading gate");
+    const location = { gate_id: "second", finding_index: 0, block_index: 2, span_index: 1, utf16_offset: 3, source_text: "private" };
+    const extended = { ...report, gates: [gate, { ...gate, gate_id: "second", debug: "private" }], source_locations: [location] };
+    const result = await withContentPreset(base, { name: "custom" }, async () => extended)([doc]);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.findings[0]).not.toHaveProperty("aexeo_source_location");
+    expect(result.findings[1]?.aexeo_source_location).toEqual({ block_index: 2, span_index: 1, utf16_offset: 3 });
+    expect(JSON.stringify(result.assessments)).not.toContain("private");
+  });
   it("reports unavailable gates as incomplete", async () => {
     const incomplete: ContentReport = { ...report, gates: [{ ...report.gates[0]!, status: "not_checked", findings: [], reason: "site unavailable" }] };
     const result = await withContentPreset(base, { name: "custom" }, async () => incomplete)([doc]);
