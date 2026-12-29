@@ -1,3 +1,5 @@
+mod projection;
+
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -18,9 +20,32 @@ pub struct DiffResult {
 }
 
 pub fn load_audit_artifact(path: &Path) -> Result<AuditArtifact> {
+    load_with(path, |text| serde_json::from_str(text))
+}
+
+/// Internal CLI comparison input. Use the full loader for graph binding or replay.
+#[doc(hidden)]
+pub fn load_comparison(path: &Path) -> Result<AuditArtifact> {
+    load_with(path, projection::decode::<true>)
+}
+
+/// Retain summary metrics without page bodies or individual findings.
+#[doc(hidden)]
+pub fn load_metrics(path: &Path) -> Result<AuditArtifact> {
+    let mut metrics = load_with(path, projection::decode::<false>)?;
+    // Legacy arrays need all findings to compute the summary first.
+    metrics.findings = Vec::new();
+    Ok(metrics)
+}
+
+fn load_with(
+    path: &Path,
+    decode: impl FnOnce(&str) -> serde_json::Result<AuditArtifact>,
+) -> Result<AuditArtifact> {
+    // Read one UTF-8 snapshot so legacy fallback cannot race a replaced file.
     let text = fs::read_to_string(path)
         .user_context(format!("cannot read audit artifact {}", path.display()))?;
-    if let Ok(artifact) = serde_json::from_str::<AuditArtifact>(&text) {
+    if let Ok(artifact) = decode(&text) {
         return Ok(artifact);
     }
     let findings = serde_json::from_str::<Vec<Finding>>(&text)
@@ -50,7 +75,7 @@ pub fn load_site_from_audit_artifact(path: &Path) -> Result<(AuditArtifact, Site
 }
 
 pub fn load_findings_from_audit(path: &Path) -> Result<Vec<Finding>> {
-    Ok(load_audit_artifact(path)?.findings)
+    Ok(load_comparison(path)?.findings)
 }
 
 pub fn write_baseline_file(findings: &[Finding], path: &Path) -> Result<()> {
@@ -674,6 +699,56 @@ mod tests {
         let artifact = load_audit_artifact(&path).unwrap();
         assert_eq!(artifact.status, AuditStatus::Complete);
         assert_eq!(artifact.findings.len(), 1);
+        assert_eq!(super::load_comparison(&path).unwrap(), artifact);
+        let metrics = super::load_metrics(&path).unwrap();
+        assert!(metrics.findings.is_empty());
+        assert_eq!(metrics.summary, artifact.summary);
+    }
+
+    #[test]
+    fn projections_retain_summary_and_validate_omitted_rows() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("crawl.json");
+        let mut saved = super::build_audit_artifact(
+            "crawl",
+            &[finding("SEO001", "/page")],
+            AuditStatus::Partial,
+            None,
+            None,
+        );
+        saved.site = Some(AuditSiteSnapshot {
+            pages: vec![
+                AuditPageSnapshot {
+                    raw_html: "x".repeat(131_072),
+                    ..Default::default()
+                };
+                8
+            ],
+            ..Default::default()
+        });
+        std::fs::write(&path, serde_json::to_vec(&saved)?)?;
+        let comparison = super::load_comparison(&path)?;
+        let metrics = super::load_metrics(&path)?;
+        assert_eq!(super::load_findings_from_audit(&path)?, saved.findings);
+        assert_eq!(load_audit_artifact(&path)?, saved);
+        saved.site = None;
+        assert_eq!(comparison, saved);
+        saved.findings.clear();
+        assert_eq!(metrics, saved);
+        assert!(serde_json::to_vec(&metrics)?.len() < 1024);
+        for invalid in [
+            r#"{"command":"crawl","site":{"root":".","deployment_model":"static","pages":[{"path":"p","relative_path":"p","route":"p"},{"raw_html":false}]}}"#,
+            r#"{"command":"crawl","site":{"root":"x"}}"#,
+            r#"{"command":"crawl","findings":[null]}"#,
+            r#"{"command":"crawl","site":null} garbage"#,
+            r#"{"command":"crawl","findings":[],"findings":[]}"#,
+        ] {
+            std::fs::write(&path, invalid)?;
+            assert!(load_audit_artifact(&path).is_err());
+            assert!(super::load_comparison(&path).is_err());
+            assert!(super::load_metrics(&path).is_err());
+        }
+        Ok(())
     }
 
     #[test]

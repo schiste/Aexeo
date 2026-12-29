@@ -12,7 +12,7 @@ use crate::adapter::resolve_static_site_root;
 use crate::config::load_config;
 use crate::reporting::{is_reports_dir, rule_group_name};
 use crate::site::capture_route_for_relative_path;
-use crate::verification::load_audit_artifact;
+use crate::verification::load_comparison;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchConsoleExportRow {
@@ -30,7 +30,7 @@ pub fn export_search_console_rows(
     audit_path: &Path,
     site_url: Option<&str>,
 ) -> Result<Vec<SearchConsoleExportRow>> {
-    let artifact = load_audit_artifact(audit_path)?;
+    let artifact = load_comparison(audit_path)?;
     let site_root = publish_site_root(audit_path, &artifact.command);
     // A changed adapter or source_dir may point at a different output tree.
     // Refuse to publish a stale local prefix as a URL or drop those findings.
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(rows[0].errors, 1);
 
         // A second publication can replace latest after this run wrote it.
-        let first = load_audit_artifact(&audit_path).unwrap();
+        let first = load_comparison(&audit_path).unwrap();
         let other = fs::read_to_string(&audit_path)
             .unwrap()
             .replace("about", "contact");
