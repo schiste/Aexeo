@@ -1211,3 +1211,7 @@ Withhold stale results before changing a route owner or snapshot. Remove old fra
 ### Phase C · Local syntax session
 
 Ten synchronized callers reproduced repeated model loading. Serialize one session, keep results detached and release the parsed document before leaving each supported spaCy memory zone. Bound recursive memoization by the existing token limit and clear its keys deterministically. Verified one cold load, ten distinct results, no retained document, retry after a failed parse, and all 44 syntax cases including the pinned real English model. Reviewed CLI compatibility and exception cleanup. Ruff and docs checks passed.
+
+### Phase C · Snapshot-safe cleanup
+
+Immediately recheck stored ownership before clearing a listed document. After deletion, verify orphan status and the observed collision marker before clearing findings. Recheck a move destination after awaited cleanup. Seven cases reproduced loss before the fix. 151 focused tests including 16 new cases, typechecks and lint passed. Reviewed independent-client replacement, delete failures and collision ownership. Separate get and delete remain non-atomic in the host API.

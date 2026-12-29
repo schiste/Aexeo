@@ -499,7 +499,7 @@ export async function handleAfterDelete(
   return withKvWrite(ctx.kv, async () => {
     for (const { key, value } of await listOwnedDocuments(ctx.kv, collection, id)) {
       // oxlint-disable-next-line no-await-in-loop -- Finish each guarded deletion before mutating another record for this identity.
-      await deleteOwnedDocumentLocked(ctx.kv, key, value.document.route);
+      await deleteOwnedDocumentLocked(ctx.kv, key, value);
     }
   });
 }
@@ -1305,12 +1305,8 @@ export async function evaluateAndPersistAll(
       // the start and every known owner collection was fully scanned.
       for (const [route, previous] of collisionsAtStart) {
         if (route === "*" || documentRoutes.has(route) || !coversOwners(previous, scannedCollections)) continue;
-        // oxlint-disable-next-line no-await-in-loop -- Recheck that this route is still orphaned after all earlier deletions.
-        if (await readStoredDocument(kv, route) !== null) continue;
-        // oxlint-disable-next-line no-await-in-loop -- Only an orphan can be cleared, and a new conflict must survive.
-        const current = await readRouteCollision(kv, route);
-        // oxlint-disable-next-line no-await-in-loop -- Delete only the marker just checked before advancing to another orphan.
-        if (current?.snapshot === previous.snapshot) await kv.delete(findingsKey(route));
+        // oxlint-disable-next-line no-await-in-loop -- Check and delete only a still-orphaned marker before advancing.
+        await deleteOrphanedFindingsLocked(kv, route, previous);
       }
     }
     return summary;
@@ -1408,10 +1404,18 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
     const owners = existing ? [existing.meta.collection, stored.meta.collection] : [stored.meta.collection];
     return { status: "collision", existing, owners };
   }
+  let moved = false;
   for (const { key, value: previous } of sameEntry) {
     if (previous.document.route === route) continue;
     // oxlint-disable-next-line no-await-in-loop -- Finish each guarded removal of the old identity before claiming its new route.
-    await deleteOwnedDocumentLocked(ctx.kv, key, previous.document.route);
+    if (!await deleteOwnedDocumentLocked(ctx.kv, key, previous)) return { status: "changed" };
+    moved = true;
+  }
+  if (moved) {
+    // Cleanup can yield to another client claiming the destination.
+    const [current, result] = await Promise.all([readStoredDocument(ctx.kv, route), ctx.kv.get(findingsKey(route))]);
+    if ((existing === null ? current !== null : !sameStoredDocument(existing, current)) ||
+        JSON.stringify(result) !== JSON.stringify(cached)) return { status: "changed" };
   }
   return await replaceDocumentLocked(ctx.kv, existing, stored, cached) ? { status: "saved" } : { status: "changed" };
 }
@@ -1443,10 +1447,25 @@ async function readRouteCollision(kv: KvNamespace, route: string): Promise<Route
   return parseRouteCollision(await kv.get<unknown>(findingsKey(route)));
 }
 
-async function deleteOwnedDocumentLocked(kv: KvNamespace, key: string, route: string): Promise<void> {
-  await kv.delete(key);
-  // Other owners may still rely on a collision marker after this deletion.
-  if (!(await readRouteCollision(kv, route))) await kv.delete(findingsKey(route));
+async function deleteOwnedDocumentLocked(
+  kv: KvNamespace, key: string, expected: StoredDocument, coveredCollision?: RouteCollision,
+): Promise<boolean> {
+  const route = expected.document.route;
+  // A prefix listing can go stale during cleanup of an earlier route.
+  if (key !== documentKey(route) || !sameStoredDocument(expected, await readStoredDocument(kv, route))) return false;
+  if (!await kv.delete(key)) return false;
+  return deleteOrphanedFindingsLocked(kv, route, coveredCollision);
+}
+
+async function deleteOrphanedFindingsLocked(
+  kv: KvNamespace, route: string, coveredCollision?: RouteCollision,
+): Promise<boolean> {
+  const marker = await readRouteCollision(kv, route);
+  // Even an unrecognized replacement must retain its findings. Only a
+  // covering refresh can authorize removal of an observed collision.
+  if (await kv.get(documentKey(route)) != null) return false;
+  if (marker?.snapshot === coveredCollision?.snapshot) await kv.delete(findingsKey(route));
+  return true;
 }
 
 function recordRouteCollisions(ctx: SandboxCtx, routes: number, operation: "save" | "refresh"): void {
@@ -1495,10 +1514,8 @@ async function removeStaleDocumentsLocked(
     const collision = await readRouteCollision(ctx.kv, stored.document.route);
     if (collision?.snapshot !== initialCollisions.get(stored.document.route)?.snapshot ||
         (collision && !coversOwners(collision, scannedCollections))) continue;
-    // oxlint-disable-next-line no-await-in-loop -- A failed document deletion must leave its findings intact.
-    await ctx.kv.delete(entry.key);
-    // oxlint-disable-next-line no-await-in-loop -- Finish cleanup of this owner before checking the next stale route.
-    await ctx.kv.delete(findingsKey(stored.document.route));
+    // oxlint-disable-next-line no-await-in-loop -- Finish this checked deletion before observing the next stale route.
+    await deleteOwnedDocumentLocked(ctx.kv, entry.key, stored, collision ?? undefined);
   }
 }
 
