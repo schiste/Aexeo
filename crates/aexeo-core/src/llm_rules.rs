@@ -32,24 +32,6 @@ fn load_feature_data_counts(root: &Path) -> Result<Option<(usize, usize)>> {
     Ok(Some((feature_slugs.len(), categories.len())))
 }
 
-fn markdown_links(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
-    let mut offset = 0;
-    while let Some(start_rel) = text[offset..].find("](") {
-        let start = offset + start_rel + 2;
-        let Some(end_rel) = text[start..].find(')') else {
-            break;
-        };
-        let end = start + end_rel;
-        let candidate = text[start..end].trim();
-        if !candidate.is_empty() {
-            links.push(candidate.to_string());
-        }
-        offset = end + 1;
-    }
-    links
-}
-
 fn section_headings(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
@@ -149,7 +131,7 @@ pub fn run_llm_rules(site: &Site, config: &Config) -> Vec<Finding> {
         });
     }
 
-    for href in markdown_links(text) {
+    for href in crate::text::llms_link_destinations(text) {
         if href.starts_with("http://") || href.starts_with("https://") {
             continue;
         }
@@ -306,6 +288,32 @@ mod tests {
         assert_eq!(rules(&site)[0].rule_id, "LLM007");
         site.llms_text = Some("# Site".into());
         assert!(rules(&site).is_empty());
+    }
+
+    #[test]
+    fn llms_link_titles_are_excluded_from_paths_and_finding_subjects() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("index.html"), "<h1>Home</h1>");
+        write(&root.join("docs.html"), "<h1>Docs</h1>");
+        write(
+            &root.join("llms.txt"),
+            r#"[Docs](/docs "Reference")
+[Missing](/missing.html 'Missing page')
+[Remote](https://example.org/page.html "Elsewhere")"#,
+        );
+        let findings = run_llm_rules(&load_site(root).unwrap(), &Config::default());
+        let subjects = findings
+            .iter()
+            .map(|f| (f.rule_id.as_str(), f.subject.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            subjects,
+            [
+                ("LLM004", Some("/missing.html")),
+                ("LLM005", Some("/missing.html"))
+            ]
+        );
     }
 
     #[test]

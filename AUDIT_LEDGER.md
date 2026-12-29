@@ -809,3 +809,7 @@ Phase C discovery follow-up for CSV parity at crates/aexeo-core/src/integrations
 ### Phase C · Incremental baselines
 
 Item and composed baselines now use one compile-time dispatch for source, evidence and link paths. A missing-observation guard precedes both. Reviewed denial result, exit status, ordering and per-collection resource accounting. 39 CLI tests and Clippy passed. Integrated production duplication is 1.519%.
+
+### Phase C · Markdown link destinations
+
+Factored link extraction for LLM discovery and checks. Quoted link titles no longer hide missing targets or produce spurious noncanonical reports. Reviewed order, origin and inventory behavior. Eight focused tests passed.

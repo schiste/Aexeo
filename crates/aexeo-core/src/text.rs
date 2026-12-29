@@ -28,9 +28,29 @@ pub(crate) fn prefix_at_char_boundary(value: &str, max_bytes: usize) -> &str {
     value.get(..end).unwrap_or_default()
 }
 
+/// Extract the destination of each inline link in llms.txt. A title
+/// following the destination is descriptive text, never part of the URL.
+/// Consumers decide how to resolve local and absolute destinations.
+pub(crate) fn llms_link_destinations(text: &str) -> impl Iterator<Item = &str> {
+    text.split("](").skip(1).filter_map(|link| {
+        let (target, _) = link.split_once(')')?;
+        target.split_whitespace().next()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{prefix_at_char_boundary, truncate_at_char_boundary};
+
+    #[test]
+    fn llms_links_keep_order_and_exclude_titles_and_empty_targets() {
+        let text = r#"[one]( /café "Title" ) [empty]() [other](https://a.example/x 'See this')
+[again](/café) [partial](/unfinished"#;
+        assert_eq!(
+            super::llms_link_destinations(text).collect::<Vec<_>>(),
+            ["/café", "https://a.example/x", "/café"]
+        );
+    }
 
     #[test]
     fn prefix_is_bounded_and_never_splits_unicode() {
