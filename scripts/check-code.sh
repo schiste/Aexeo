@@ -5,6 +5,7 @@ set -eu
 
 prefix=${AEXEO_TIMINGS_SCOPE_PREFIX:-}
 
+aexeo_run_timed "${prefix}rust-module-cycles" "cache-light" python3 scripts/check-module-cycles.py
 aexeo_run_timed "${prefix}content-evaluation-tests" "cache-light" python3 scripts/test-evaluate-content-gates.py
 aexeo_run_timed "${prefix}semantic-corpus-tests" "cache-light" python3 scripts/test-observe-semantic-corpus.py
 aexeo_run_timed "${prefix}release-gate-tests" "cache-light" python3 scripts/test-release-gates.py
