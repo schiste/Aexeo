@@ -39,8 +39,32 @@ cd packages/aexeo-emdash && npm ci && npm run typecheck && npm test
 ```
 
 `npm run build` in the plugin also runs `build:wasm`, which needs a Rust
-toolchain plus `wasm-bindgen` and the `wasm32-unknown-unknown` target. CI
-does not run it for that reason; run it locally before publishing.
+toolchain plus `wasm-bindgen` and the `wasm32-unknown-unknown` target.
+The WASM integration job builds both packages. Run the plugin build locally
+before publishing.
+
+Run the fast source checks from the repository root with Node 22 or newer.
+
+```bash
+npm ci --ignore-scripts
+npm run check:dead
+npm run check:config
+python3 scripts/check-type-boundaries.py
+npm run check:layers
+python3 scripts/check-module-cycles.py
+npm run check:lifecycle
+npm run check:errors
+npm run check:concurrency
+npm run check:duplication -- --list
+```
+
+The duplication check compares Rust, TypeScript, JavaScript and Python
+production sources at 60 tokens with a 2% ceiling. Use the paired locations
+to check whether callers should share a policy. Keep independently versioned
+formats and unrelated behavior separate. Keep locale formatting helpers in
+`lib/formatters`. The dependency and typed checks (`npm run check:deps` and
+`npm run check:typed`) also need both packages installed and the generated
+WASM bindings.
 
 ## Pull Requests
 

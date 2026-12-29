@@ -23,7 +23,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 - [x] **#1** Implicit state machines and lifecycle flags · RED
 - [x] **#7** Error swallowing and silent failures · GREEN
 - [x] **#8** Race conditions and concurrency hazards · RED
-- [ ] **#9** Duplicate business logic and semantic drift · RED
+- [x] **#9** Duplicate business logic and semantic drift · RED
 
 ### Wave 4 · Latency, CPU and memory
 
@@ -865,3 +865,7 @@ Shared resume policy checks provider, model, protocol, threshold and unassessed 
 ### Phase C · Publish and standalone CSV parity
 
 Use the root resolved for the actual audit and a single projection for both CSV and changed-route counts. The integration test now compares CSV bytes and all finding totals while preserving raw stored paths. Covered configured subdirectories, real crawl folders and absent routes. A second red case changed the output directory between publishing and export. In-project publish reports with absolute findings outside the inferred root now return an input error without revealing the path. Explicit historical config and past adapter settings are not persisted, so standalone inference can only use the current project or fall back to its root. Detached and crawl handling stays unchanged. Reviewed raw artifact compatibility, canonical path boundaries and error propagation. CLI and core regression suites passed.
+
+### Phase D · Verification and review
+
+Enabled the pinned duplication gate in CI. Production duplication went from 1,807 of 85,795 lines (2.106%) to 1,297 of 85,440 (1.518%) in 1.25 s. A clean offline install measured 1.55 s. Reviewed residual matches including independently distributed strict readers, serialized variants, literal tag sets and the two CSV writers covered by parity tests. The percentage measures similar code. The parity tests check behavior. Passed 2,024 Rust tests, 586 plugin tests, 38 Worker tests, 52 Jev tests, three typechecks, both Clippy passes, WASM checks, five bundle budgets, public API probe, byte-identical declaration comparisons, release tests, graph and cycle checks, Gitleaks, cargo audit, cargo deny, docs, config and quality. Reviewed credential handling, validation order, lock scope, error paths and contract preservation. GitHub jobs can still be queued after local validation.
