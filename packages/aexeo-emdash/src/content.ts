@@ -1,3 +1,5 @@
+import { parseJson } from "./json.js";
+import { isAdapterProjection, isContentReport, isExtensionInput, isLinkProjection } from "./content-schema.js";
 import { addProseRhythmMeasurements, addProseVarianceMeasurements, emitTelemetry, listReviewMeasurements } from "./telemetry.js";
 import type { ListReviewTelemetry } from "./telemetry.js";
 import { evaluateContent as evaluateContentWasm, evaluateContentCollection as evaluateCollectionWasm, projectContentInput as projectContentInputWasm, projectContentAdapter as projectContentAdapterWasm, projectLinkDestinations as projectLinkDestinationsWasm } from "./wasm-init.js";
@@ -85,7 +87,9 @@ export interface ExternalGateResult {
 
 /** Project the same input the evaluator will give a trusted extension. */
 export async function projectContentInput(document: EmdashDocument, evidenceSources?: Record<string, string>): Promise<ExtensionInput> {
-  return JSON.parse(await projectContentInputWasm(JSON.stringify(document), evidenceSources === undefined ? undefined : JSON.stringify(evidenceSources))) as ExtensionInput;
+  const input = parseJson(await projectContentInputWasm(JSON.stringify(document), evidenceSources === undefined ? undefined : JSON.stringify(evidenceSources)));
+  if (!isExtensionInput(input)) throw new TypeError("WASM returned invalid content input");
+  return input;
 }
 
 /** Body observations for the CLI's adapter-json format; contains content and URLs. */
@@ -126,7 +130,8 @@ export async function projectContentAdapter(
   onTelemetry?: (event: ContentAdapterProjectionTelemetry) => void,
 ): Promise<ContentAdapterProjection> {
   const started = onTelemetry ? performance.now() : 0;
-  const projection = JSON.parse(await projectContentAdapterWasm(JSON.stringify(document))) as ContentAdapterProjection;
+  const projection = parseJson(await projectContentAdapterWasm(JSON.stringify(document)));
+  if (!isAdapterProjection(projection)) throw new TypeError("WASM returned invalid adapter projection");
   if (onTelemetry) reportProjectionTelemetry(projection, started, onTelemetry);
   return projection;
 }
@@ -201,7 +206,15 @@ export interface BoundLinkObservations extends LinkDestinationProjection {
 
 /** Return null when link coverage is unavailable. The returned snapshot must not be modified. */
 export async function projectLinkDestinations(document: EmdashDocument): Promise<LinkDestinationProjection | null> {
-  return JSON.parse(await projectLinkDestinationsWasm(JSON.stringify(document))) as LinkDestinationProjection | null;
+  const result = parseJson(await projectLinkDestinationsWasm(JSON.stringify(document)));
+  if (result !== null && !isLinkProjection(result)) throw new TypeError("WASM returned invalid link projection");
+  return result;
+}
+
+function parseReport(raw: string): ContentReport {
+  const report = parseJson(raw);
+  if (!isContentReport(report)) throw new TypeError("WASM returned invalid content report");
+  return report;
 }
 
 /** Evaluate a document locally using the built-in or supplied named TOML presets. */
@@ -224,7 +237,7 @@ export async function evaluateContent(
     : evidenceSources === undefined
       ? await evaluateContentWasm(documentJson, preset, sourcesJson)
       : await evaluateContentWasm(documentJson, preset, sourcesJson, JSON.stringify(evidenceSources));
-  const report = JSON.parse(result) as ContentReport;
+  const report = parseReport(result);
   if (onTelemetry) {
     const event: ContentEvaluationTelemetry = { evaluation_ms: performance.now() - started, source_locations_mapped: report.source_locations?.length ?? 0 };
     if (report.source_mapping) {
@@ -283,5 +296,5 @@ export async function evaluateContentCollection(
   options: { complete?: boolean } = {},
 ): Promise<ContentReport> {
   const input = options.complete === false ? { documents, complete: false } : documents;
-  return JSON.parse(await evaluateCollectionWasm(JSON.stringify(input), preset, JSON.stringify(sources))) as ContentReport;
+  return parseReport(await evaluateCollectionWasm(JSON.stringify(input), preset, JSON.stringify(sources)));
 }
