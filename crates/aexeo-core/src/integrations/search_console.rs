@@ -5,10 +5,13 @@ use anyhow::Result;
 use csv::Writer;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::normalize_audit_path_to_route;
-use crate::reporting::rule_group_name;
+use crate::adapter::resolve_static_site_root;
+use crate::config::load_config;
+use crate::reporting::{is_reports_dir, rule_group_name};
+use crate::site::capture_route_for_relative_path;
 use crate::verification::load_audit_artifact;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,16 +31,64 @@ pub fn export_search_console_rows(
     site_url: Option<&str>,
 ) -> Result<Vec<SearchConsoleExportRow>> {
     let artifact = load_audit_artifact(audit_path)?;
-    Ok(project_search_console_rows(&artifact, site_url))
+    let site_root = publish_site_root(audit_path, &artifact.command);
+    // A changed adapter or source_dir may point at a different output tree.
+    // Refuse to publish a stale local prefix as a URL or drop those findings.
+    if let Some(root) = site_root.as_deref()
+        && artifact.findings.iter().any(|finding| {
+            let path = Path::new(&finding.path);
+            path.is_absolute() && path.file_name().is_some() && !path.starts_with(root)
+        })
+    {
+        crate::user_bail!(
+            "publish-hook findings are outside the configured site root. Re-run publish-hook with the current configuration before exporting"
+        );
+    }
+    Ok(project_search_console_rows(
+        &artifact,
+        site_url,
+        site_root.as_deref(),
+    ))
+}
+
+/// Only an in-project publish-hook report has a known local base. Export
+/// falls back to the project root if the build configuration is unavailable.
+fn publish_site_root(audit_path: &Path, command: &str) -> Option<PathBuf> {
+    if command != "publish-hook" {
+        return None;
+    }
+    let reports = audit_path.parent().filter(|dir| is_reports_dir(dir))?;
+    let reports = reports.canonicalize().ok()?;
+    let project = reports.parent()?;
+    Some(
+        load_config(project, None)
+            .and_then(|config| resolve_static_site_root(project, &config))
+            .unwrap_or_else(|_| project.to_path_buf()),
+    )
+}
+
+fn finding_route(path: &str, site_root: Option<&Path>) -> Option<String> {
+    if let Some(root) = site_root
+        && let Ok(relative) = Path::new(path).strip_prefix(root)
+    {
+        let local = relative.to_string_lossy().replace('\\', "/");
+        if local.ends_with(".html") {
+            // A real directory named "crawl" belongs to the static route.
+            return Some(capture_route_for_relative_path(&local));
+        }
+        return normalize_audit_path_to_route(&local);
+    }
+    normalize_audit_path_to_route(path)
 }
 
 pub(super) fn project_search_console_rows(
     artifact: &aexeo_contracts::AuditArtifact,
     site_url: Option<&str>,
+    site_root: Option<&Path>,
 ) -> Vec<SearchConsoleExportRow> {
     let mut rows = BTreeMap::<String, SearchConsoleExportRow>::new();
     for finding in &artifact.findings {
-        let Some(route) = normalize_audit_path_to_route(&finding.path) else {
+        let Some(route) = finding_route(&finding.path, site_root) else {
             continue;
         };
         let row = rows
@@ -114,6 +165,54 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn local_output_and_crawl_paths_keep_their_distinct_meanings() {
+        let root = Path::new("workspace").join("output");
+        for (page, route) in [
+            ("index.html", ""),
+            ("docs/index.html", "docs"),
+            ("docs/intro.html", "docs/intro"),
+            ("crawl/example.html", "crawl/example"),
+            ("robots.txt", ""),
+        ] {
+            let path = root.join(page);
+            assert_eq!(
+                finding_route(&path.to_string_lossy(), Some(&root)).as_deref(),
+                Some(route)
+            );
+        }
+        for path in ["crawl/about/index.html", "./crawl/about.html", "about.html"] {
+            assert_eq!(finding_route(path, Some(&root)).as_deref(), Some("about"));
+        }
+        assert_eq!(
+            finding_route("workspace/output-v2/page.html", Some(&root)).as_deref(),
+            Some("workspace/output-v2/page")
+        );
+        assert_eq!(
+            finding_route("workspace/output/page.html", None).as_deref(),
+            Some("workspace/output/page")
+        );
+    }
+
+    #[test]
+    fn export_only_infers_a_project_for_in_place_publish_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let reports = root.join(".aexeo-reports");
+        fs::create_dir(&reports).unwrap();
+        let path = reports.join("audit.json");
+        fs::write(root.join("aexeo.toml"), "invalid").unwrap();
+        assert_eq!(
+            publish_site_root(&path, "publish-hook").as_deref(),
+            Some(root.as_path())
+        );
+        assert_eq!(publish_site_root(&path, "crawl"), None);
+        assert_eq!(
+            publish_site_root(&root.join("audit.json"), "publish-hook"),
+            None
+        );
+    }
+
+    #[test]
     fn exports_search_console_rows_from_audit() {
         let temp_dir = tempfile::tempdir().unwrap();
         let audit_path = temp_dir.path().join("audit.json");
@@ -137,7 +236,7 @@ mod tests {
             "contact"
         );
         assert_eq!(
-            project_search_console_rows(&first, Some("https://example.com")),
+            project_search_console_rows(&first, Some("https://example.com"), None),
             rows
         );
     }

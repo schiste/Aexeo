@@ -256,11 +256,18 @@ pub fn can_run_native_static_audit(config: &Config) -> bool {
 }
 
 pub fn run_native_static_audit_with_config(root: &Path, config: &Config) -> Result<Vec<Finding>> {
-    let site = load_site_with_site_url(
-        &resolve_static_site_root(root, config)?,
-        config.site_url.as_deref(),
-    )?;
-    Ok(run_checks_for_site(&site, config))
+    Ok(audit_with_site_root(root, config)?.1)
+}
+
+/// Keep the exact root used to load static findings available to projections.
+/// Re-resolving the adapter afterwards could select a different output tree.
+pub(crate) fn audit_with_site_root(
+    root: &Path,
+    config: &Config,
+) -> Result<(std::path::PathBuf, Vec<Finding>)> {
+    let site_root = resolve_static_site_root(root, config)?;
+    let site = load_site_with_site_url(&site_root, config.site_url.as_deref())?;
+    Ok((site_root, run_checks_for_site(&site, config)))
 }
 
 pub fn run_native_static_audit(

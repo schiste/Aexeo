@@ -861,3 +861,7 @@ Live and saved decisions share labels, protocol and threshold checks. Booleans p
 ### Phase C · Checkpoint compatibility
 
 Shared resume policy checks provider, model, protocol, threshold and unassessed sources. Confirmed two failing boolean cases now pass before any provider I/O. Reviewed stale provenance rejection and checkpoint ownership. All 52 Jev tests passed with the real CLI.
+
+### Phase C · Publish and standalone CSV parity
+
+Use the root resolved for the actual audit and a single projection for both CSV and changed-route counts. The integration test now compares CSV bytes and all finding totals while preserving raw stored paths. Covered configured subdirectories, real crawl folders and absent routes. A second red case changed the output directory between publishing and export. In-project publish reports with absolute findings outside the inferred root now return an input error without revealing the path. Explicit historical config and past adapter settings are not persisted, so standalone inference can only use the current project or fall back to its root. Detached and crawl handling stays unchanged. Reviewed raw artifact compatibility, canonical path boundaries and error propagation. CLI and core regression suites passed.

@@ -6,17 +6,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::ensure_reports_dir;
 use super::indexnow::indexnow_ledger_path;
 use super::indexnow::{IndexNowSubmission, IndexNowValidation};
 use super::indexnow::{SubmissionBatch, submit_indexnow_with_ledger, validate_indexnow};
 use super::search_console::{
     SearchConsoleExportRow, project_search_console_rows, render_search_console_rows_csv,
 };
-use super::{ensure_reports_dir, normalize_audit_path_to_route};
 use crate::config::{Config, load_config};
 use crate::reporting::{reports_dir, write_private_file};
 use crate::site::route_from_urlish;
-use crate::static_check::run_native_static_audit_with_config;
+use crate::static_check::audit_with_site_root;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PublishHookReport {
@@ -72,24 +72,11 @@ pub fn build_publish_hook_report_with_config(
         (None, None) => None,
     };
     ensure_reports_dir(root)?;
-    let findings = run_native_static_audit_with_config(root, config)?;
+    let (site_root, findings) = audit_with_site_root(root, config)?;
     let changed_routes = changed_urls
         .iter()
         .filter_map(|url| route_from_urlish(url))
         .collect::<Vec<_>>();
-    let findings_by_route = changed_routes
-        .iter()
-        .map(|route| {
-            let count = findings
-                .iter()
-                .filter(|finding| {
-                    normalize_audit_path_to_route(&finding.path)
-                        .is_some_and(|value| value == *route)
-                })
-                .count();
-            (route.clone(), count)
-        })
-        .collect::<BTreeMap<_, _>>();
     let publish_artifact = crate::reporting::build_audit_artifact(
         "publish-hook",
         &findings,
@@ -103,11 +90,20 @@ pub fn build_publish_hook_report_with_config(
         "publish-hook",
         config.output().audit_log_limit,
     )?;
-    let search_console_rows =
-        project_search_console_rows(&publish_artifact, config.site().site_url)
-            .into_iter()
-            .filter(|row| changed_routes.iter().any(|route| route == &row.route))
-            .collect::<Vec<_>>();
+    let mut findings_by_route = changed_routes
+        .iter()
+        .cloned()
+        .map(|route| (route, 0))
+        .collect::<BTreeMap<_, _>>();
+    let mut search_console_rows = Vec::new();
+    for row in
+        project_search_console_rows(&publish_artifact, config.site().site_url, Some(&site_root))
+    {
+        if let Some(count) = findings_by_route.get_mut(&row.route) {
+            *count = row.findings;
+            search_console_rows.push(row);
+        }
+    }
     let search_console_csv = render_search_console_rows_csv(&search_console_rows)?;
     let search_console_export_path = publish_hook_search_console_path(root);
     write_private_file(&search_console_export_path, search_console_csv.as_bytes())?;
@@ -178,6 +174,68 @@ mod tests {
         .unwrap_err();
         assert!(crate::error::is_user_error(&error));
         assert!(!reports_dir(root).exists());
+    }
+
+    #[test]
+    fn hook_and_export_agree_on_configured_nested_build_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("aexeo.toml"),
+            "version = 1\n[site]\nurl = \"https://example.com\"\nsource_dir = \"site/output\"\n",
+        );
+        for page in ["index.html", "section/index.html", "guide/start.html"] {
+            write(&root.join("site/output").join(page), "<h1>Page</h1>");
+        }
+        let report = build_publish_hook_report(
+            root,
+            None,
+            &[
+                "/".into(),
+                "/section/".into(),
+                "/guide/start".into(),
+                "/absent".into(),
+            ],
+            None,
+            false,
+            "",
+        )
+        .unwrap();
+        assert_eq!(report.findings_by_route["absent"], 0);
+        let rows = super::super::export_search_console_rows(
+            Path::new(&report.audit_path),
+            Some("https://example.com"),
+        )
+        .unwrap();
+        assert_eq!(rows, report.search_console_rows);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.route.as_str())
+                .collect::<Vec<_>>(),
+            ["", "guide/start", "section"]
+        );
+        for row in rows {
+            assert!(row.findings > 0);
+            assert_eq!(row.findings, report.findings_by_route[&row.route]);
+            assert_eq!(row.url, Some(format!("https://example.com/{}", row.route)));
+        }
+        // A later configuration can select an unrelated build tree. Never
+        // turn the old local page paths into URLs for that new site.
+        write(
+            &root.join("replacement").join("index.html"),
+            "<h1>Other</h1>",
+        );
+        write(
+            &root.join("aexeo.toml"),
+            "version = 1\n[site]\nsource_dir = \"replacement\"\n",
+        );
+        let error = super::super::export_search_console_rows(
+            Path::new(&report.audit_path),
+            Some("https://example.com"),
+        )
+        .unwrap_err();
+        assert!(crate::error::is_user_error(&error));
+        assert!(!error.to_string().contains(&*root.to_string_lossy()));
     }
 
     #[test]
