@@ -4,7 +4,7 @@ use std::path::Path;
 use url::Url;
 
 use crate::config::Config;
-use crate::link_report::redirect_chain_consistent;
+use crate::link_graph::redirect_chain_consistent;
 use crate::site::{Link, Page, Site, route_from_urlish};
 
 fn normalize_anchor_text(text: &str) -> String {

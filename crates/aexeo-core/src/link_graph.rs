@@ -2,6 +2,7 @@
 //!
 //! Resolution requires the observed page URL and an explicit site origin.
 //! Missing context is never interpreted as proof that a link is external.
+use aexeo_contracts::RedirectHop;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -176,6 +177,22 @@ pub fn redact_url(url: &str) -> String {
     parsed.set_query(None);
     parsed.set_fragment(None);
     parsed.into()
+}
+
+/// A chain is evidence only when it starts at the requested URL and every hop
+/// is a status the HTTP crawler follows as a redirect.
+pub(crate) fn redirect_chain_consistent(requested_url: &str, chain: &[RedirectHop]) -> bool {
+    chain.first().is_some_and(|hop| hop.url == requested_url)
+        && chain.iter().all(|hop| {
+            matches!(hop.status_code, 301 | 302 | 303 | 307 | 308)
+                && Url::parse(&hop.url).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.host().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.fragment().is_none()
+                })
+        })
 }
 
 #[cfg(test)]
