@@ -1,21 +1,6 @@
-// HTTP route for the /entity-legitimacy admin page's presence
-// diagnostic. Wraps presence-check.ts with KV caching + the
-// data/refresh kind multiplexing pattern other plugin routes use.
-//
-// Two operations:
-//
-//   { kind: "data" }     — return cached results (or empty if none)
-//   { kind: "refresh" }  — re-run all five source checks against
-//                          the currently stored truth manifest,
-//                          persist the new results, and return them
-//
-// Cache TTL is 24h. The five APIs we hit (Wikipedia, Wikidata,
-// GitHub, RDAP, Common Crawl) are free + unauthenticated. The cache
-// is the rate-limit backstop: per-host the page generates at most
-// one batch of five fetches per day, plus whatever manual Refreshes
-// editors trigger. GitHub's 60/hr unauth limit is the binding
-// constraint and a 24h cache leaves it plenty of headroom even with
-// liberal manual refreshing.
+// The presence diagnostic reads stored observations on "data". Only an
+// explicit "refresh" may contact the five public sources. Freshness affects
+// the displayed state, never whether a request is sent.
 
 import { PluginRouteError } from "emdash";
 
@@ -23,6 +8,7 @@ import { withKvWrite } from "./kv-write.js";
 import type { KvNamespace, SandboxCtx } from "./plugin.js";
 import { readStoredFacts } from "./plugin.js";
 import {
+  type EntityInput,
   type SourceResult,
   checkAllSources,
   entityFromManifest,
@@ -30,32 +16,32 @@ import {
 import { isSourceResult } from "./presence-schema.js";
 import { isObject } from "./json.js";
 
-// 24h, in ms. The "freshness" the editor sees in the UI is computed
-// from each result's checkedAt timestamp; this constant is just the
-// auto-refresh threshold the data path applies.
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const UNREACHABLE_TTL_MS = 15 * 60 * 1000;
 
-// Single canonical KV slot. Distinct from facts:current (the truth
-// manifest itself) so mutating one doesn't invalidate the other.
+// One slot per host namespace. The unversioned record only identified
+// the name, so it cannot establish which domain or aliases were checked.
 const PRESENCE_KEY = "presence:current";
-const latestRefresh = new WeakMap<KvNamespace, symbol>();
+const CACHE_VERSION = 1;
 
 interface PresenceCachePayload {
+  version: typeof CACHE_VERSION;
+  input: string;
   results: SourceResult[];
-  // ISO of the most recent batch run; used as the freshness anchor.
-  // Individual results carry their own checkedAt for cases where a
-  // partial-refresh path lands later.
   generatedAt: string;
-  // Mirror of the entity we ran the checks against — lets the UI
-  // show "checked against X" and detect manifest drift.
-  entityName: string;
 }
 
-// The on-the-wire payload after emdash's route registry wraps the
-// handler return as `{ data: <PresencePayload> }`. The handler
-// itself returns the raw payload (no extra `{ data: ... }` wrap)
-// per the route-handler contract — see facts-route.ts for the
-// double-wrap bug that motivated this convention.
+interface Refresh {
+  entity: EntityInput;
+  input: string;
+  previous: string;
+  result?: Promise<PresencePayload>;
+}
+
+// Keep only the current generation. Even if the entity changes back,
+// an earlier generation may neither accept joiners nor publish results.
+const pending = new WeakMap<KvNamespace, Refresh>();
+
 interface PresencePayload {
   state: "no_manifest" | "no_organization" | "fresh" | "stale" | "empty";
   results: SourceResult[];
@@ -69,8 +55,8 @@ interface RouteContext extends SandboxCtx {
 }
 
 function isPresenceCache(value: unknown): value is PresenceCachePayload {
-  return isObject(value) && typeof value.entityName === "string" &&
-    typeof value.generatedAt === "string" && ageMillis(value.generatedAt) !== null &&
+  return isObject(value) && value.version === CACHE_VERSION &&
+    typeof value.input === "string" && typeof value.generatedAt === "string" &&
     Array.isArray(value.results) && value.results.every(isSourceResult);
 }
 
@@ -78,11 +64,13 @@ export async function handlePresenceRoute(
   ctx: RouteContext,
 ): Promise<unknown> {
   const body = isObject(ctx.input) ? ctx.input : {};
+  // Neither a shared refresh nor a host returning references from KV
+  // should let an editor mutate another editor's response.
   switch (body.kind) {
     case "data":
-      return await handleData(ctx);
+      return structuredClone(await handleData(ctx.kv));
     case "refresh":
-      return await handleRefresh(ctx);
+      return structuredClone(await handleRefresh(ctx.kv));
     default:
       throw PluginRouteError.badRequest(
         `unknown presence route kind: ${String(body.kind)}`,
@@ -90,64 +78,85 @@ export async function handlePresenceRoute(
   }
 }
 
-async function handleData(ctx: SandboxCtx): Promise<PresencePayload> {
-  const manifest = await readStoredFacts(ctx.kv);
-  if (manifest === null) {
-    return payload("no_manifest", [], null, null);
-  }
+async function handleData(kv: KvNamespace): Promise<PresencePayload> {
+  const manifest = await readStoredFacts(kv);
   const entity = entityFromManifest(manifest);
-  if (entity === null) {
-    return payload("no_organization", [], null, null);
-  }
-
-  return cachedPresence(await ctx.kv.get<unknown>(PRESENCE_KEY), entity.name);
+  if (!entity) return missingEntity(manifest);
+  return cachedPresence(await kv.get<unknown>(PRESENCE_KEY), entity);
 }
 
-function cachedPresence(cached: unknown, name: string): PresencePayload {
-  if (!isPresenceCache(cached) || cached.entityName !== name) {
-    return payload("empty", [], null, name);
+function cachedPresence(cached: unknown, entity: EntityInput): PresencePayload {
+  if (!isPresenceCache(cached) || cached.input !== JSON.stringify(entity)) {
+    return payload("empty", [], null, entity.name);
   }
-  const ageMs = ageMillis(cached.generatedAt);
-  const state =
-    ageMs !== null && ageMs > CACHE_TTL_MS ? "stale" : "fresh";
-  return payload(state, cached.results, cached.generatedAt, name);
+  const now = Date.now();
+  const ageMs = now - Date.parse(cached.generatedAt);
+  if (!Number.isFinite(ageMs) || ageMs < 0 ||
+      cached.results.some(result => Date.parse(result.checkedAt) > now)) {
+    return payload("empty", [], null, entity.name);
+  }
+  const ttl = cached.results.some(result => result.status === "unreachable")
+    ? UNREACHABLE_TTL_MS : CACHE_TTL_MS;
+  return payload(ageMs >= ttl ? "stale" : "fresh", cached.results, cached.generatedAt, entity.name, ageMs);
 }
 
-async function handleRefresh(
-  ctx: SandboxCtx,
-): Promise<PresencePayload> {
-  const attempt = Symbol();
-  latestRefresh.set(ctx.kv, attempt);
-  const manifest = await readStoredFacts(ctx.kv);
-  if (manifest === null) {
-    return payload("no_manifest", [], null, null);
-  }
+async function handleRefresh(kv: KvNamespace): Promise<PresencePayload> {
+  // Order snapshot selection with commits. Always release the write queue
+  // before starting or waiting for the external checks.
+  const batch = await withKvWrite(kv, () => planRefresh(kv));
+  if ("state" in batch) return batch;
+  // Even an immediate rejection belongs to callers already queued to
+  // select this generation. Release it before the callers can retry.
+  batch.result ??= runRefresh(kv, batch).finally(() =>
+    withKvWrite(kv, async () => {
+      if (pending.get(kv) === batch) pending.delete(kv);
+    }),
+  );
+  return batch.result;
+}
+
+async function planRefresh(kv: KvNamespace): Promise<Refresh | PresencePayload> {
+  const manifest = await readStoredFacts(kv);
   const entity = entityFromManifest(manifest);
-  if (entity === null) {
-    return payload("no_organization", [], null, null);
+  if (!entity) {
+    pending.delete(kv);
+    return missingEntity(manifest);
   }
-  // Source checks depend on the website and aliases as well as the name.
-  const input = JSON.stringify(entity);
-  const previous = JSON.stringify(await ctx.kv.get<unknown>(PRESENCE_KEY));
-  const results = await checkAllSources(entity);
+  // Snapshot aliases as well as the scalar fields before crossing the
+  // host boundary. entityFromManifest projects fields in a fixed order.
+  const snapshot = structuredClone(entity);
+  const input = JSON.stringify(snapshot);
+  const previous = JSON.stringify(await kv.get<unknown>(PRESENCE_KEY));
+  const active = pending.get(kv);
+  if (active?.input === input && active.previous === previous) return active;
+  const batch = { entity: snapshot, input, previous };
+  pending.set(kv, batch);
+  return batch;
+}
+
+async function runRefresh(kv: KvNamespace, batch: Refresh): Promise<PresencePayload> {
+  const results = await checkAllSources(batch.entity);
   const generatedAt = new Date().toISOString();
-  return withKvWrite(ctx.kv, async () => {
+  return withKvWrite(kv, async () => {
     const [facts, cached] = await Promise.all([
-      readStoredFacts(ctx.kv), ctx.kv.get<unknown>(PRESENCE_KEY),
+      readStoredFacts(kv), kv.get<unknown>(PRESENCE_KEY),
     ]);
-    if (facts === null) return payload("no_manifest", [], null, null);
     const current = entityFromManifest(facts);
-    if (!current) return payload("no_organization", [], null, null);
-    if (JSON.stringify(current) !== input) return payload("empty", [], null, current.name);
-    // Compare the stored value too. Independent KV clients do not share
-    // this namespace object's queue or attempt identifiers.
-    if (latestRefresh.get(ctx.kv) !== attempt || JSON.stringify(cached) !== previous) {
-      return cachedPresence(cached, current.name);
+    if (!current) return missingEntity(facts);
+    if (JSON.stringify(current) !== batch.input) return payload("empty", [], null, current.name);
+    // Independent clients do not share the queue or pending generation.
+    // The host offers no atomic compare-and-set after these reads.
+    if (pending.get(kv) !== batch || JSON.stringify(cached) !== batch.previous) {
+      return cachedPresence(cached, current);
     }
-    const next: PresenceCachePayload = { results, generatedAt, entityName: current.name };
-    await ctx.kv.set(PRESENCE_KEY, next);
+    const next: PresenceCachePayload = { version: CACHE_VERSION, input: batch.input, results, generatedAt };
+    await kv.set(PRESENCE_KEY, next);
     return payload("fresh", results, generatedAt, current.name);
   });
+}
+
+function missingEntity(manifest: unknown): PresencePayload {
+  return payload(manifest === null ? "no_manifest" : "no_organization", [], null, null);
 }
 
 function payload(
@@ -155,16 +164,8 @@ function payload(
   results: SourceResult[],
   generatedAt: string | null,
   entityName: string | null,
+  ageMs = 0,
 ): PresencePayload {
-  const ageMinutes =
-    generatedAt === null
-      ? null
-      : Math.max(0, Math.floor((ageMillis(generatedAt) ?? 0) / 60_000));
+  const ageMinutes = generatedAt === null ? null : Math.floor(ageMs / 60_000);
   return { state, results, generatedAt, entityName, ageMinutes };
-}
-
-function ageMillis(iso: string): number | null {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return null;
-  return Date.now() - t;
 }

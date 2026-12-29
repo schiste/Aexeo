@@ -1215,3 +1215,7 @@ Ten synchronized callers reproduced repeated model loading. Serialize one sessio
 ### Phase C · Snapshot-safe cleanup
 
 Immediately recheck stored ownership before clearing a listed document. After deletion, verify orphan status and the observed collision marker before clearing findings. Recheck a move destination after awaited cleanup. Seven cases reproduced loss before the fix. 151 focused tests including 16 new cases, typechecks and lint passed. Reviewed independent-client replacement, delete failures and collision ownership. Separate get and delete remain non-atomic in the host API.
+
+### Phase C · Presence identity and freshness
+
+Version the private single-slot record and require the complete projected entity. Unverifiable legacy records and future dates miss safely. Freshness ends at 24 hours or 15 minutes for unreachable sources. Only manual refresh contacts third parties. Ten simultaneous callers share one attempt within the same namespace and input. Distinct scopes and newer generations cannot share it. Six tests reproduced stale or duplicated work. All 43 focused checks, both typechecks, lint, five budgets and declaration comparisons passed. Reviewed retry, wrapper isolation and stale commit rejection.
