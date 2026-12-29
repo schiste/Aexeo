@@ -28,7 +28,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 ### Wave 4 · Latency, CPU and memory
 
 - [x] **#2** Memory leaks and resource cleanup · YELLOW
-- [ ] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
+- [x] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
 - [ ] **#6** Over-fetching and payload bloat · GREEN
 - [ ] **#10** CPU hotspots and render thrashing · YELLOW
 - [ ] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
@@ -993,3 +993,7 @@ First-seen unique destinations use the session budget in source order. Four work
 ### Phase C · Browser reads
 
 Both runner modes overlap content with headers and overlap protocol reads for completed redirect hops. Reused the executable check. The extended scanner caught all three serial metadata calls in the prior tree. All 31 focused tests passed with local Chromium, including redirect redaction, effective URL capture, error priority and draining reads before page reuse. Reviewed line protocol and cleanup.
+
+### Phase D · Verification and CI
+
+Enabled `npm run check:io` in CI. Zero unexplained loop awaits, leaf fetches or known serial groups in 0.36 s. The gate covers syntax and selected read patterns. Behavioral tests measure overlap, host call counts, failure order and request caps. Full local verification passed with 2,038 Rust tests, both Clippy checks, formatting, 610 plugin tests, 48 Worker cases, all WASM suites, five bundle budgets and unchanged entry declarations. Fresh-install gates, Gitleaks, Knip, typed lint, quality, docs and 24 release checks passed. Reviewed public shapes, rejection handling and guarded mutations. GitHub jobs are still queued for recent batches.

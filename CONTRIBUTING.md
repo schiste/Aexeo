@@ -57,7 +57,14 @@ npm run check:errors
 npm run check:concurrency
 npm run check:duplication -- --list
 npm run check:resources
+npm run check:io
 ```
+
+The I/O check flags loop awaits, leaf view fetches and known serial read
+patterns. Keep cursor dependencies, guarded writes and private provider
+calls ordered. For each required loop await, document the dependency on
+the preceding line with `// oxlint-disable-next-line no-await-in-loop -- reason`.
+Use a bounded pool for independent work and test the peak and result order.
 
 To reproduce CI listener warnings locally, run the package tests with
 `NODE_OPTIONS="--import=$PWD/scripts/fail-listener-leaks.js"` from the
