@@ -1231,3 +1231,7 @@ Cancel pending history and clear cached submissions before writing. Block fresh 
 ### Phase C · Read ownership
 
 Invalidate to a fresh loading state, even during another read. Ignore stale completions in the reducer before effect cleanup and abort superseded work on cleanup. Reviewed repeated invalidation, failure and manual refresh semantics. Both typechecks, 19 focused cases and the lifecycle, concurrency, resource, layer and lint checks passed.
+
+### Phase C · Manifest dependencies
+
+Before changing a document projection or saving facts, withdraw cached validation. Share the decision only within one serialized write turn and recheck ownership across asynchronous invalidation. Eight regressions reproduced on the old code. All 266 focused cases, typechecks, lint, I/O, concurrency and payload checks passed. A 60-document refresh invalidates once. Reviewed partial writes, route changes, deletion and validator isolation. The host still provides no cross-client atomic compare-and-set.
