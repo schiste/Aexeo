@@ -146,7 +146,7 @@ function isStoredFindings(value: unknown): value is StoredFindings {
 }
 
 // A malformed evaluation must never render as a successful assessment with no findings.
-function decodeFindings(value: unknown): StoredFindings | null {
+export function decodeFindings(value: unknown): StoredFindings | null {
   if (value == null) return null;
   if (isStoredFindings(value)) return value;
   // Early passing gate records omitted the nullable reason.

@@ -221,7 +221,7 @@ describe("refresh host reads", () => {
       "pages: content adaptation failed", "pages: invalid content listing item",
       "pages: content adaptation failed", "pages: content adaptation failed",
     ]);
-    const call = evaluator.mock.calls[0];
+    const call = evaluator.mock.calls.at(0);
     expect(call?.[0].map(document => document.title)).toEqual(["first", "middle", "last"]);
     expect(call?.[1]?.sourceItems?.map(source => source?.data.title)).toEqual(["first", "middle", "last"]);
     expect(store.get(findingsKey("*"))).toMatchObject({ assessment: { reason: "inventory_incomplete" } });
@@ -453,6 +453,100 @@ describe("concurrent saves", () => {
     const { updatedAt: _dropped, ...withoutRevision } = item("a", OLD, "third");
     await save(ctx, withoutRevision, returning("THIRD"));
     expect(rulesAt(store, "/a")).toEqual(["THIRD"]);
+  });
+});
+
+describe("document cache replacement", () => {
+  const previous = {
+    route: "/a", findings: [finding("/a", "OLD"), finding("/a", "LNK003")],
+    assessment: { status: "evaluated", preset: "article", gates: [] },
+    body_coverage: "complete", body_projected_blocks: 2,
+    metadata_coverage: { observed_fields: ["title"], supplied_fields: ["title"], unavailable_fields: [],
+      description_source_observed: false, description_value_supplied: false },
+    fragments: [{ field: "intro", preset: "fragment", status: "not_checked", reason: "fragment_field_unavailable" }],
+  };
+
+  it.each(["save", "refresh", "reassign"])("withdraws prior results before a %s publishes the document", async operation => {
+    const next = item(operation === "reassign" ? "b" : "a", OLD, "replacement");
+    next.data.content = [];
+    const { ctx, store } = host([next]);
+    ctx.content.getPublicUrl = async () => "https://example.com/a";
+    await save(ctx, item("a", OLD), returning());
+    store.set(findingsKey("/a"), previous);
+    const records: unknown[] = [];
+    const write = ctx.kv.set;
+    ctx.kv.set = async (key, value) => {
+      if (key === documentKey("/a")) records.push(store.get(findingsKey("/a")));
+      await write(key, value);
+    };
+    const slow = gated("CURRENT");
+    let started!: () => void;
+    const evaluating = new Promise<void>(resolve => { started = resolve; });
+    const evaluator: EvaluatorFn = async documents => { started(); return slow.evaluator(documents); };
+    const pending = operation === "save" ? save(ctx, next, evaluator)
+      : evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    await evaluating;
+    records.push(store.get(findingsKey("/a")));
+    slow.release();
+    await pending;
+    expect(titleAt(store, "/a")).toBe("replacement");
+    const interim = operation === "reassign" ? undefined : { route: "/a", findings: [finding("/a", "LNK003")] };
+    expect(records).toEqual([interim, interim]);
+    expect(rulesAt(store, "/a")).toEqual(operation === "save" ? ["CURRENT", "LNK003"] : ["CURRENT"]);
+  });
+
+  it.each(["save", "refresh"])("leaves no stale results if the final %s write fails", async operation => {
+    const replacement = item("a", NEW, "replacement");
+    const { ctx, store } = host([replacement]);
+    await save(ctx, item("a", OLD), returning());
+    store.set(findingsKey("/a"), previous);
+    const write = ctx.kv.set;
+    ctx.kv.set = async (key, value) => {
+      if (key === findingsKey("/a")) throw new Error("result write failed");
+      await write(key, value);
+    };
+    const pending = operation === "save" ? save(ctx, replacement, returning("CURRENT"))
+      : evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning("CURRENT") });
+    await expect(pending).rejects.toThrow("result write failed");
+    expect(titleAt(store, "/a")).toBe("replacement");
+    expect(store.has(findingsKey("/a"))).toBe(false);
+  });
+
+  it("does not adopt orphaned graph findings when claiming a route", async () => {
+    const { ctx, store } = host();
+    store.set(findingsKey("/a"), previous);
+    const next = item("a", NEW);
+    next.data.content = [];
+    await save(ctx, next, returning("CURRENT"));
+    expect(rulesAt(store, "/a")).toEqual(["CURRENT"]);
+  });
+
+  it("withdraws fragment results even if the projected page has not changed", async () => {
+    const { ctx, store } = host();
+    await save(ctx, item("a", OLD), returning());
+    store.set(findingsKey("/a"), previous);
+    const next = item("a", OLD);
+    next.data.intro = "new fragment";
+    const during = vi.fn();
+    await save(ctx, next, async () => {
+      during(store.get(findingsKey("/a")));
+      return { ok: true, findings: [] };
+    });
+    expect(during).toHaveBeenCalledWith(undefined);
+  });
+
+  it("keeps a second client's replacement during invalidation", async () => {
+    const { ctx, store } = host();
+    await save(ctx, item("a", OLD), returning("OLD"));
+    const other = { ...ctx, kv: { ...ctx.kv } };
+    ctx.kv.delete = async key => {
+      const deleted = store.delete(key);
+      if (key === findingsKey("/a")) await save(other, item("a", NEW, "replacement"), returning("CURRENT"));
+      return deleted;
+    };
+    await save(ctx, item("a", OLD, "stale"), returning("STALE"));
+    expect(titleAt(store, "/a")).toBe("replacement");
+    expect(rulesAt(store, "/a")).toEqual(["CURRENT"]);
   });
 });
 

@@ -1203,3 +1203,7 @@ Mark JSON private and no-store for successes and errors. CORS preflight handling
 ### Phase C · Browser DNS
 
 A controlled resolver reproduced reuse of a public verdict after a changed answer. Now each guard joins overlapping lookups for the same host, allows at most 64 distinct unresolved hostnames and drops all settled entries. Empty, failed, malformed and saturated lookups deny the request. The browser resolves independently, so this does not pin the connection. Reviewed literal IPs, override and header behavior. All 33 focused cases passed with real Chromium enabled. Cache, resource, CPU and I/O checks passed.
+
+### Phase C · Document evidence
+
+Withhold stale results before changing a route owner or snapshot. Remove old fragment results even for identical page projections. Only keep observable same-owner graph evidence until refresh. Recheck ownership and result identity after invalidation. Reviewed cross-client replacement, collisions and error propagation. Six tests reproduced stale evidence before the fix. 162 focused tests, both typechecks, lint and concurrency, payload and I/O checks passed.
