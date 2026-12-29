@@ -20,6 +20,30 @@ import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from
 import { canSave, initialEditor, manifestEditor } from "./manifest-editor.js";
 import type { ManifestData, ValidationResult } from "./payloads.js";
 
+export function ManifestStatus({ data, error, retry }: {
+  data: ManifestData | null;
+  error: string | null;
+  retry: () => void;
+}): React.JSX.Element {
+  if (error !== null) {
+    return (
+      <div role="alert" className="mt-2 rounded border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700">
+        Failed to load manifest state: {error}{" "}
+        <button type="button" className="underline" onClick={retry}>Retry</button>
+      </div>
+    );
+  }
+  return (
+    <p className="mt-2 text-sm">
+      {data === null
+        ? "Loading…"
+        : data.present
+          ? "✓ A truth manifest is stored. Editing the JSON below replaces it on Save."
+          : "No truth manifest stored. Generate the prompt below to author one."}
+    </p>
+  );
+}
+
 export function Facts(): React.JSX.Element {
   const [data, setData] = useState<ManifestData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -46,11 +70,13 @@ export function Facts(): React.JSX.Element {
     }
   }, []);
 
-  useEffect(() => {
+  const loadDraft = useCallback(() => {
     void loadCurrent().then(stored => {
       if (stored !== null) dispatch({ type: "loaded", draft: stored });
     });
   }, [loadCurrent]);
+
+  useEffect(loadDraft, [loadDraft]);
 
   const onCopyPrompt = useCallback(async () => {
     setCopying(true);
@@ -120,21 +146,9 @@ export function Facts(): React.JSX.Element {
         </p>
       </header>
 
-      {loadError !== null && (
-        <div className="rounded border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700">
-          Failed to load manifest state: {loadError}
-        </div>
-      )}
-
       <section className="rounded border border-kumo-line p-3">
         <h2 className="text-sm font-medium">Status</h2>
-        <p className="mt-2 text-sm">
-          {data === null
-            ? "Loading…"
-            : data.present
-              ? "✓ A truth manifest is stored. Editing the JSON below replaces it on Save."
-              : "No truth manifest stored. Generate the prompt below to author one."}
-        </p>
+        <ManifestStatus data={data} error={loadError} retry={loadDraft} />
       </section>
 
       <section className="space-y-3 rounded border border-kumo-line p-3">

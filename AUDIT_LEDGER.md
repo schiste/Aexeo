@@ -619,3 +619,7 @@ Missing files remain optional. Invalid trend JSON, read errors, failed retention
 ### Phase C · Manifest failures
 
 Bridge exceptions, malformed results and inaccessible cached checks now produce an unavailable FACTS001 warning. The refresh reports incomplete work. Route failures keep a server cause and safe client text. Seven failures reproduced. Both typechecks, 23 focused tests and combined route and admin checks passed. Reviewed field names and state writes.
+
+### Phase C · Admin feedback
+
+Server errors use HTTP status only. Partial refresh retains its payload with a warning and failed loads now offer retry. Three regressions reproduced. Both typechecks and 24 targeted tests passed. Reviewed retry versioning, draft retention and five identical published declarations.
