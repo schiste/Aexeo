@@ -5,7 +5,7 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isPath(value: unknown): value is Array<string | number> {
+export function isPath(value: unknown): value is Array<string | number> {
   return Array.isArray(value) && value.every(part => typeof part === "string" || isCount(part));
 }
 

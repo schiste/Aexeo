@@ -317,3 +317,7 @@ The original WASM accepted duplicate metadata and malformed coverage. The bridge
 ### Phase C · Validation bundle budget
 
 A candidate content decoder build measured 61,145 bytes against the existing 60,000 cap. Esbuild now strips whitespace from the content, sandbox and admin bundles without renaming identifiers. Before adding the decoder the three measured 44,340 (rounded), 93,806 and 45,219 bytes. No budgets increased. Added provider projection and assessment rejection tests. Verified 15 sidecar tests, typechecks, all five sizes and declarations and all eight WASM scripts.
+
+### Phase C · Content reports
+
+Five content entry points now validate projections and reports, including gate variants, locations, counters and optional extension fields. Two negative cases reproduced bad data crossing the original boundary. Reviewed null link snapshots and preserved the public documentation comment caught by the declaration hash check. 97 content and lifecycle tests, both typechecks, Knip, lint, all WASM scripts and five declarations passed. The checked content bundle measured 50.23 kB against the unchanged 60 kB budget.

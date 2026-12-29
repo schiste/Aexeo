@@ -1,19 +1,57 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/wasm-init.js", () => ({
+  projectContentInput: vi.fn(),
+  projectContentAdapter: vi.fn(),
   projectLinkDestinations: vi.fn(async (json: string) => JSON.stringify({ document: JSON.parse(json), destinations: ["https://example.org"] })),
-  evaluateContentCollection: vi.fn(async () => JSON.stringify({ preset: "custom", input_id: "collection", gates: [{ gate_id: "unique", status: "failed", findings: [], reason: null }] })),
+  evaluateContentCollection: vi.fn(async () => JSON.stringify({ preset: "custom", input_id: "collection", applied_fixes: [], gates: [{ gate_id: "unique", scope: "collection", required_capability: "collection_metadata", blocking: true, status: "failed", findings: [], reason: null }] })),
   evaluateContent: vi.fn(async () => JSON.stringify({
-    preset: "custom", input_id: "/sample", source_mapping: { eligible: 2, mapped: 1, unmapped: 1 }, source_locations: [{ gate_id: "forbidden", finding_index: 0, block_index: 0, span_index: 1, utf16_offset: 2 }], gates: [{
-      gate_id: "forbidden", status: "failed", findings: [], reason: null, measurements: { checked_destinations: 2, invalid_destinations: 1 },
+    preset: "custom", input_id: "/sample", applied_fixes: [], source_mapping: { eligible: 2, mapped: 1, unmapped: 1 }, source_locations: [{ gate_id: "forbidden", finding_index: 0, block_index: 0, span_index: 1, utf16_offset: 2 }], gates: [{
+      gate_id: "forbidden", scope: "document", required_capability: "text", blocking: true, status: "failed", findings: [], reason: null, measurements: { checked_destinations: 2, invalid_destinations: 1 },
     }],
   })),
 }));
 
-import { evaluateContent, evaluateContentCollection, projectLinkDestinations, type ContentGateResult } from "../src/content.js";
-import { evaluateContent as evaluateWasm, evaluateContentCollection as evaluateCollectionWasm } from "../src/wasm-init.js";
+import { evaluateContent, evaluateContentCollection, projectLinkDestinations, projectContentInput, projectContentAdapter, type ContentGateResult } from "../src/content.js";
+import { evaluateContent as evaluateWasm, evaluateContentCollection as evaluateCollectionWasm, projectContentInput as inputWasm, projectContentAdapter as adapterWasm, projectLinkDestinations as linksWasm } from "../src/wasm-init.js";
 
 describe("portable content API", () => {
+  const sample = { route: "/sample", title: "Sample", body: [] };
+
+  it("rejects malformed reports before emitting telemetry", async () => {
+    const onTelemetry = vi.fn();
+    const invalid = JSON.stringify({ preset: "custom", input_id: "/sample", applied_fixes: [],
+      gates: [{ gate_id: "id", scope: "document", required_capability: "text", status: ["passed"], blocking: true, reason: null, findings: [] }] });
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(invalid);
+    vi.mocked(evaluateCollectionWasm).mockResolvedValueOnce(invalid);
+    await expect(evaluateContent(sample, "custom", {}, undefined, onTelemetry)).rejects.toThrow(/invalid content report/);
+    await expect(evaluateContentCollection([sample], "custom")).rejects.toThrow(/invalid content report/);
+    expect(onTelemetry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed projections before use by external observers", async () => {
+    vi.mocked(inputWasm).mockResolvedValueOnce(JSON.stringify({ id: "/sample", text: 42 }));
+    vi.mocked(adapterWasm).mockResolvedValueOnce(JSON.stringify({
+      schema: "aexeo.content-adapter/v1", text: null, native_source_map: { spans: [{ start: 0, end: 1, path: [false] }] },
+    }));
+    vi.mocked(linksWasm).mockResolvedValueOnce(JSON.stringify({ document: sample, destinations: [false] }));
+    await expect(projectContentInput(sample)).rejects.toThrow(/invalid content input/);
+    await expect(projectContentAdapter(sample)).rejects.toThrow(/invalid adapter projection/);
+    await expect(projectLinkDestinations(sample)).rejects.toThrow(/invalid link projection/);
+    vi.mocked(linksWasm).mockResolvedValueOnce(JSON.stringify({ document: { ...sample, body: [null] }, destinations: [] }));
+    await expect(projectLinkDestinations(sample)).rejects.toThrow(/invalid link projection/);
+  });
+
+  it("preserves report extensions and rejects inconsistent mapping counts", async () => {
+    const report = { preset: "article", input_id: "/sample", gates: [], applied_fixes: [], extra: { version: 2 } };
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify(report));
+    expect(await evaluateContent(sample, "article")).toEqual(report);
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({
+      ...report, source_mapping: { eligible: 1, mapped: 1, unmapped: 1 },
+    }));
+    await expect(evaluateContent(sample, "article")).rejects.toThrow(/invalid content report/);
+  });
+
   it("exposes unavailable reachability as a typed not-checked gate", async () => {
     const gate: ContentGateResult = { gate_id: "external", status: "not_checked", blocking: false,
       scope: "document", required_capability: "link_reachability", findings: [], reason: "observations unavailable" };
@@ -45,14 +83,14 @@ describe("portable content API", () => {
     const older: ContentGateResult = { ...gate, measurements: { checked_destinations: 1, not_found_destinations: 0, unchecked_destinations: 0 } };
     const onTelemetry = vi.fn();
     const document = { route: "/private", title: "Private", body: [] };
-    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, gate] }));
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, gate], applied_fixes: [] }));
     await evaluateContent(document, "custom", {}, undefined, onTelemetry);
     expect(onTelemetry.mock.calls[0]?.[0].link_reachability).toEqual({ checked: 2, not_found: 0, unchecked: 0, not_applicable: 4 });
-    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, older] }));
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, older], applied_fixes: [] }));
     await evaluateContent(document, "custom", {}, undefined, onTelemetry);
     expect(onTelemetry.mock.calls[1]?.[0].link_reachability).toEqual({ checked: 2, not_found: 0, unchecked: 0 });
     const incomplete: ContentGateResult = { ...gate, measurements: { not_applicable_destinations: 5 } };
-    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, incomplete] }));
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [gate, incomplete], applied_fixes: [] }));
     await evaluateContent(document, "custom", {}, undefined, onTelemetry);
     expect(onTelemetry.mock.calls[2]?.[0].link_reachability).toEqual({ checked: 1, not_found: 0, unchecked: 0 });
     expect(JSON.stringify(onTelemetry.mock.calls)).not.toContain("private");
@@ -75,9 +113,9 @@ describe("portable content API", () => {
   });
 
   it("separates aggregate prose rhythm from variance metrics", async () => {
-    const rhythm = { gate_id: "private", status: "failed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 2, windows_assessed: 3 } };
-    const variance = { gate_id: "private", status: "passed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 1, windows_checked: 4 } };
-    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [rhythm, variance] }));
+    const rhythm = { gate_id: "private", blocking: false, scope: "document", reason: null, status: "failed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 2, windows_assessed: 3 } };
+    const variance = { gate_id: "private", blocking: false, scope: "document", reason: null, status: "passed", required_capability: "classified_paragraphs", findings: [], measurements: { list_paragraphs_excluded: 1, windows_checked: 4 } };
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [rhythm, variance], applied_fixes: [] }));
     const onTelemetry = vi.fn();
     await evaluateContent({ route: "/private", title: "Private", body: [] }, "custom", {}, undefined, onTelemetry);
     const event = onTelemetry.mock.calls[0]?.[0];
@@ -131,7 +169,7 @@ describe("portable content API", () => {
   });
 
   it("omits destination telemetry when the gate was not measured", async () => {
-    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [{ status: "not_checked", measurements: {} }] }));
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/private", gates: [{ gate_id: "links", scope: "document", required_capability: "links", blocking: false, reason: null, findings: [], status: "not_checked", measurements: {} }], applied_fixes: [] }));
     const onTelemetry = vi.fn();
     await evaluateContent({ route: "/private", title: "Private", body: [] }, "custom", {}, undefined, onTelemetry);
     expect(onTelemetry.mock.calls[0]?.[0].link_destinations).toBeUndefined();
