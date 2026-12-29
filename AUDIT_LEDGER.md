@@ -14,7 +14,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 ### Wave 2 · Trust and architectural boundaries
 
 - [x] **#11** Configuration hygiene and secret isolation · GREEN
-- [ ] **#5** Type safety and boundary validation · GREEN
+- [x] **#5** Type safety and boundary validation · GREEN
 - [ ] **#12** Redundant defensive checks · GREEN
 - [ ] **#14** Architectural layer boundaries · RED
 
@@ -361,3 +361,11 @@ The previous reader accepted a missing review, a null actor and malformed gate l
 ### Phase C · EmDash host interface
 
 Removing seven as-never casts exposed 13 compiler errors. A malformed save event originally entered the hook. Its validation now precedes storage access. Bound optional host methods at use and paired original Zod inputs with typed handlers. Two explicit adapter assertions remain for the generic KV facade and the host-validated input. The public createPlugin signature is unchanged. Reviewed hook timing, permissions, paths and capability failures. 491 plugin tests, 38 workerd tests, typechecks, Knip, byte budgets and all five declarations passed.
+
+### Phase D · Rust gate correction
+
+The [GitHub validation job](https://github.com/schiste/Aexeo/actions/runs/52412755472/job/162128613706) caught a redundant clone in C/config/env.rs:32 from the path-order fixture. Use a borrowed one-element slice and run both strict and all-target Clippy. The change is test-only.
+
+### Phase D · Boundary verification
+
+All 67 original lint findings and the portable-block double cast are resolved. Compiler-option removal, a new unguarded Python reader and an as-never argument all failed isolated negative probes. Source lint and the second check passed in 0.07 s and 0.10 s. CI uses the checked-in lint rules and a companion script. Verified Rust formatting, both Clippy jobs with warnings denied, 1,985 Rust tests and a follow-up path-order test, 43 Jev tests, 491 plugin tests and 38 workerd tests. Five published declarations, both WASM builds, eight smoke scripts, budgets, configuration, docs and quality checks passed. Earlier jobs on #1187, #1188 and #1190 reported the same test clone. Reviewed the borrowed slice correction and guard changes for unchanged runtime behavior. GitHub reruns on later commits remain pending.

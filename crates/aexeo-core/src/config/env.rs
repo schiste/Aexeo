@@ -29,7 +29,7 @@ mod tests {
     #[test]
     fn current_directory_precedes_python_path_in_platform_order() {
         let cwd = PathBuf::from("project");
-        assert_eq!(search_roots(cwd.clone(), None), [cwd.clone()]);
+        assert_eq!(search_roots(cwd.clone(), None), std::slice::from_ref(&cwd));
         let paths = env::join_paths(["first directory", "second"]).unwrap();
         assert_eq!(
             search_roots(cwd.clone(), Some(&paths)),

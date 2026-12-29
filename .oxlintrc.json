@@ -3,13 +3,28 @@
     {
       "files": ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx"],
       "rules": {
+        "typescript/no-explicit-any": "error",
+        "typescript/no-non-null-assertion": "error",
+        "typescript/ban-ts-comment": "error",
+        "typescript/no-unsafe-function-type": "error",
         "no-restricted-properties": ["error", {
+          "object": "JSON", "property": "parse",
+          "message": "Parse to unknown in json.ts and check the shape at the boundary."
+        }, {
+          "property": "json",
+          "message": "Read untrusted HTTP JSON through the unknown-returning response adapter."
+        }, {
           "object": "process", "property": "env",
           "message": "Read environment variables in the startup configuration module."
         }]
       }
     },
-    { "files": ["packages/aexeo-emdash/src/env.ts"], "rules": { "no-restricted-properties": "off" } },
+    { "files": ["packages/aexeo-emdash/src/env.ts"], "rules": {
+      "no-restricted-properties": ["error", { "object": "JSON", "property": "parse" }, { "property": "json" }]
+    } },
+    { "files": ["packages/aexeo-emdash/src/json.ts"], "rules": {
+      "no-restricted-properties": ["error", { "object": "process", "property": "env" }]
+    } },
     { "files": ["**/*.js", "**/*.mjs"], "rules": { "no-unused-vars": "error" } }
   ],
   "rules": {
