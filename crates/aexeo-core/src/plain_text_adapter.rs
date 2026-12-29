@@ -9,7 +9,7 @@ pub fn gate_source_positions(
     gate: &crate::content_gate::ContentGate,
     result: &crate::content_gate::ContentGateResult,
 ) -> Option<Vec<Option<(usize, usize)>>> {
-    if !crate::markdown_adapter::prose_gate_has_positions(gate) {
+    if !crate::source_mapping::positions::prose_gate_has_positions(gate) {
         return None;
     }
     Some(
