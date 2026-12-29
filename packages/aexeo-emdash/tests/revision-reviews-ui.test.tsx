@@ -1,10 +1,32 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RevisionReviewInstructions, ReviewHistory } from "../src/admin/RevisionReviews.js";
+import { reviewView, RevisionReviewInstructions, ReviewHistory } from "../src/admin/RevisionReviews.js";
 import { initialHistory, reviewHistory } from "../src/admin/review-history.js";
 import { cancelRequest, readLatest, runExclusive } from "../src/admin/requests.js";
 import {
   loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
 } from "../src/admin/review-api.js";
+
+it("keeps gate-local indices without retaining report details in editor state", () => {
+  const finding = {
+    rule_id: "r", path: "x".repeat(100_000), line: 1, column: 1, severity: "warning",
+    suggestion: null, message: "Same", scope: "page",
+  } as const;
+  const gate = { scope: "document", required_capability: "text", status: "failed", blocking: false, reason: null } as const;
+  const view = reviewView({
+    status: "evaluated", audit_id: "a", revision: "r", revision_status: "stale", preset: "p", limitation: "local",
+    report: { input_id: "id", preset: "p", applied_fixes: [], gates: [
+      { ...gate, gate_id: "one", findings: [finding, finding] },
+      { ...gate, gate_id: "two", findings: [finding] },
+      { ...gate, gate_id: "three", status: "not_checked", reason: "missing", findings: [] },
+    ] },
+  });
+  expect(view.choices).toEqual([
+    { gate: "one", index: 0, text: "Same" }, { gate: "one", index: 1, text: "Same" },
+    { gate: "two", index: 0, text: "Same" },
+  ]);
+  expect(view.gates[2]).toEqual({ gate_id: "three", status: "not_checked", reason: "missing" });
+  expect(new TextEncoder().encode(JSON.stringify(view)).length).toBeLessThan(512);
+});
 
 describe("revision client", () => {
   afterEach(() => { vi.unstubAllGlobals(); });

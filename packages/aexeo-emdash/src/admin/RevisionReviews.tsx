@@ -38,13 +38,23 @@ export function RevisionReviewInstructions(): React.JSX.Element {
     <p>Audit a specific revision or retrieve an existing report. Reviews annotate findings; they never suppress them or carry over to another audit.</p></>;
 }
 
+// Keep the gate-local index used by the review key, including repeated messages.
+export function reviewView({ audit_id, revision, revision_status, preset, limitation, report }: Audit) {
+  return {
+    audit_id, revision, revision_status, preset, limitation,
+    gates: report.gates.map(({ gate_id, status, reason }) => ({ gate_id, status, reason })),
+    choices: report.gates.flatMap(({ gate_id, findings }) =>
+      findings.map(({ message }, index) => ({ gate: gate_id, index, text: message }))),
+  };
+}
+
 /** Review an exact audit without implying that its conclusions apply to later revisions. */
 export function RevisionReviews(): React.JSX.Element {
   const [collection, setCollection] = useState("");
   const [id, setId] = useState("");
   const [revision, setRevision] = useState("");
   const [auditId, setAuditId] = useState("");
-  const [audit, setAudit] = useState<Audit | null>(null);
+  const [audit, setAudit] = useState<ReturnType<typeof reviewView> | null>(null);
   const [selected, setSelected] = useState("");
   const [decision, setDecision] = useState<ReviewDecision>("retain_with_explanation");
   const [explanation, setExplanation] = useState("");
@@ -75,11 +85,11 @@ export function RevisionReviews(): React.JSX.Element {
     cancelRequest(historyReads);
     dispatchHistory({ type: "clear" });
   };
-  const choices = audit?.report.gates.flatMap(g => g.findings.map((f, index) => ({ gate: g.gate_id, index, text: f.message }))) ?? [];
+  const choices = audit?.choices ?? [];
   const choice = selected === "" ? undefined : choices[Number(selected)];
   const show = (result: AuditResponse) => {
     clearHistory(); setSelected(""); setExplanation("");
-    if (result.status === "evaluated") { setAudit(result); setAuditId(result.audit_id); setMessage(""); }
+    if (result.status === "evaluated") { setAudit(reviewView(result)); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
   const auditFailed = (error: unknown) => {
@@ -162,7 +172,7 @@ export function RevisionReviews(): React.JSX.Element {
     {audit && <div>
       <p>Revision {audit.revision} — {audit.revision_status} at last load. Preset: {audit.preset}. Audit ID: {audit.audit_id}</p>
       <p>{audit.limitation}</p>
-      <ul>{audit.report.gates.map(g => <li key={g.gate_id}>{g.gate_id}: {g.status}{g.reason ? ` — ${g.reason}` : ""}</li>)}</ul>
+      <ul>{audit.gates.map(g => <li key={g.gate_id}>{g.gate_id}: {g.status}{g.reason ? ` — ${g.reason}` : ""}</li>)}</ul>
       {choices.length > 0 && <div>
         <label>Finding <select value={selected} onChange={e => { invalidateAudit(); clearHistory(); setMessage(""); setSelected(e.target.value); setExplanation(""); }}><option value="">Select a finding</option>{choices.map((item, index) => <option key={`${item.gate}:${item.index}`} value={index}>{item.gate}: {item.text}</option>)}</select></label>
         {choice && <div>
