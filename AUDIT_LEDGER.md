@@ -738,3 +738,7 @@ Stable sibling locks cover command artifacts, retention and trends. Checkpoint p
 ### Phase C · IndexNow submissions
 
 Lock the resolved ledger across attempt allocation, POST and atomic publication. Compare the observed retry generation under lock. Ten explicit callers retained ten attempts. Ten waiters on one retryable attempt made one 429 request. Ten subsequent concurrent retry callers made one successful POST. All 17 tests passed. Reviewed URL identity, rejected responses and no replay after recorded acceptance. The remote crash window remains.
+
+### Phase C · Bing and Search Console
+
+Serialize trend appends. Publish Search Console rows from the exact in-memory artifact, retaining the existing public file adapter. Atomic CSV replacement preserves the previous complete file on write failure. Seven tests passed, including ten concurrent Bing writers, malformed history preservation and replacement of shared latest. Reviewed row ordering, formats and CLI behavior.

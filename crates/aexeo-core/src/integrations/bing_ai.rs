@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{ensure_reports_dir, normalize_audit_path_to_route, now_epoch_seconds};
-use crate::reporting::reports_dir;
+use super::{normalize_audit_path_to_route, now_epoch_seconds};
+use crate::error::missing_as_none;
+use crate::file_lock::FileLock;
+use crate::reporting::{reports_dir, write_private_file};
 use crate::site::route_from_urlish;
 use crate::verification::load_audit_artifact;
 
@@ -381,23 +383,27 @@ pub fn record_bing_ai_trend(
     source_path: &Path,
     audit_path: Option<&Path>,
 ) -> Result<BingAiTrendSnapshot> {
-    let mut history = load_bing_ai_trends(root)?;
     let snapshot = build_bing_ai_trend_snapshot(source_path, audit_path)?;
+    let path = bing_ai_trend_path(root);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let _lock = FileLock::acquire(&path)?;
+    let mut history = read_trends(&path)?;
     history.push(snapshot.clone());
-    ensure_reports_dir(root)?;
-    fs::write(
-        bing_ai_trend_path(root),
-        serde_json::to_string_pretty(&history)?,
-    )?;
+    write_private_file(&path, &serde_json::to_vec_pretty(&history)?)?;
     Ok(snapshot)
 }
 
 pub fn load_bing_ai_trends(root: &Path) -> Result<Vec<BingAiTrendSnapshot>> {
-    let path = bing_ai_trend_path(root);
-    if !path.exists() {
+    read_trends(&bing_ai_trend_path(root))
+}
+
+fn read_trends(path: &Path) -> Result<Vec<BingAiTrendSnapshot>> {
+    let Some(text) = missing_as_none(fs::read_to_string(path))? else {
         return Ok(Vec::new());
-    }
-    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+    };
+    Ok(serde_json::from_str(&text)?)
 }
 
 fn compare_bing_ai_routes(
@@ -536,6 +542,48 @@ mod tests {
         }
         fs::write(path, text).unwrap();
     }
+    #[test]
+    fn ten_concurrent_bing_imports_keep_every_snapshot() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let start = &std::sync::Barrier::new(10);
+        std::thread::scope(|scope| {
+            for id in 1..=10 {
+                let source = root.join(format!("{id}.csv"));
+                write(
+                    &source,
+                    &format!("url,query,citations\nhttps://example.com/docs,docs,{id}\n"),
+                );
+                scope.spawn(move || {
+                    start.wait();
+                    record_bing_ai_trend(root, &source, None).unwrap();
+                });
+            }
+        });
+        let mut totals: Vec<_> = load_bing_ai_trends(root)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.total_citations)
+            .collect();
+        totals.sort_unstable();
+        assert!(totals.into_iter().eq(1..=10));
+    }
+
+    #[test]
+    fn invalid_bing_history_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("source.csv");
+        write(
+            &source,
+            "url,query,citations\nhttps://example.com/docs,docs,1\n",
+        );
+        let path = bing_ai_trend_path(root);
+        write(&path, "corrupt");
+        assert!(record_bing_ai_trend(root, &source, None).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "corrupt");
+    }
+
     #[test]
     fn imports_bing_ai_csv_exports() {
         let temp_dir = tempfile::tempdir().unwrap();

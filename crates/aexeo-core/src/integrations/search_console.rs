@@ -28,8 +28,15 @@ pub fn export_search_console_rows(
     site_url: Option<&str>,
 ) -> Result<Vec<SearchConsoleExportRow>> {
     let artifact = load_audit_artifact(audit_path)?;
+    Ok(project_search_console_rows(&artifact, site_url))
+}
+
+pub(super) fn project_search_console_rows(
+    artifact: &aexeo_contracts::AuditArtifact,
+    site_url: Option<&str>,
+) -> Vec<SearchConsoleExportRow> {
     let mut rows = BTreeMap::<String, SearchConsoleExportRow>::new();
-    for finding in artifact.findings {
+    for finding in &artifact.findings {
         let Some(route) = normalize_audit_path_to_route(&finding.path) else {
             continue;
         };
@@ -65,12 +72,12 @@ pub fn export_search_console_rows(
             row.rule_groups.push(group);
         }
         if !row.rule_ids.contains(&finding.rule_id) {
-            row.rule_ids.push(finding.rule_id);
+            row.rule_ids.push(finding.rule_id.clone());
         }
     }
     let mut rows = rows.into_values().collect::<Vec<_>>();
     rows.sort_by(|left, right| left.route.cmp(&right.route));
-    Ok(rows)
+    rows
 }
 
 pub(super) fn render_search_console_rows_csv(rows: &[SearchConsoleExportRow]) -> Result<String> {
@@ -118,5 +125,20 @@ mod tests {
         let rows = export_search_console_rows(&audit_path, Some("https://example.com")).unwrap();
         assert_eq!(rows[0].route, "about");
         assert_eq!(rows[0].errors, 1);
+
+        // A second publication can replace latest after this run wrote it.
+        let first = load_audit_artifact(&audit_path).unwrap();
+        let other = fs::read_to_string(&audit_path)
+            .unwrap()
+            .replace("about", "contact");
+        fs::write(&audit_path, other).unwrap();
+        assert_eq!(
+            export_search_console_rows(&audit_path, None).unwrap()[0].route,
+            "contact"
+        );
+        assert_eq!(
+            project_search_console_rows(&first, Some("https://example.com")),
+            rows
+        );
     }
 }
