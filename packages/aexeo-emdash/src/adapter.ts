@@ -340,40 +340,65 @@ function stringOrEmpty(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** Map unchanged blocks by identity. Ambiguous aliases, cycles and excessive
- * input fail closed; synthesized components intentionally have no source path. */
-function portableTextSourcePaths(data: Record<string, unknown>, blocks: readonly PortableTextBlock[]): Array<Array<string | number> | null> | undefined {
-  if (blocks.length === 0) return undefined;
-  const targets = new WeakSet<object>(blocks);
-  const paths = new WeakMap<object, Array<string | number>>();
+const SOURCE_PATH_LIMIT = 50_000;
+const SOURCE_PATH_DEPTH = 64;
+type SourcePath = Array<string | number>;
+
+/** Each pass gets its own traversal budget. Stop at original blocks in the
+ * first pass, but keep walking through projected blocks to detect span aliases. */
+function sourcePathsByIdentity(
+  data: Record<string, unknown>, targets: WeakSet<object>, kind: "block" | "span",
+): WeakMap<object, SourcePath> | undefined {
+  const paths = new WeakMap<object, SourcePath>();
   const seen = new WeakSet<object>();
-  const stack: Array<{ value: unknown; path: Array<string | number> }> = [{ value: data, path: ["data"] }];
+  const stack: Array<{ value: object; path: SourcePath; portableChild: boolean }> = [
+    { value: data, path: ["data"], portableChild: false },
+  ];
+  let mapped = false;
   let count = 0;
   let inspected = 0;
   for (;;) {
     const current = stack.pop();
     if (current === undefined) break;
-    if (typeof current.value !== "object" || current.value === null) continue;
-    if (++count > 50_000 || current.path.length > 64 || seen.has(current.value)) return undefined;
+    if (++count > SOURCE_PATH_LIMIT || current.path.length > SOURCE_PATH_DEPTH || seen.has(current.value)) return undefined;
     seen.add(current.value);
-    if (targets.has(current.value)) { paths.set(current.value, current.path); continue; }
+    if (targets.has(current.value)) {
+      if (kind === "block") {
+        paths.set(current.value, current.path);
+        mapped = true;
+        continue;
+      }
+      if (current.portableChild && isPortableTextSpan(current.value)) {
+        paths.set(current.value, [...current.path, "text"]);
+        mapped = true;
+      }
+    }
     if (Array.isArray(current.value)) {
       for (let i = 0; i < current.value.length; i++) {
-        if (++inspected > 50_000) return undefined;
+        if (++inspected > SOURCE_PATH_LIMIT) return undefined;
         const value: unknown = current.value[i];
-        if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, i] });
+        if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, i], portableChild: current.portableChild });
       }
-    } else {
+    } else if (isRecord(current.value)) {
       for (const key in current.value) {
         if (!Object.hasOwn(current.value, key)) continue;
-        if (++inspected > 50_000) return undefined;
-        const value = (current.value as Record<string, unknown>)[key];
-        if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, key] });
+        if (++inspected > SOURCE_PATH_LIMIT) return undefined;
+        const value = current.value[key];
+        if (typeof value === "object" && value !== null) {
+          const portableChild = kind === "span" && key === "children" && isPortableTextBlockCandidate(current.value);
+          stack.push({ value, path: [...current.path, key], portableChild });
+        }
       }
     }
   }
-  const result = blocks.map((block) => paths.get(block) ?? null);
-  return result.some((path) => path !== null) ? result : undefined;
+  return mapped ? paths : undefined;
+}
+
+/** Synthesized components intentionally have no source path. */
+function portableTextSourcePaths(data: Record<string, unknown>, blocks: readonly PortableTextBlock[]): Array<SourcePath | null> | undefined {
+  if (blocks.length === 0) return undefined;
+  const paths = sourcePathsByIdentity(data, new WeakSet(blocks), "block");
+  return paths && blocks.map(block => paths.get(block) ?? null);
 }
 
 type ExtractedBody = { blocks: PortableTextBlock[]; capabilities?: BodyCapability[] };
@@ -418,7 +443,6 @@ function bodyWithCapabilities(blocks: PortableTextBlock[], capabilities: BodyCap
   return capabilities.length === BODY_CAPABILITIES.length ? { blocks } : { blocks, capabilities };
 }
 
-/** A selection asserts that the listed fields constitute the rendered body, in order. */
 /** Locate unchanged span objects inside projected blocks. Ambiguous aliases,
  * cycles and oversized inputs fail closed; generated spans have no CMS path. */
 function portableTextSourceSpanPaths(
@@ -431,51 +455,20 @@ function portableTextSourceSpanPaths(
   for (const [i, block] of blocks.entries()) {
     if (blockPaths?.[i]) continue;
     for (const child of block.children) {
-      if (++targetCount > 50_000) return undefined;
+      if (++targetCount > SOURCE_PATH_LIMIT) return undefined;
       targets.add(child);
     }
   }
   if (targetCount === 0) return undefined;
-  const paths = new WeakMap<object, Array<string | number>>();
-  const seen = new WeakSet<object>();
-  const stack: Array<{ value: unknown; path: Array<string | number>; portableChild: boolean }> = [
-    { value: data, path: ["data"], portableChild: false },
-  ];
-  let mapped = false;
-  let count = 0;
-  let inspected = 0;
-  for (;;) {
-    const current = stack.pop();
-    if (current === undefined) break;
-    if (typeof current.value !== "object" || current.value === null) continue;
-    if (++count > 50_000 || current.path.length > 64 || seen.has(current.value)) return undefined;
-    seen.add(current.value);
-    if (current.portableChild && targets.has(current.value) && isPortableTextSpan(current.value)) {
-      paths.set(current.value, [...current.path, "text"]);
-      mapped = true;
-    }
-    if (Array.isArray(current.value)) {
-      for (let i = 0; i < current.value.length; i++) {
-        if (++inspected > 50_000) return undefined;
-        const value: unknown = current.value[i];
-        if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, i], portableChild: current.portableChild });
-      }
-    } else {
-      for (const key in current.value) {
-        if (!Object.hasOwn(current.value, key)) continue;
-        if (++inspected > 50_000) return undefined;
-        const value = (current.value as Record<string, unknown>)[key];
-        if (typeof value === "object" && value !== null) stack.push({ value, path: [...current.path, key], portableChild: key === "children" && isPortableTextBlockCandidate(current.value) });
-      }
-    }
-  }
-  if (!mapped) return undefined;
+  const paths = sourcePathsByIdentity(data, targets, "span");
+  if (!paths) return undefined;
   return blocks.map((block, index) => {
     if (blockPaths?.[index]) return null;
     return block.children.map(child => paths.get(child) ?? null);
   });
 }
 
+/** A selection asserts that the listed fields constitute the rendered body, in order. */
 function extractSelectedContent(data: Record<string, unknown>, fields: readonly string[], mappings: CustomBlockMappings | undefined, coverage: UnmappedComponents): ExtractedBody | null {
   if (fields.length === 0 || new Set(fields).size !== fields.length || fields.some((field) => typeof field !== "string" || field.length === 0)) return null;
   const all = ["text", "headings", "paragraphs", "links"] as const;
