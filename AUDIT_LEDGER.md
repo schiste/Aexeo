@@ -1075,3 +1075,35 @@ Verify loads the projected baseline, including findings and partial status. Perf
 ### Phase D · Verification and CI
 
 Enabled `npm run check:payloads` in CI. Twenty sites cleared. It finished in 0.55 s on a clean install and rejected seeded SQL wildcard, missing projection, missing page bound and direct ORM return. Full local checks passed with 2,043 Rust, 617 plugin, 48 Worker and 60 Jev tests, WASM suites, five unchanged public declaration hashes, five bundle budgets, 24 release checks, both Clippy checks, formatting, all typechecks, duplication at 1.492%, Gitleaks and quality. Diff review covered replay and wire parity, actor fields, failure handling and read freshness. Retained-size tests measure selected fixtures, not a global memory limit. GitHub CI is still processing the queue.
+
+## #10 · CPU hotspots and render thrashing
+
+### Phase A · Discovery at 4b1e67c
+
+Each row is a module-scoped read-only review. Counts below describe source operations before patching. R denotes `crates/aexeo-core/src`, E and W denote the plugin and Worker.
+
+| Location | Defect and risk | Proposed fix |
+| --- | --- | --- |
+| R/surfaces.rs:225–237,287–448,747–756 | Linear duplicate lookup per insertion costs 49,995,000 predicate checks for 10,000 distinct records. | Index the seven identity fields. Keep the first evidence and final stable order. |
+| R/html_rules.rs:252–291,317–326 | SEO012 normalizes a target's alternates for every incoming edge. 100 mutually linked locales imply up to a million normalizations. | Cache normalized targets once per page during a rule run. Keep source duplicates and order. |
+| R/link_report.rs:1359–1386 | Redirect coverage reparses verified aliases for every arrival and hop. | Index normalized verified aliases per page without changing chain verification or canonical reporting. |
+| R/runtime.rs:1727–1739,2139–2159, runtime/snapshot.rs:85–93, reporting.rs:1238–1265 | Enabled checkpoints repeatedly clone every retained page and buffer pretty JSON. | Borrow snapshot state and stream into the same private atomic writer. Verify byte parity, cleanup and resume. |
+| R/runtime/playwright.rs:277–289,370–382 | Both embedded runners block on directory creation and optional event file writes. | Await asynchronous file operations, preserve sequencing and errors, and bound event serialization work. |
+| R/intelligence/truth.rs:238–248,299,702–861,1035–1056 | Multiple passes parse the same structured metadata to infer organization, product and provenance. | Reuse parsed evidence within one inference call. Preserve weights, exclusions and order. |
+| E/src/plugin.ts:395–460,1197–1202 | Telemetry repeatedly filters the same documents, even without an info sink. A known incomplete inventory triggers an unused second full comparison. | Fuse aggregate counts and skip unnecessary work. Preserve per-route guards, coverage reason and cleanup. |
+| E/src/plugin.ts:488,683,1121–1125,1359–1366, stored-records.ts:30–63 | A failure or save can decode unrelated full bodies on every identity check. | Narrow by identity before deep validation. Keep fresh snapshots, legacy documents and malformed exclusions. |
+| E/src/fragment-evaluation.ts:28,43, adapter.ts:347–348,392–437 | Each field repeats two source-tree walks. Per-field targets and independent depth, alias and 50,000-node cutoffs are significant. | Reuse only proven unambiguous walks on the private source snapshot. Fall back for complex inputs. |
+| E/src/suppressions.ts:94–144,159–175, presence-check.ts:459–479 | Route globs compile to potentially backtracking patterns and rerun per finding. Unmatched parentheses rescan suffixes. | Bound matching work, preselect applicable policies per context and use a linear name scan. Preserve UTF-16 matching and exact disambiguation. |
+| E/src/data-route.ts:179–195,237–240 | Repeated filters and severity sort duplicate work on already classified findings. | Stable severity buckets and one pass for totals. Keep sitewide counts separate. |
+| E/src/admin/finding-display.tsx:30–54,70–126, Findings.tsx:90–91,137–146, PillarView.tsx:113–122 | Large route and sitewide lists build all rows on refresh. Link maps and route counts repeat even with unchanged data. | Bound mounted rows with independent accessible paging, retain order and totals, and memoize stable regions. Test real component work. |
+| E/src/admin/RevisionReviews.tsx:17–32,175–191, Facts.tsx:229–323 | Typing rebuilds the choices and review history. Action states rebuild validation details. | Isolate stable controls and bound large reports without changing gate-local selection or discarding edits. |
+| W/src/worker.ts:166–174, content-presets.ts:118–138 | Every response allocates an extra findings vector including when presets produce no additions. | Reuse validated local arrays while keeping v1 and v2 envelopes and full input validation. |
+
+Exclude bounded static lookup lists, CLI startup I/O, deliberately fresh revision comparisons and required JSON strings at SDK, WASM and runner protocol boundaries. Reusing serialized mutable host inputs between distinct evaluation callbacks risks stale evidence. No layout read/write loops, scroll state context, or hot-loop Rust regex compilation surfaced.
+
+
+The regex gate also identified ambiguous whitespace matching at W/src/worker.ts:78. Parse the scheme and token separately while retaining case, surrounding whitespace and the existing authentication comparison.
+
+### Phase B · CPU gates
+
+Added development-only eslint-plugin-regexp via Oxlint, node/no-sync, React compiler checks and targeted AST and source checks. Initial run detected 28 repeated-work sites and two regex findings in 0.97 s combined. Synthetic loop probes, Knip dependency and export checks and diff checks passed. The source checks guard known patterns. Behavioral tests cover actual work and output.

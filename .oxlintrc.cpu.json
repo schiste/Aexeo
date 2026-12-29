@@ -1,0 +1,22 @@
+{
+  "plugins": [
+    "node",
+    "react"
+  ],
+  "jsPlugins": [
+    "eslint-plugin-regexp"
+  ],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "node/no-sync": "error",
+    "react/preserve-manual-memoization": "error",
+    "react/set-state-in-render": "error",
+    "react/refs": "error",
+    "react/purity": "error",
+    "regexp/no-super-linear-backtracking": "error",
+    "regexp/no-super-linear-move": "error",
+    "regexp/no-dupe-disjunctions": "error"
+  }
+}
