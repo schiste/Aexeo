@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,6 +40,14 @@ class BatchAuditTests(unittest.TestCase):
             runner.return_value.stdout = b'{"gates":[]}'
             with self.assertRaises(ValueError):
                 audit_batch.audit("article", self.cases, self.reviews, "cli", "text")
+
+    def test_cli_buffers_only_json_and_still_propagates_process_failure(self):
+        with patch("audit_batch.subprocess.run") as runner:
+            runner.return_value.returncode = 3
+            with self.assertRaisesRegex(ValueError, "Aexeo evaluation failed"):
+                audit_batch.audit("article", self.cases, self.reviews, "cli", "text")
+        self.assertEqual(runner.call_args.kwargs.get("stdout"), subprocess.PIPE)
+        self.assertEqual(runner.call_args.kwargs.get("stderr"), subprocess.DEVNULL)
 
     @unittest.skipUnless(os.environ.get("AEXEO_TEST_CLI"), "real CLI not supplied")
     def test_real_cli_reports_known_and_missing_reviews(self):

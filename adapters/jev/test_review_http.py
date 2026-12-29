@@ -1,6 +1,8 @@
+import io
 import json
 import threading
 import unittest
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -46,6 +48,41 @@ class HttpReviewTests(unittest.TestCase):
         self.assertEqual(body["state"], {"claim": "claim", "source": "source"})
         self.assertEqual(result["support"], "supported")
         self.assertEqual(result["reliability"], "uncertain")
+
+    def test_provider_reply_budget_includes_whitespace_and_closes_streams(self):
+        limit = 1024 * 1024
+        exact = b"{}".ljust(limit)
+        for size, declared in [(limit, None), (limit + 1, None), (limit + 1, limit + 1)]:
+            response = io.BytesIO(exact.ljust(size))
+            response.length = declared
+            with (self.subTest(size=size, declared=declared),
+                  patch("urllib.request.build_opener") as opener,
+                  patch.object(response, "read", wraps=response.read) as read):
+                opener.return_value.open.return_value = response
+                if size == limit:
+                    self.assertEqual(review.request_json("mock"), {})
+                else:
+                    with self.assertRaisesRegex(ValueError, "response exceeds"):
+                        review.request_json("mock")
+                self.assertTrue(response.closed)
+                if declared is None:
+                    read.assert_called_once_with(limit + 1)
+                else:
+                    read.assert_not_called()
+
+    def test_truncated_reply_fails_even_when_received_json_is_complete(self):
+        class Truncated(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "4")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        with LocalServer(Truncated) as endpoint, self.assertRaises(IncompleteRead):
+            review.request_json(endpoint)
 
     def test_redirect_is_rejected_without_forwarding_key(self):
         destination_requests = []

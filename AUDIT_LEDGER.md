@@ -1039,3 +1039,7 @@ Plan claims once and stream corpus validation, storing only referenced sentence 
 ### Phase C · Layer views
 
 Load and refresh now project the selected layer before updating state. Four route link fields and visible finding fields remain. A fixture with 100 KB paths and titles retains less than 1 KiB. Reviewed remounts on layer change, cancellation, legacy defaults, secondary chips, original totals and fallback counts. Both typechecks, 28 tests and scoped gates passed.
+
+### Phase C · Provider and child output
+
+Adopted a 1 MiB single-response budget consistent with the semantic adapter, including whitespace. Larger Jev or CLEF replies now fail explicitly. Fixed-length short responses still fail even if the partial bytes are valid JSON. Only child stdout is buffered. Reviewed closure, redaction and exit-code handling. All 60 Jev tests passed including loopback and real CLI, plus Ruff.
