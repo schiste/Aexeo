@@ -19,6 +19,23 @@ class BatchTests(unittest.TestCase):
                                     lambda *args: calls.append(args), existing=checkpoint)
                 self.assertEqual(calls, [])
 
+    def test_invalid_threshold_never_reaches_a_provider(self):
+        for value in (True, False, float("inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "threshold"):
+                batch.run_cases(self.examples, "jev-version", value, 2, "key",
+                                lambda *_: self.fail("provider invoked"))
+
+    def test_stale_review_provenance_never_resumes_a_batch(self):
+        response = {"model": "pinned", "answers": {"support": {"type": "choice", "choice": "supported", "probabilities": {"supported": 0.9}}}}
+        for provider in ("jev", "clef"):
+            record = review.review_from_response("A", "B", "uncertain", 0.9, response, provider)
+            for stale in (dict(record, reliability="reliable"), dict(record, reviewer=provider + ":other"),
+                          dict(record, provenance=dict(record["provenance"], threshold="0.8")),
+                          dict(record, provenance=dict(record["provenance"], protocol="other"))):
+                with self.subTest(provider=provider, record=stale), self.assertRaises(ValueError):
+                    batch.run_cases(self.examples, "pinned", 0.9, 2, "key", lambda *_: self.fail("provider invoked"),
+                                    existing=[{"id": "one", "review": stale}], provider=provider)
+
     def test_bounded_batch_does_not_send_labels(self):
         calls = []
         def fake(*args):

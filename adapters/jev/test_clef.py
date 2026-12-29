@@ -33,6 +33,19 @@ class ClefTests(unittest.TestCase):
         self.assertEqual(result["reviewer"], "clef:llm-clef-flash")
         self.assertEqual(result["provenance"]["protocol"], "aexeo-clef-support-v1")
 
+    def test_invalid_threshold_is_rejected_before_fetching_or_resuming(self):
+        with patch("urllib.request.build_opener") as opener:
+            with self.assertRaisesRegex(ValueError, "threshold"):
+                clef.fetch_review("claim", "source", clef.MODEL, "uncertain", True, "")
+            opener.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "checkpoint.json"
+            cases = [{"id": "one", "claim": "claim", "source_text": "source"}]
+            result = review.review_from_response("claim", "source", "uncertain", 1, self.response(), provider="clef")
+            clef.write_checkpoint(file, [{"id": "one", "review": result}])
+            with self.assertRaisesRegex(ValueError, "threshold"):
+                clef.read_checkpoint(file, cases, True)
+
     def test_unexpected_provider_model_is_rejected(self):
         with patch("urllib.request.build_opener") as opener:
             opener.return_value.open.return_value = io.BytesIO(json.dumps(self.response("other")).encode())

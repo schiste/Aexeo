@@ -857,3 +857,7 @@ Unified block and span traversal. Reviewed separate pass budgets, alias detectio
 ### Phase C · Jev support thresholds
 
 Live and saved decisions share labels, protocol and threshold checks. Booleans previously produced unreadable provenance strings. Reviewed rejection before transport, both providers and equality at 0, 0.9 and 1. 49 tests passed with the CLI, 52 after batch integration.
+
+### Phase C · Checkpoint compatibility
+
+Shared resume policy checks provider, model, protocol, threshold and unassessed sources. Confirmed two failing boolean cases now pass before any provider I/O. Reviewed stale provenance rejection and checkpoint ownership. All 52 Jev tests passed with the real CLI.
