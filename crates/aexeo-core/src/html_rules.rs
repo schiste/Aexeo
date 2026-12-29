@@ -121,6 +121,7 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
     let site_config = config.site();
     let rules = config.rules();
     let site_url = site_config.site_url;
+    let mut reciprocal_targets = BTreeMap::<&str, BTreeSet<String>>::new();
     let mut duplicate_metadata_clusters = BTreeMap::<(String, String), Vec<String>>::new();
 
     for page in site.route_pages() {
@@ -288,14 +289,14 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
                         .with_subject(alternate.href.as_str()),
                     );
                 }
-                normalized_targets.push((alternate.hreflang.clone(), target));
+                normalized_targets.push(target);
             }
         }
 
         if rules.require_hreflang_self
             && normalized_targets
                 .iter()
-                .all(|(_, target)| target != &canonical_route)
+                .all(|target| target != &canonical_route)
         {
             findings.push(finding(
                 "SEO008",
@@ -314,16 +315,20 @@ pub fn run_html_rules(site: &Site, config: &Config) -> Vec<Finding> {
             ));
         }
 
-        for (_, target) in normalized_targets {
+        for target in normalized_targets {
             let Some(target_page) = site.page(&target) else {
                 continue;
             };
-            let reciprocal_targets: BTreeSet<String> = target_page
-                .alternate_links
-                .iter()
-                .filter_map(|link| normalize_project_href(&link.href, site_url))
-                .collect();
-            if !reciprocal_targets.contains(&page.route) {
+            let targets = reciprocal_targets
+                .entry(&target_page.route)
+                .or_insert_with(|| {
+                    target_page
+                        .alternate_links
+                        .iter()
+                        .filter_map(|link| normalize_project_href(&link.href, site_url))
+                        .collect()
+                });
+            if !targets.contains(&page.route) {
                 findings.push(
                     finding(
                         "SEO012",
@@ -489,6 +494,30 @@ mod tests {
         assert!(rule_ids.contains("SEO008"));
         assert!(rule_ids.contains("SEO009"));
         assert!(rule_ids.contains("SEO011"));
+    }
+
+    #[test]
+    fn reciprocal_checks_preserve_duplicate_edges_and_finding_order() -> anyhow::Result<()> {
+        let temp_dir = tempfile::tempdir()?;
+        let root = temp_dir.path();
+        let alternates = r#"<link rel="alternate" hreflang="fr" href="/fr">
+            <link rel="alternate" hreflang="de" href="/de">
+            <link rel="alternate" hreflang="es" href="/es">"#;
+        write(&root.join("en/index.html"), &alternates.repeat(256));
+        write(&root.join("fr/index.html"), "<title>French</title>");
+        write(&root.join("es/index.html"), "<title>Spanish</title>");
+        write(
+            &root.join("de/index.html"),
+            r#"<link rel="alternate" hreflang="en" href="https://example.com/en/">"#,
+        );
+        let findings = run_html_rules(&load_site(root)?, &Config::default());
+        let subjects = findings
+            .iter()
+            .filter(|finding| finding.rule_id == "SEO012")
+            .map(|finding| finding.subject.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(subjects, [Some("fr"), Some("es")].repeat(256));
+        Ok(())
     }
 
     #[test]

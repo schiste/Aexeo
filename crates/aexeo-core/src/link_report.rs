@@ -1350,17 +1350,20 @@ fn build_link_report_with(
     let resolved = |alias: &InventoryAliasObservation| {
         alias.verified_by.is_some() && inventory_urls.contains(&alias.expected_target)
     };
-    let verified_aliases = aliases_by_page
-        .iter()
-        .flatten()
-        .filter(|alias| resolved(alias))
-        .map(|alias| alias.url.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut verified_aliases = std::collections::BTreeSet::new();
     for (index, page) in input.pages.iter().enumerate() {
-        let resolved_here = aliases_by_page[index]
+        let mut resolved_urls = std::collections::HashSet::new();
+        let mut canonical_resolved = false;
+        for alias in aliases_by_page[index]
             .iter()
             .filter(|alias| resolved(alias))
-            .collect::<Vec<_>>();
+        {
+            verified_aliases.insert(alias.url.clone());
+            canonical_resolved |= alias.verified_by == Some(AliasEvidence::Canonical);
+            if let Some(url) = normalized_url(&alias.url) {
+                resolved_urls.insert(url);
+            }
+        }
         // Every request that redirected here must be accounted for by a
         // verified alias, each through its own chain. An invalid or missing
         // chain may produce only the final URL, but must not disappear from
@@ -1379,18 +1382,13 @@ fn build_link_report_with(
         let redirect_resolved = !redirected.is_empty()
             && redirected.iter().all(|((requested, chain), path)| {
                 requested.is_some_and(|requested| redirect_chain_consistent(requested, chain))
-                    && path[..path.len() - 1].iter().all(|url| {
-                        resolved_here
-                            .iter()
-                            .any(|alias| normalized_url(&alias.url).as_ref() == Some(url))
-                    })
+                    && path[..path.len() - 1]
+                        .iter()
+                        .all(|url| resolved_urls.contains(url))
             });
         if page_redirects[index] && !redirect_resolved {
             coverage_issues.insert("redirect_observed");
         }
-        let canonical_resolved = resolved_here
-            .iter()
-            .any(|alias| alias.verified_by == Some(AliasEvidence::Canonical));
         if canonical_unresolved[index] && !canonical_resolved {
             coverage_issues.insert("canonical_target_unresolved");
         }
@@ -3474,6 +3472,66 @@ mod tests {
             assert!(report.issues.contains(&"redirect_observed".to_string()));
             assert!(!reconciliation(&report).comparable);
         }
+    }
+
+    #[test]
+    fn many_arrivals_require_a_resolved_alias_for_every_normalized_hop() -> anyhow::Result<()> {
+        let mut guide = served(GUIDE, "<main>Guide</main>");
+        let mut pages = vec![crate::link_inventory::InventoryPage {
+            url: GUIDE.into(),
+            disposition: InventoryDisposition::Published,
+            target: None,
+            locale: Some("en".into()),
+        }];
+        for i in 0..256 {
+            let from = format!("https://example.org/from-{i}");
+            let via = format!("https://example.org/via-{i}");
+            guide.redirected_arrivals.push(RedirectedArrival {
+                requested_url: from.clone(),
+                redirect_chain: vec![hop(&from, 301), hop(&via, 302)],
+                redirect_chain_observed: true,
+                status_code: Some(200),
+            });
+            for url in [from, via] {
+                pages.push(crate::link_inventory::InventoryPage {
+                    url: url.replace("example.org", "EXAMPLE.org:443"),
+                    disposition: InventoryDisposition::Redirect,
+                    target: Some(GUIDE.into()),
+                    locale: Some("en".into()),
+                });
+            }
+        }
+        let mut input = incremental_fixture();
+        input.crawl_complete = true;
+        input.pages = vec![guide];
+        input.inventory = Some(InventorySnapshot {
+            identity: input.identity.clone(),
+            complete: true,
+            pages,
+        });
+        let report = build_link_report(&input)?;
+        let aliases = &report.pages[0].inventory_aliases;
+        assert_eq!(aliases.len(), 512);
+        assert!(aliases[0].url.ends_with("/from-0"));
+        assert!(aliases[511].url.ends_with("/via-255"));
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|issue| issue == "redirect_observed")
+        );
+
+        input.pages[0].redirected_arrivals[255]
+            .redirect_chain
+            .push(hop("https://example.org/unknown", 301));
+        let report = build_link_report(&input)?;
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue == "redirect_observed")
+        );
+        Ok(())
     }
 
     #[test]

@@ -1123,3 +1123,7 @@ The mounted 201-item fixture measures one list render through initial load, pend
 ### Phase C · Admin lists
 
 Client pages show up to 100 items per list without new requests. Memoized lists and summary regions preserve the current page through failed refresh. A 201-row DOM fixture read 100 messages from each list initially and zero more through pending and failed refresh. The next two pages read 101 more. Reviewed stable links, coverage totals, shrinking inputs and separate controls. Ten focused cases, typechecks and scoped lint passed.
+
+### Phase C · Surface and link indexing
+
+Index seven-field surface identities, reciprocal alternate targets and normalized per-page alias URLs. Reviewed first-observation precedence, stable ordering, repeated findings and checks for every hop. 79 tests passed including 4,096 duplicate pairs, 768 alternate edges and 256 two-hop arrivals. Formatting, strict Clippy and quality passed.

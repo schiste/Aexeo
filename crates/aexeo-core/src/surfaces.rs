@@ -222,24 +222,41 @@ fn local_artifact_exists(site: &Site, path: &str) -> bool {
     site.indexed_paths.contains(path) || site.root.join(path).exists()
 }
 
-fn add_surface(surfaces: &mut Vec<MachineSurface>, surface: MachineSurface) {
-    if surfaces.iter().any(|existing| {
-        existing.kind == surface.kind
-            && existing.status == surface.status
-            && existing.discovery_source == surface.discovery_source
-            && existing.url == surface.url
-            && existing.path == surface.path
-            && existing.route == surface.route
-            && existing.source_route == surface.source_route
-    }) {
-        return;
+// Confidence and notes belong to the first observation of each identity.
+type SurfaceKey = (
+    MachineSurfaceKind,
+    MachineSurfaceStatus,
+    MachineSurfaceDiscoverySource,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+#[derive(Default)]
+struct SurfaceAccumulator {
+    seen: BTreeSet<SurfaceKey>,
+    ordered: Vec<MachineSurface>,
+}
+
+fn add_surface(surfaces: &mut SurfaceAccumulator, surface: MachineSurface) {
+    let identity = (
+        surface.kind.clone(),
+        surface.status.clone(),
+        surface.discovery_source.clone(),
+        surface.url.clone(),
+        surface.path.clone(),
+        surface.route.clone(),
+        surface.source_route.clone(),
+    );
+    if surfaces.seen.insert(identity) {
+        surfaces.ordered.push(surface);
     }
-    surfaces.push(surface);
 }
 
 fn add_local_artifact(
     site: &Site,
-    surfaces: &mut Vec<MachineSurface>,
+    surfaces: &mut SurfaceAccumulator,
     kind: MachineSurfaceKind,
     path: &str,
     site_url: Option<&str>,
@@ -277,7 +294,7 @@ fn discover_page_surfaces(
     site: &Site,
     page: &Page,
     site_url: Option<&str>,
-    surfaces: &mut Vec<MachineSurface>,
+    surfaces: &mut SurfaceAccumulator,
 ) -> MachineSurfaceRouteSummary {
     let route = page.route.clone();
     let schema_types = collect_schema_types(page);
@@ -495,11 +512,7 @@ fn discover_page_surfaces(
     }
 }
 
-fn add_llms_index_surfaces(
-    site: &Site,
-    site_url: Option<&str>,
-    surfaces: &mut Vec<MachineSurface>,
-) {
+fn add_llms_index_surfaces(site: &Site, site_url: Option<&str>, surfaces: &mut SurfaceAccumulator) {
     let Some(text) = site.llms_text.as_deref() else {
         return;
     };
@@ -535,7 +548,7 @@ fn add_llms_index_surfaces(
     }
 }
 
-fn add_sitemap_surfaces(site: &Site, site_url: Option<&str>, surfaces: &mut Vec<MachineSurface>) {
+fn add_sitemap_surfaces(site: &Site, site_url: Option<&str>, surfaces: &mut SurfaceAccumulator) {
     for route in &site.sitemap_routes {
         add_surface(
             surfaces,
@@ -668,7 +681,7 @@ pub fn discover_machine_surface_graph(
     options: MachineSurfaceOptions<'_>,
 ) -> MachineSurfaceGraph {
     let site_url = normalize_site_url(options.site_url);
-    let mut surfaces = Vec::new();
+    let mut surfaces = SurfaceAccumulator::default();
 
     if site.llms_text.is_some() {
         add_surface(
@@ -753,6 +766,7 @@ pub fn discover_machine_surface_graph(
     add_llms_index_surfaces(site, site_url.as_deref(), &mut surfaces);
     add_sitemap_surfaces(site, site_url.as_deref(), &mut surfaces);
 
+    let mut surfaces = surfaces.ordered;
     surfaces.sort_by(|left, right| {
         left.kind
             .cmp(&right.kind)
@@ -789,6 +803,52 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn keeps_first_surface_per_identity_in_discovery_order() {
+        let mut surfaces = super::SurfaceAccumulator::default();
+        let original = super::MachineSurface {
+            kind: MachineSurfaceKind::MarkdownMirror,
+            status: MachineSurfaceStatus::Present,
+            discovery_source: MachineSurfaceDiscoverySource::StaticLink,
+            url: Some("https://example.com/doc.md".into()),
+            path: Some("doc.md".into()),
+            route: None,
+            source_route: Some("start".into()),
+            confidence: 80,
+            notes: vec!["first".into()],
+        };
+        super::add_surface(&mut surfaces, original.clone());
+        for i in (0..4096).rev() {
+            let surface = super::MachineSurface {
+                source_route: Some(format!("source-{i}")),
+                ..original.clone()
+            };
+            super::add_surface(&mut surfaces, surface.clone());
+            super::add_surface(
+                &mut surfaces,
+                super::MachineSurface {
+                    confidence: 95,
+                    notes: vec!["later".into()],
+                    ..surface
+                },
+            );
+        }
+        let missing = super::MachineSurface {
+            status: MachineSurfaceStatus::Missing,
+            ..original.clone()
+        };
+        super::add_surface(&mut surfaces, missing.clone());
+        assert_eq!(surfaces.ordered.len(), 4098);
+        assert_eq!(surfaces.ordered[0], original);
+        assert_eq!(
+            surfaces.ordered[1].source_route.as_deref(),
+            Some("source-4095")
+        );
+        assert_eq!(surfaces.ordered[1].confidence, 80);
+        assert_eq!(surfaces.ordered[1].notes, ["first"]);
+        assert_eq!(surfaces.ordered.last(), Some(&missing));
     }
 
     #[test]
