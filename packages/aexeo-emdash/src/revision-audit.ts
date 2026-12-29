@@ -1,5 +1,6 @@
 import { isObject, parseJson } from "./json.js";
 import { isContentReport } from "./content-schema.js";
+import { explainUnchecked } from "./gate-projection.js";
 import { adaptContentItem, revisionListCoverage, type CustomBlockMappings, type DescriptionField, type MetadataFields, type EmdashContentItem } from "./adapter.js";
 import { validLinkObservations } from "./content-evaluator.js";
 import type { ContentPresetOptions, ExternalGateTelemetry, LinkProviderTelemetry } from "./content-evaluator.js";
@@ -275,7 +276,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
     } finally {
       if (options.onLinkProviderTelemetry) emitTelemetry(options.onLinkProviderTelemetry, { duration_ms: performance.now() - started, status });
     }
-    if (reason) report = { ...report, gates: report.gates.map((gate) => gate.required_capability === "link_reachability" && gate.status === "not_checked" ? { ...gate, reason } : gate) };
+    if (reason) report = { ...report, gates: explainUnchecked(report.gates, "link_reachability", reason) };
   }
   const latest = await currentOrUnknown(ctx, collection, id);
   let auditId: string;

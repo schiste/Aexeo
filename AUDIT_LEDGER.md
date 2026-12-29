@@ -845,3 +845,7 @@ Shared body coverage and graph visibility across data route, Block Kit and panel
 ### Phase C · Preset projections
 
 Gate summaries share an explicit field allow-list. Full and fragment evaluation use the same gate-indexed finding coordinates and unchecked reason policy. Reviewed provider details, location indexing and error propagation. 57 focused tests including multi-gate coordinates and all three typechecks passed.
+
+### Phase C · Worker and revision projections
+
+Used the same projection in upgraded clients. Reviewed legacy v1 bare results, rejection of incomplete records and distinct revision handling. 131 focused and 37 real worker cases passed with all typechecks.

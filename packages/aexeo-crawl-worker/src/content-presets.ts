@@ -1,5 +1,6 @@
 import {
   isObject, parseJson, isGateSummary, isSourceMapping, isIndexedSourceLocation,
+  explainUnchecked, gateSummary, projectPresetFindings,
   emitTelemetry, addProseRhythmMeasurements, addProseVarianceMeasurements,
   emptyPresetSelectionCounts, selectContentPreset,
 } from "../../aexeo-emdash/src/worker-contract.js";
@@ -146,8 +147,7 @@ export async function contentPresetFindings(
           // Legacy clients cannot represent unchecked gates, so retain their failure.
           if (assessments === undefined) throw error;
           const fallback = checkedReport(local);
-          report = { ...fallback, gates: fallback.gates.map((gate) => gate.required_capability === "extension" && gate.status === "not_checked"
-            ? { ...gate, reason: "external gate provider failed" } : gate) };
+          report = { ...fallback, gates: explainUnchecked(fallback.gates, "extension", "external gate provider failed") };
         } finally {
           if (env.CONTENT_GATE_TELEMETRY === "true") {
             emitTelemetry(writeEvent, { event: "external_gate_provider", duration_ms: performance.now() - started, status });
@@ -166,19 +166,15 @@ export async function contentPresetFindings(
         assessments[document.route] = {
           status: "evaluated", preset: name,
           ...(report.source_mapping === undefined ? {} : { source_mapping: report.source_mapping }),
-          gates: report.gates.map(({ gate_id, status, blocking, scope, required_capability, reason, measurements }) =>
-            ({ gate_id, status, blocking, scope, required_capability, reason, ...(measurements === undefined ? {} : { measurements }) })),
+          gates: report.gates.map(gateSummary),
         };
-      }
-      const locations = new Map((report.source_locations ?? []).map((location) => [`${location.gate_id}:${location.finding_index}`, location]));
-      for (const gate of report.gates) {
-        if (gate.status === "not_checked" && assessments === undefined) throw new PresetConfigurationError("content preset incomplete");
-        findings.push(...gate.findings.map((finding, index) => {
-          if (assessments === undefined) return finding; // Keep the legacy response shape.
-          const location = locations.get(`${gate.gate_id}:${index}`);
-          return { ...finding, aexeo_origin: "content_preset",
-            ...(location === undefined ? {} : { aexeo_source_location: { block_index: location.block_index, span_index: location.span_index, utf16_offset: location.utf16_offset } }) };
-        }));
+        for (const finding of projectPresetFindings(report)) findings.push(finding);
+      } else {
+        // Legacy clients require a complete report and bare findings.
+        for (const gate of report.gates) {
+          if (gate.status === "not_checked") throw new PresetConfigurationError("content preset incomplete");
+          for (const finding of gate.findings) findings.push(finding);
+        }
       }
     }
     status = "success";
