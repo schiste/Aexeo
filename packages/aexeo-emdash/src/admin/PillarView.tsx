@@ -28,6 +28,7 @@ import type {
 import {
   layerHumanLabel,
   layerOneLineDescription,
+  type FindingSeverity,
   type Layer,
 } from "../types.js";
 
@@ -189,7 +190,7 @@ export function PillarView({
                 <SeverityBadge severity={finding.severity} />
                 <code className="font-mono text-xs">{finding.rule_id}</code>
                 <span className="flex-1">{finding.message}{finding.suggestion && <span className="block text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</span>}</span>
-                {finding.layers?.secondaries?.length ? (
+                {finding.layers?.secondaries.length ? (
                   <SecondariesChips layers={finding.layers.secondaries} />
                 ) : null}
               </li>
@@ -234,7 +235,7 @@ export function PillarView({
                     </td>
                     <td className="px-3 py-2 align-top">{finding.message}{finding.suggestion && <div className="text-xs text-kumo-subtle">Suggestion: {finding.suggestion}</div>}</td>
                     <td className="px-3 py-2 align-top">
-                      {finding.layers?.secondaries?.length ? (
+                      {finding.layers?.secondaries.length ? (
                         <SecondariesChips layers={finding.layers.secondaries} />
                       ) : (
                         <span className="text-xs text-kumo-subtle">—</span>
@@ -306,13 +307,11 @@ function SecondariesChips({ layers }: { layers: Layer[] }): React.JSX.Element {
   );
 }
 
-function SeverityBadge({ severity }: { severity: string }): React.JSX.Element {
+function SeverityBadge({ severity }: { severity: FindingSeverity }): React.JSX.Element {
   const classes =
     severity === "error"
       ? "bg-red-500/10 text-red-700 border-red-500/40"
-      : severity === "warning"
-        ? "bg-yellow-500/10 text-yellow-800 border-yellow-500/40"
-        : "bg-kumo-tint text-kumo-subtle border-kumo-line";
+      : "bg-yellow-500/10 text-yellow-800 border-yellow-500/40";
   return (
     <span
       className={`inline-block rounded border px-1.5 py-0.5 text-xs font-medium ${classes}`}
