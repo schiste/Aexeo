@@ -19,7 +19,8 @@
 
 import { PluginRouteError } from "emdash";
 
-import type { SandboxCtx } from "./plugin.js";
+import { withKvWrite } from "./kv-write.js";
+import type { KvNamespace, SandboxCtx } from "./plugin.js";
 import { readStoredFacts } from "./plugin.js";
 import {
   type SourceResult,
@@ -37,6 +38,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Single canonical KV slot. Distinct from facts:current (the truth
 // manifest itself) so mutating one doesn't invalidate the other.
 const PRESENCE_KEY = "presence:current";
+const latestRefresh = new WeakMap<KvNamespace, symbol>();
 
 interface PresenceCachePayload {
   results: SourceResult[];
@@ -98,25 +100,24 @@ async function handleData(ctx: SandboxCtx): Promise<PresencePayload> {
     return payload("no_organization", [], null, null);
   }
 
-  const cached = await ctx.kv.get<unknown>(PRESENCE_KEY);
-  if (!isPresenceCache(cached)) {
-    return payload("empty", [], null, entity.name);
-  }
-  // Manifest drift: editor changed the org name since the last run;
-  // don't show stale results against a different entity. Caller can
-  // hit Refresh to re-check.
-  if (cached.entityName !== entity.name) {
-    return payload("empty", [], null, entity.name);
+  return cachedPresence(await ctx.kv.get<unknown>(PRESENCE_KEY), entity.name);
+}
+
+function cachedPresence(cached: unknown, name: string): PresencePayload {
+  if (!isPresenceCache(cached) || cached.entityName !== name) {
+    return payload("empty", [], null, name);
   }
   const ageMs = ageMillis(cached.generatedAt);
   const state =
     ageMs !== null && ageMs > CACHE_TTL_MS ? "stale" : "fresh";
-  return payload(state, cached.results, cached.generatedAt, entity.name);
+  return payload(state, cached.results, cached.generatedAt, name);
 }
 
 async function handleRefresh(
   ctx: SandboxCtx,
 ): Promise<PresencePayload> {
+  const attempt = Symbol();
+  latestRefresh.set(ctx.kv, attempt);
   const manifest = await readStoredFacts(ctx.kv);
   if (manifest === null) {
     return payload("no_manifest", [], null, null);
@@ -125,15 +126,28 @@ async function handleRefresh(
   if (entity === null) {
     return payload("no_organization", [], null, null);
   }
+  // Source checks depend on the website and aliases as well as the name.
+  const input = JSON.stringify(entity);
+  const previous = JSON.stringify(await ctx.kv.get<unknown>(PRESENCE_KEY));
   const results = await checkAllSources(entity);
   const generatedAt = new Date().toISOString();
-  const cachePayload: PresenceCachePayload = {
-    results,
-    generatedAt,
-    entityName: entity.name,
-  };
-  await ctx.kv.set(PRESENCE_KEY, cachePayload);
-  return payload("fresh", results, generatedAt, entity.name);
+  return withKvWrite(ctx.kv, async () => {
+    const [facts, cached] = await Promise.all([
+      readStoredFacts(ctx.kv), ctx.kv.get<unknown>(PRESENCE_KEY),
+    ]);
+    if (facts === null) return payload("no_manifest", [], null, null);
+    const current = entityFromManifest(facts);
+    if (!current) return payload("no_organization", [], null, null);
+    if (JSON.stringify(current) !== input) return payload("empty", [], null, current.name);
+    // Compare the stored value too. Independent KV clients do not share
+    // this namespace object's queue or attempt identifiers.
+    if (latestRefresh.get(ctx.kv) !== attempt || JSON.stringify(cached) !== previous) {
+      return cachedPresence(cached, current.name);
+    }
+    const next: PresenceCachePayload = { results, generatedAt, entityName: current.name };
+    await ctx.kv.set(PRESENCE_KEY, next);
+    return payload("fresh", results, generatedAt, current.name);
+  });
 }
 
 function payload(
