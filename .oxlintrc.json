@@ -1,5 +1,15 @@
 {
   "overrides": [
+    {
+      "files": ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx"],
+      "rules": {
+        "no-restricted-properties": ["error", {
+          "object": "process", "property": "env",
+          "message": "Read environment variables in the startup configuration module."
+        }]
+      }
+    },
+    { "files": ["packages/aexeo-emdash/src/env.ts"], "rules": { "no-restricted-properties": "off" } },
     { "files": ["**/*.js", "**/*.mjs"], "rules": { "no-unused-vars": "error" } }
   ],
   "rules": {

@@ -42,6 +42,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check:dead
+      - run: npm run check:config
       - run: pipx run --spec ruff==0.14.10 ruff check --select F401 adapters scripts docs
 
   decision-input-schema:

@@ -13,7 +13,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 ### Wave 2 · Trust and architectural boundaries
 
-- [ ] **#11** Configuration hygiene and secret isolation · GREEN
+- [x] **#11** Configuration hygiene and secret isolation · GREEN
 - [ ] **#5** Type safety and boundary validation · GREEN
 - [ ] **#12** Redundant defensive checks · GREEN
 - [ ] **#14** Architectural layer boundaries · RED
@@ -254,3 +254,7 @@ The absent-process and malformed-host cases both failed before remediation. The 
 ### Phase C · Setup and bridge feedback
 
 A new setup test reproduced plaintext storage. URL input with credentials, queries or fragments now fails before persistence. Invalid new and legacy addresses stay out of rendered feedback. A separate probe injected a bridge error, verifying fixed WASM failure details. Verified valid deployment URLs, encrypted token retention and unchanged failure shapes. 457 plugin tests, both typechecks, real WASM smokes and five entry declaration comparisons passed.
+
+### Phase D · Configuration verification
+
+CI runs the source gate and a TypeScript process.env lint rule. Both rejected a synthetic read and the source gate caught import.meta.env as well. The source and bundle scans passed in 0.17 s and 0.03 s respectively. The 9.18 MB Gitleaks snapshot was clean in 1.46 s standalone and 3.45 s under concurrent compilation. Timings exclude installation. No hard wall-clock guarantee under load.\n\nRechecked 37 workerd tests after both WASM builds. Knip, Oxlint, Ruff and repository quality passed with two existing nonblocking array-construction warnings. Reviewed all batches for unchanged routes, response and entry types, auth ordering and propagated failures. Github validation on the dependency fix in #1177 now passes all nine jobs. Newer runs are still pending.
