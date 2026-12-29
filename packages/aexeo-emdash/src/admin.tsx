@@ -16,6 +16,7 @@
 // editors who want everything in one list, and /facts stays as an
 // alias for /entity-legitimacy so existing bookmarks keep working.
 
+import { AdminBoundary } from "./admin/AdminBoundary.js";
 import { Absorbability } from "./admin/Absorbability.js";
 import { Accessibility } from "./admin/Accessibility.js";
 import { Citability } from "./admin/Citability.js";
@@ -24,18 +25,32 @@ import { Facts } from "./admin/Facts.js";
 import { Findings } from "./admin/Findings.js";
 import { Retrievability } from "./admin/Retrievability.js";
 
-export const pages = {
+function guarded(Page: () => React.JSX.Element) {
+  return function AdminPage() {
+    return <AdminBoundary area="page"><Page /></AdminBoundary>;
+  };
+}
+
+export const pages: {
+  "/retrievability": typeof Retrievability;
+  "/citability": typeof Citability;
+  "/absorbability": typeof Absorbability;
+  "/entity-legitimacy": typeof EntityLegitimacy;
+  "/accessibility": typeof Accessibility;
+  "/findings": typeof Findings;
+  "/facts": typeof Facts;
+} = {
   // Pillar pages — the canonical organization going forward.
-  "/retrievability": Retrievability,
-  "/citability": Citability,
-  "/absorbability": Absorbability,
-  "/entity-legitimacy": EntityLegitimacy,
-  "/accessibility": Accessibility,
+  "/retrievability": guarded(Retrievability),
+  "/citability": guarded(Citability),
+  "/absorbability": guarded(Absorbability),
+  "/entity-legitimacy": guarded(EntityLegitimacy),
+  "/accessibility": guarded(Accessibility),
   // /findings stays as a cross-pillar flat view for users who want
   // every finding in one list. Not removed because it's still useful
   // for triage — "show me everything that's wrong" is a real workflow.
-  "/findings": Findings,
+  "/findings": guarded(Findings),
   // /facts kept as an alias so old bookmarks don't 404. Renders the
   // same Facts component the EntityLegitimacy page composes.
-  "/facts": Facts,
+  "/facts": guarded(Facts),
 };
