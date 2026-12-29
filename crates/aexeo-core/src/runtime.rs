@@ -15,7 +15,7 @@ use aexeo_contracts::{
     PerformanceDiffReport, PerformanceDiffSummary, PerformanceDiffThresholds,
     PerformanceMetricDelta, PhaseTiming, RuleTiming, SlowCrawlPath,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1800,6 +1800,16 @@ fn create_temporary_sibling(path: &Path) -> Result<(std::path::PathBuf, fs::File
     )
 }
 
+fn remove_completed_checkpoint(path: &Path) -> Result<()> {
+    crate::error::missing_as_none(fs::remove_file(path)).with_context(|| {
+        format!(
+            "cannot remove completed crawl checkpoint {}",
+            path.display()
+        )
+    })?;
+    Ok(())
+}
+
 fn load_checkpoint(
     checkpoint_path: &Path,
     scope: &CheckpointScope<'_>,
@@ -2307,7 +2317,7 @@ fn materialize_runtime_site(
             .map(|meta| !meta.truncated)
             .unwrap_or(true)
     {
-        let _ = fs::remove_file(checkpoint_path);
+        remove_completed_checkpoint(checkpoint_path)?;
     }
     crawl_run.finished_at = unix_now();
     Ok((
@@ -2629,6 +2639,18 @@ fn probe_markdown_negotiation_finding(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn completed_checkpoint_cleanup_only_ignores_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("checkpoint.json");
+        std::fs::write(&checkpoint, "{}").unwrap();
+        super::remove_completed_checkpoint(&checkpoint).unwrap();
+        assert!(!checkpoint.exists());
+        super::remove_completed_checkpoint(&checkpoint).unwrap();
+        let error = super::remove_completed_checkpoint(dir.path()).unwrap_err();
+        assert!(error.is::<std::io::Error>());
+    }
+
     #[test]
     fn preset_adapter_retains_partial_crawl_status() {
         use super::*;
