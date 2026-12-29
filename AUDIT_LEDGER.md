@@ -563,3 +563,7 @@ Shared tagged state for loading, failure, ready and refresh replaces the two set
 ### Phase C · Presence refresh and mandatory exhaustiveness
 
 The presence view now keeps a successful payload during refresh, reports failure alongside it and permits retry after an initial failure. Explicitly handle an absent truth source before the exhaustive switch. CI runs both the ast-grep and typed checks. Reviewed the four source labels, existing fallback label, error rendering, cancellation and pending clicks. 104 focused tests and both compiler projects passed.
+
+### Phase C · Manifest editor
+
+Only an approved report for the current draft can start a save. Editing during validation or save clears the report immediately and preserves the new draft when the old operation finishes. Reviewed initial hydration, retry after failure, copy prompt and empty-draft behavior. All 28 focused tests, declarations, typechecks, lint and budgets passed.

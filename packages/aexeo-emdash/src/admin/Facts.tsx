@@ -15,40 +15,45 @@
 // not generation.
 
 import * as React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from "./manifest-api.js";
+import { canSave, initialEditor, manifestEditor } from "./manifest-editor.js";
 import type { ManifestData, ValidationResult } from "./payloads.js";
 
 export function Facts(): React.JSX.Element {
   const [data, setData] = useState<ManifestData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<string>("");
-  const [validation, setValidation] = useState<ValidationResult | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [editor, dispatch] = useReducer(manifestEditor, initialEditor);
+  const [copying, setCopying] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const loadVersion = useRef(0);
+  const { draft } = editor;
+  const activity = editor.status === "changed" ? editor.pending : editor.status;
+  const busy = copying || activity === "validating" || activity === "saving";
+  const validationOk = canSave(editor);
 
   const loadCurrent = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoadError(null);
     try {
       const res = await loadManifest();
+      if (version !== loadVersion.current) return null;
       setData(res);
-      // Pre-populate the textarea with the stored manifest so editing
-      // an existing manifest is a one-click flow, not a re-paste.
-      const stored = res.manifest;
-      if (stored !== null) {
-        setDraft(JSON.stringify(stored, null, 2));
-      }
+      return res.manifest === null ? null : JSON.stringify(res.manifest, null, 2);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
+      if (version === loadVersion.current) setLoadError(err instanceof Error ? err.message : String(err));
+      return null;
     }
   }, []);
 
   useEffect(() => {
-    void loadCurrent();
+    void loadCurrent().then(stored => {
+      if (stored !== null) dispatch({ type: "loaded", draft: stored });
+    });
   }, [loadCurrent]);
 
   const onCopyPrompt = useCallback(async () => {
-    setBusy("prompt");
+    setCopying(true);
     setToast(null);
     try {
       const res = await loadManifestPrompt();
@@ -61,48 +66,39 @@ export function Facts(): React.JSX.Element {
         `Failed to generate prompt: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      setBusy(null);
+      setCopying(false);
     }
   }, []);
 
   const onValidate = useCallback(async () => {
-    setBusy("validate");
+    dispatch({ type: "validate" });
     setToast(null);
-    setValidation(null);
     try {
-      const res = await validateManifest(draft);
-      setValidation(res);
+      const report = await validateManifest(draft);
+      dispatch({ type: "validated", report });
     } catch (err) {
+      dispatch({ type: "validationFailed" });
       setToast(
         `Validation failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-    } finally {
-      setBusy(null);
     }
   }, [draft]);
 
   const onSave = useCallback(async () => {
-    setBusy("save");
+    if (!validationOk) return;
+    dispatch({ type: "save" });
     setToast(null);
     try {
       await saveManifest(draft);
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
-      await loadCurrent();
+      dispatch({ type: "saved", draft: await loadCurrent() });
     } catch (err) {
+      dispatch({ type: "saveFailed" });
       setToast(
         `Save failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-    } finally {
-      setBusy(null);
     }
-  }, [draft, loadCurrent]);
-
-  const validationOk =
-    validation !== null &&
-    validation.validation.valid &&
-    validation.validation.errors.length === 0 &&
-    validation.assessment.mismatches.filter((m) => m.severity === "error")
-      .length === 0;
+  }, [draft, loadCurrent, validationOk]);
 
   return (
     <div className="space-y-6 p-4">
@@ -151,10 +147,10 @@ export function Facts(): React.JSX.Element {
         <button
           type="button"
           onClick={() => void onCopyPrompt()}
-          disabled={busy !== null}
+          disabled={busy}
           className="rounded bg-kumo-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-kumo-brand/90 disabled:opacity-50"
         >
-          {busy === "prompt" ? "Copying…" : "Copy prompt"}
+          {copying ? "Copying…" : "Copy prompt"}
         </button>
       </section>
 
@@ -162,7 +158,7 @@ export function Facts(): React.JSX.Element {
         <h2 className="text-sm font-medium">2. Paste &amp; validate</h2>
         <textarea
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => dispatch({ type: "edit", draft: e.target.value })}
           spellCheck={false}
           rows={16}
           placeholder='{ "version": 1, "organization": { ... }, ... }'
@@ -172,21 +168,21 @@ export function Facts(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void onValidate()}
-            disabled={busy !== null || draft.trim().length === 0}
+            disabled={busy || draft.trim().length === 0}
             className="rounded border border-kumo-line px-3 py-1.5 text-sm hover:bg-kumo-tint disabled:opacity-50"
           >
-            {busy === "validate" ? "Validating…" : "Validate"}
+            {activity === "validating" ? "Validating…" : "Validate"}
           </button>
           <button
             type="button"
             onClick={() => void onSave()}
-            disabled={busy !== null || !validationOk}
+            disabled={busy || !validationOk}
             title={
               validationOk ? "Save to KV" : "Run Validate first; only valid manifests can be saved."
             }
             className="rounded bg-kumo-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-kumo-brand/90 disabled:opacity-50"
           >
-            {busy === "save" ? "Saving…" : "Save"}
+            {activity === "saving" ? "Saving…" : "Save"}
           </button>
         </div>
       </section>
@@ -197,8 +193,8 @@ export function Facts(): React.JSX.Element {
         </div>
       )}
 
-      {validation !== null && (
-        <ValidationReport result={validation} />
+      {"report" in editor && (
+        <ValidationReport result={editor.report} />
       )}
     </div>
   );
