@@ -7,7 +7,7 @@ import { isObject } from "./json.js";
 import type { DocumentAssessment, KvEntry, KvNamespace, StoredDocument } from "./plugin.js";
 import type { EmdashDocument, Finding } from "./types.js";
 
-function isUnmappedComponents(value: unknown): value is UnmappedComponents {
+export function isUnmappedComponents(value: unknown): value is UnmappedComponents {
   return isObject(value) && typeof value.truncated === "boolean" && Array.isArray(value.entries)
     && value.entries.every(entry => isObject(entry) && (entry.kind === "block" || entry.kind === "inline")
       && typeof entry.type === "string" && isCount(entry.occurrences));
@@ -81,7 +81,7 @@ function strings(value: unknown): boolean {
   return Array.isArray(value) && value.every(item => typeof item === "string");
 }
 
-function isMetadataCoverage(value: unknown): value is CmsMetadataCoverage {
+export function isMetadataCoverage(value: unknown): value is CmsMetadataCoverage {
   return isObject(value) && strings(value.observed_fields) && strings(value.supplied_fields)
     && strings(value.unavailable_fields) && typeof value.description_source_observed === "boolean"
     && typeof value.description_value_supplied === "boolean";
