@@ -961,3 +961,7 @@ A read-only Oxlint probe enumerated 46 loop awaits across seven files. No SQL, O
 ### Phase B · I/O gates
 
 Enabled a dedicated no-await-in-loop check with leaf fetch restrictions. The scanner requires a local reason for each serial exception. Added checks for known independent read groups and per-target HTTP loops. The initial gate rejected all 46 loop awaits and ten separate serial sites in 0.38 s. Knip, lint, configuration and diff checks passed.
+
+### Phase C · Findings route
+
+The route issues three overlapping KV requests for both one and 200 rows. The selected panel issues two overlapping requests and none before selection. Three red overlap assertions now pass. Reviewed all settled results in the original order, including a delayed document failure after an earlier findings failure, and kept refresh writes ahead of reads. All 127 targeted tests, both typechecks, Knip, lint and error checks passed. Four serial findings sites cleared.

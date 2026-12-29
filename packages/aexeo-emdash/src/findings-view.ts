@@ -480,8 +480,13 @@ export async function renderDocumentPanel(
       ],
     };
   }
-  const incomplete = (await readAssessment(kv, "*"))?.status === "error";
-  const record = await readStoredFindings(kv, findingsKey(route));
+  const [site, page] = await Promise.allSettled([
+    readAssessment(kv, "*"), readStoredFindings(kv, findingsKey(route)),
+  ]);
+  if (site.status === "rejected") throw site.reason;
+  if (page.status === "rejected") throw page.reason;
+  const incomplete = site.value?.status === "error";
+  const record = page.value;
   const findings = (record?.findings ?? []).filter(finding =>
     isVisibleFinding(finding, record?.body_coverage === "complete", incomplete));
   const assessment = record?.assessment;

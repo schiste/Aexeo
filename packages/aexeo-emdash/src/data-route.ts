@@ -146,15 +146,22 @@ export async function handleDataRoute(
 async function buildFindingsPayload(
   ctx: SandboxCtx,
 ): Promise<FindingsPayload> {
-  const stored = await readAllStoredDocuments(ctx.kv);
+  // Start all three reads only after any refresh writes. Report failures
+  // in the original order, independent of which KV operation finishes first.
+  const [stored, rows, manifest] = await Promise.allSettled([
+    readAllStoredDocuments(ctx.kv), listStoredFindings(ctx.kv), readManifestStateFindings(ctx.kv),
+  ]);
+  if (stored.status === "rejected") throw stored.reason;
+  if (rows.status === "rejected") throw rows.reason;
+  if (manifest.status === "rejected") throw manifest.reason;
   const documents = new Map<string, StoredDocument>();
-  for (const entry of stored) {
+  for (const entry of stored.value) {
     documents.set(entry.document.route, entry);
   }
 
   // Walk the findings KV namespace once. Each entry is keyed by
   // findings:<route> and the value is { route, findings: Finding[] }.
-  const entries = await listStoredFindings(ctx.kv);
+  const entries = rows.value;
   const findings: FindingRow[] = [];
   const sitewide: Finding[] = [];
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
@@ -221,7 +228,7 @@ async function buildFindingsPayload(
   // the last refresh — see persistManifestStateFindings). The data path
   // never re-derives them, so the Findings page load cost stays at one
   // KV read regardless of document count.
-  sitewide.push(...await readManifestStateFindings(ctx.kv));
+  sitewide.push(...manifest.value);
 
   // Preserve the published four buckets in order, including cached manifest findings.
   const layerBreakdown = summarizeLayers(
