@@ -61,7 +61,20 @@ npm run check:io
 npm run check:payloads
 npm run check:cpu
 npm run check:hotpaths
+npm run check:cache
 ```
+
+The cache check scans the plugin, Worker and embedded browser scripts. It
+flags module-level maps, named cache objects, direct local storage writes and
+infinite freshness. Keep private data within its host session and KV namespace.
+Test concurrent misses, failed loads, writes followed by reads, and access loss.
+Only an explicit presence refresh should contact external sources.
+
+Incremental link snapshots have a 64 MiB logical budget for the source index,
+metadata, HTML and report evidence. Reused pages and coordinate verification
+count toward it. An oversized request returns an error. See the
+[content baseline limits](docs/content-incremental.md) for the separate budget
+used by incremental content checks.
 
 The CPU checks flag synchronous request I/O, expensive regex patterns and
 repeated work in the analyzer and plugin. Keep the mounted admin render-count
