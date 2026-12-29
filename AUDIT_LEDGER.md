@@ -1135,3 +1135,7 @@ Replaced backtracking globs with a bounded matcher over UTF-16 units. Resolve th
 ### Phase C · Plugin coverage
 
 Combined aggregate counts and skipped telemetry work with no info logger. Already incomplete inventories retain per-route protection and skip a redundant whole-inventory comparison. Identity checks keep fresh reads on both sides of evaluation, with deep validation for every matching row. Reviewed metadata defaults, collisions, legacy rows and failed refresh cleanup. Both typechecks, scoped lint and 162 tests passed.
+
+### Phase C · Truth inference
+
+Collect scores and evidence per JSON-LD block and release the parsed data after each block. Preserve homepage weights, tie-breaking, malformed block handling, error-page exclusions and repeated product provenance. Split the regression guard between inference and the independent checker. Reviewed existing and new behavior with 81 core tests and strict Clippy.
