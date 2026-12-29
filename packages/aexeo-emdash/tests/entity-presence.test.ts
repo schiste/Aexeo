@@ -182,3 +182,15 @@ describe("entityFromManifest", () => {
     ).toEqual({ name: "Acme", website: "https://a.example", aliases: ["A"] });
   });
 });
+
+describe("unexpected provider records", () => {
+  it.each([
+    ["wikipedia", "en.wikipedia.org", ["q", [["Acme"]], [], [3]]],
+    ["wikidata", "www.wikidata.org", { search: [{ id: "Q1", label: "Acme", concepturi: [1] }] }],
+    ["github", "api.github.com", { login: "Acme", html_url: { url: "invalid" } }],
+    ["rdap", "rdap.org", { events: [false] }],
+  ] as const)("marks malformed %s data unreachable", async (source, host, value) => {
+    const result = await check(source, { name: "Acme", website: "https://example.test" }, { [host]: () => json(value) });
+    expect(result.status).toBe("unreachable");
+  });
+});
