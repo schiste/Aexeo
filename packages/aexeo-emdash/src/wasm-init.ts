@@ -57,16 +57,21 @@ async function loadBridgeModule(): Promise<WebAssembly.Module> {
     // Consumer bundlers need the literal to resolve the precompiled module.
     // Node falls back to the filesystem when its WASM import is unavailable.
     const mod = (await import("../wasm/aexeo_emdash_bridge_bg.wasm")) as { default?: unknown };
-    if (mod.default instanceof WebAssembly.Module) {
-      cachedModule = mod.default;
+    if (!(mod.default instanceof WebAssembly.Module)) throw new TypeError("Expected a precompiled WASM module");
+    cachedModule = mod.default;
+    return cachedModule;
+  } catch (importFailure) {
+    try {
+      cachedModule = await compileBridgeModule();
       return cachedModule;
+    } catch (cause) {
+      // Retain both attempts when the runtime fallback also fails.
+      throw new AggregateError([importFailure, cause], "Could not load the EmDash WASM bridge.", { cause });
     }
-  } catch {
-    // Fall through. The error itself isn't useful — Node throws a
-    // SyntaxError and Vite throws transformation errors; the
-    // fallback is the actionable path either way.
   }
+}
 
+async function compileBridgeModule(): Promise<WebAssembly.Module> {
   // Path B: read bytes from disk and compile. Used by Node ESM,
   // Astro dev, Vite SSR. Cloudflare Workers can't reach this branch
   // because they'd already have returned via Path A; if Path A
@@ -80,16 +85,14 @@ async function loadBridgeModule(): Promise<WebAssembly.Module> {
       import("node:url"),
     ]);
     const bytes = await readFile(fileURLToPath(wasmUrl));
-    cachedModule = await WebAssembly.compile(bytes);
-    return cachedModule;
+    return WebAssembly.compile(bytes);
   }
 
   // Path C: HTTP fetch — generic last resort for browser-like
   // runtimes that aren't Workers and aren't Node. Rare in our
   // deployment matrix.
   const response = await fetch(wasmUrl);
-  cachedModule = await WebAssembly.compileStreaming(response);
-  return cachedModule;
+  return WebAssembly.compileStreaming(response);
 }
 
 async function ensureInitialized(): Promise<void> {
