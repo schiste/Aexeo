@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RevisionReviewInstructions, ReviewHistory } from "../src/admin/RevisionReviews.js";
+import { initialHistory, reviewHistory } from "../src/admin/review-history.js";
 import {
   loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
 } from "../src/admin/review-api.js";
@@ -46,6 +47,33 @@ describe("revision review UI", () => {
   });
 });
 
+
+describe("review history requests", () => {
+  const loading = reviewHistory(initialHistory, { type: "load", version: 1 });
+  const finished = { type: "available", version: 1, events: [] } as const;
+  const failed = { type: "failed", version: 1, message: "History unavailable: retry" } as const;
+
+  it("distinguishes loading, empty history, and failure, dropping old content on retry", () => {
+    expect(loading).toEqual({ status: "loading", version: 1 });
+    const empty = reviewHistory(loading, finished);
+    expect(empty).toEqual({ status: "available", events: [] });
+    const error = reviewHistory(loading, failed);
+    expect(error).toEqual({ status: "failed", message: failed.message });
+    for (const previous of [empty, error]) {
+      expect(reviewHistory(previous, { type: "load", version: 2 })).toEqual({ status: "loading", version: 2 });
+      expect(reviewHistory(previous, { type: "clear" })).toEqual(initialHistory);
+    }
+  });
+
+  it("ignores late successes and failures after a selection change or another request", () => {
+    const cleared = reviewHistory(loading, { type: "clear" });
+    const retry = reviewHistory(cleared, { type: "load", version: 2 });
+    for (const state of [cleared, retry, reviewHistory(retry, { ...finished, version: 2 })]) {
+      expect(reviewHistory(state, finished)).toBe(state);
+      expect(reviewHistory(state, failed)).toBe(state);
+    }
+  });
+});
 
 describe("review history presentation", () => {
   it("labels incomplete, attributed and unattributed submissions without implying publication approval", () => {

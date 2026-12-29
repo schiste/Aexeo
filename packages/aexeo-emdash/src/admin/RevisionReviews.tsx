@@ -1,18 +1,29 @@
 import * as React from "react";
-import { useRef, useState } from "react";
+import { useReducer, useRef, useState } from "react";
 import {
   loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
 } from "./review-api.js";
 import { isReviewDecision, type Audit, type AuditResponse, type HistoryEvent } from "./payloads.js";
+import { assertNever, initialHistory, reviewHistory, type HistoryState } from "./review-history.js";
 import type { ReviewDecision } from "../review-dispositions.js";
 
-export function ReviewHistory({ events }: { events: HistoryEvent[] }): React.JSX.Element {
+export function ReviewHistory({ events }: { events: readonly HistoryEvent[] }): React.JSX.Element {
   return <div><p>History may be incomplete. Entries are advisory submissions, not publication approvals; a saved submission may not have updated the current review.</p>
     {events.length === 0 ? <p>No recorded submissions.</p> : <ol>{events.map(event => <li key={event.event_id}>
       <p>{event.recorded_at} — {event.actor.kind === "authenticated_account" ? `Account: ${event.actor.id}` : "Unattributed"} — {event.decision}</p>
       <p>{event.explanation}</p>
     </li>)}</ol>}
   </div>;
+}
+
+function HistoryPanel({ history }: { history: HistoryState }): React.JSX.Element | null {
+  switch (history.status) {
+    case "idle": return null;
+    case "loading": return <p role="status">Loading history…</p>;
+    case "available": return <ReviewHistory events={history.events} />;
+    case "failed": return <p role="status">{history.message}</p>;
+    default: return assertNever(history);
+  }
 }
 
 export function RevisionReviewInstructions(): React.JSX.Element {
@@ -31,11 +42,10 @@ export function RevisionReviews(): React.JSX.Element {
   const [decision, setDecision] = useState<ReviewDecision>("retain_with_explanation");
   const [explanation, setExplanation] = useState("");
   const [message, setMessage] = useState("");
-  const [history, setHistory] = useState<HistoryEvent[] | null>(null);
-  const [historyMessage, setHistoryMessage] = useState("");
+  const [history, dispatchHistory] = useReducer(reviewHistory, initialHistory);
   const historyVersion = useRef(0);
   const selectionVersion = useRef(0);
-  const clearHistory = () => { selectionVersion.current++; historyVersion.current++; setHistory(null); setHistoryMessage(""); };
+  const clearHistory = () => { selectionVersion.current++; dispatchHistory({ type: "clear" }); };
   const choices = audit?.report.gates.flatMap(g => g.findings.map((f, index) => ({ gate: g.gate_id, index, text: f.message }))) ?? [];
   const choice = selected === "" ? undefined : choices[Number(selected)];
   const show = (result: AuditResponse) => {
@@ -43,8 +53,8 @@ export function RevisionReviews(): React.JSX.Element {
     if (result.status === "evaluated") { setAudit(result); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
-  const run = async () => { try { show(await runRevisionAudit({ collection, id, revision })); } catch (error) { setAudit(null); setMessage(String(error)); } };
-  const load = async () => { try { show(await loadRevisionAudit(auditId)); } catch (error) { setAudit(null); setMessage(String(error)); } };
+  const run = async () => { try { show(await runRevisionAudit({ collection, id, revision })); } catch (error) { clearHistory(); setAudit(null); setMessage(String(error)); } };
+  const load = async () => { try { show(await loadRevisionAudit(auditId)); } catch (error) { clearHistory(); setAudit(null); setMessage(String(error)); } };
   const review = async (save: boolean) => {
     if (!audit || !choice) return;
     const version = selectionVersion.current;
@@ -61,13 +71,14 @@ export function RevisionReviews(): React.JSX.Element {
   const loadHistory = async () => {
     if (!audit || !choice) return;
     const version = ++historyVersion.current;
-    setHistory(null); setHistoryMessage("Loading history…");
+    dispatchHistory({ type: "load", version });
     try {
       const result = await loadReviewHistory(audit.audit_id, choice);
-      if (version !== historyVersion.current) return;
-      if (result.status === "available") { setHistory(result.events); setHistoryMessage(""); }
-      else setHistoryMessage(`History unavailable: ${result.reason}`);
-    } catch (error) { if (version === historyVersion.current) setHistoryMessage(String(error)); }
+      if (result.status === "available") dispatchHistory({ type: "available", version, events: result.events });
+      else dispatchHistory({ type: "failed", version, message: `History unavailable: ${result.reason}` });
+    } catch (error) {
+      dispatchHistory({ type: "failed", version, message: String(error) });
+    }
   };
   return <section className="rounded border border-kumo-line p-3 text-sm">
     <RevisionReviewInstructions />
@@ -91,8 +102,7 @@ export function RevisionReviews(): React.JSX.Element {
           <button type="button" onClick={() => void review(false)}>Load review</button>
           <button type="button" disabled={!explanation.trim()} onClick={() => void review(true)}>Save review</button>
           <button type="button" onClick={() => void loadHistory()}>Load review history</button>
-          {historyMessage && <p role="status">{historyMessage}</p>}
-          {history && <ReviewHistory events={history} />}
+          <HistoryPanel history={history} />
         </div>}
       </div>}
     </div>}
