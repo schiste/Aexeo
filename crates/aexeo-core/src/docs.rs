@@ -7,7 +7,7 @@ use crate::config::{
     COMPLETE_EXAMPLE, Config, check_config_surface, config_field_docs, default_rule_switches,
     render_config_schema, versioned_location,
 };
-use crate::quality::QUALITY_RULES;
+use crate::registry::quality::QUALITY_RULES;
 use crate::registry::{builtin_adapters, builtin_rule_groups};
 
 fn format_default_value(value: &str) -> String {
