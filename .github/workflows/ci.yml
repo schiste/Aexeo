@@ -198,6 +198,8 @@ jobs:
         run: node packages/aexeo-emdash/scripts/test-benchmark-wasm-startup.mjs
       - name: Build the worker's WASM
         run: npm run build:wasm --prefix packages/aexeo-crawl-worker
+      - name: Check both TypeScript projects with type information
+        run: npm run check:typed
       - name: Test the worker in workerd with the real WASM
         run: npm test --prefix packages/aexeo-crawl-worker
       - name: Test the configured plugin revision audit in workerd

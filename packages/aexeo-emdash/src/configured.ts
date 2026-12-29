@@ -619,14 +619,11 @@ async function handleAdminRoute(
     }
     return notFound(body.action_id);
   }
-  if (body.type === "form_submit") {
-    if (body.action_id === "view_document") {
-      const picked = body.values["route_picker"];
-      if (typeof picked === "string" && picked.length > 0) {
-        return renderDocumentPanel(ctx.kv, picked);
-      }
+  if (body.action_id === "view_document") {
+    const picked = body.values["route_picker"];
+    if (typeof picked === "string" && picked.length > 0) {
+      return renderDocumentPanel(ctx.kv, picked);
     }
-    return renderFindingsPage(ctx.kv, adminViewTuning);
   }
   return renderFindingsPage(ctx.kv, adminViewTuning);
 }
