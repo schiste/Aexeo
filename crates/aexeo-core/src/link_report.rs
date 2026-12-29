@@ -11,7 +11,7 @@ use url::Url;
 
 pub use aexeo_contracts::{RedirectHop, RedirectedArrival};
 
-use crate::link_counts::{IncrementalLinkCounts, LinkCounts, count_links};
+use crate::link_counts::{DestinationLinks, IncrementalLinkCounts, LinkCounts, count_links};
 use crate::link_evidence::{HtmlLinkMetadata, LinkContext, LinkEvidence, extract_document};
 use crate::link_findings::qualify_legacy_link_findings;
 pub(crate) use crate::link_graph::redirect_chain_consistent;
@@ -1092,11 +1092,25 @@ pub fn build_link_report_with_source_locations(
     input: &LinkReportInput,
     source_locations: bool,
 ) -> anyhow::Result<LinkReport> {
-    build_link_report_with(
-        input,
-        |page, origin, date| extract_report_page(page, origin, date, source_locations),
-        count_links,
-    )
+    anyhow::ensure!(
+        input.version == 1,
+        "unsupported link report input version: {}",
+        input.version
+    );
+    let origin = report_origin(input);
+    let mut evidence = Vec::new();
+    let mut metadata = Vec::new();
+    for page in &input.pages {
+        let (links, observed) = extract_report_page(
+            page,
+            origin,
+            input.snapshot_date.as_deref(),
+            source_locations,
+        );
+        evidence.extend(links);
+        metadata.push(observed);
+    }
+    build_link_report_with(input, metadata, count_links(evidence))
 }
 
 fn extract_report_page(
@@ -1116,20 +1130,15 @@ fn extract_report_page(
 
 fn build_link_report_with(
     input: &LinkReportInput,
-    mut extract: impl FnMut(&RenderedPage, &str, Option<&str>) -> (Vec<LinkEvidence>, HtmlLinkMetadata),
-    count: impl FnOnce(Vec<LinkEvidence>) -> LinkCounts,
+    metadata: Vec<HtmlLinkMetadata>,
+    links: LinkCounts,
 ) -> anyhow::Result<LinkReport> {
     anyhow::ensure!(
-        input.version == 1,
-        "unsupported link report input version: {}",
-        input.version
+        metadata.len() == input.pages.len(),
+        "missing link report metadata"
     );
     let mut issues = Vec::new();
-    let origin = input
-        .identity
-        .as_ref()
-        .map(|identity| identity.origin.as_str())
-        .unwrap_or("");
+    let origin = report_origin(input);
     let origin_url = Url::parse(origin).ok().filter(|url| {
         matches!(url.scheme(), "http" | "https")
             && url.username().is_empty()
@@ -1152,7 +1161,6 @@ fn build_link_report_with(
         issues.push("crawl_incomplete".to_string());
     }
     let mut seen = std::collections::BTreeSet::new();
-    let mut evidence = Vec::new();
     let mut observations = Vec::<(HtmlLinkMetadata, bool, Option<String>)>::new();
     let mut coverage_issues = std::collections::BTreeSet::new();
     let (mut page_redirects, mut canonical_unresolved, mut canonicals) =
@@ -1186,7 +1194,7 @@ fn build_link_report_with(
         }
         Some(_) => {}
     }
-    for page in &input.pages {
+    for (page, metadata) in input.pages.iter().zip(metadata) {
         if !seen.insert(normalized_url(&page.url).unwrap_or_else(|| page.url.clone())) {
             issues.push("duplicate_crawl_url".to_string());
         }
@@ -1203,8 +1211,6 @@ fn build_link_report_with(
         if !valid {
             issues.push("invalid_or_foreign_crawl_url".to_string());
         }
-        let (links, metadata) = extract(page, origin, input.snapshot_date.as_deref());
-        evidence.extend(links);
         if inventory_dispositions.get(page.url.as_str()) == Some(&InventoryDisposition::Published)
             && let Some(issue) = locale_evidence_issue(
                 inventory_locales.get(page.url.as_str()).copied(),
@@ -1301,13 +1307,18 @@ fn build_link_report_with(
         canonicals.push(resolutions.into_iter().map(|(url, _)| url).collect());
         observations.push((metadata, noindex, redirect_target));
     }
-    if evidence
+    if links
+        .destinations
         .iter()
+        .flat_map(|destination| &destination.evidence)
+        .chain(&links.same_document)
+        .chain(&links.external)
+        .chain(&links.unsupported)
+        .chain(&links.indeterminate)
         .any(|link| link.context == LinkContext::Unknown)
     {
         issues.push("unclassified_link_context".to_string());
     }
-    let links = count(evidence);
     if !links.indeterminate.is_empty() {
         // An unresolved reference might target any inventoried page, so a
         // zero incoming count cannot establish an orphan conclusion.
@@ -1570,22 +1581,90 @@ fn build_link_report_with(
     })
 }
 
-/// A report baseline owned and prepared in this process. It caches parsed HTML
-/// and the source index for repeated candidate reviews; it is not serializable.
+/// A process-local baseline of page metadata, source evidence and link counts.
+/// Preparation and each candidate review reject snapshots exceeding the 64 MiB
+/// logical cache budget. This includes a reserve for owned report evidence and
+/// any source-location verification pass. It does not measure parser overhead.
 /// The host remains responsible for the provenance and completeness of inputs.
 pub struct LinkReportBaseline {
     source_locations: bool,
     origin: String,
     snapshot_date: Option<String>,
     pages: std::collections::BTreeMap<String, CachedLinkPage>,
-    counts: LinkCounts,
+    destinations: Vec<DestinationLinks>,
     index: IncrementalLinkCounts,
 }
 
 struct CachedLinkPage {
     html: String,
-    links: Vec<LinkEvidence>,
     metadata: HtmlLinkMetadata,
+    charged_bytes: usize,
+}
+
+// Bound the logical payload of each snapshot, independent of allocator and
+// container overhead. Charge once per page, including reused candidate pages.
+const MAX_LINK_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+struct LinkCacheBudget {
+    remaining: usize,
+}
+
+impl LinkCacheBudget {
+    fn new(input: &LinkReportInput, limit: usize) -> anyhow::Result<Self> {
+        let mut budget = Self { remaining: limit };
+        budget.charge(report_origin(input).len())?;
+        budget.charge(input.snapshot_date.as_deref().map_or(0, str::len))?;
+        Ok(budget)
+    }
+
+    fn charge(&mut self, bytes: usize) -> anyhow::Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| anyhow::anyhow!("link report cache exceeds byte limit"))?;
+        Ok(())
+    }
+
+    fn extract(
+        &mut self,
+        page: &RenderedPage,
+        origin: &str,
+        date: Option<&str>,
+        source_locations: bool,
+    ) -> anyhow::Result<(Vec<LinkEvidence>, HtmlLinkMetadata)> {
+        self.charge(size_of::<CachedLinkPage>())?;
+        self.charge(size_of::<Vec<LinkEvidence>>())?;
+        self.charge(page.html.len())?;
+        for _ in 0..2 {
+            self.charge(size_of::<String>())?;
+            self.charge(page.url.len())?;
+        }
+        let (links, metadata) = crate::link_evidence::extract_document_checked(
+            &page.html,
+            &page.url,
+            origin,
+            date,
+            source_locations,
+            |bytes| {
+                // Source index plus one owned copy in the candidate report.
+                // A source-location verification pass is charged as well.
+                self.charge(bytes)?;
+                self.charge(bytes)
+            },
+        )?;
+        for link in &links {
+            if let LinkResolution::Internal { url } = &link.resolution {
+                // Reserve the incoming index and destination keys before either
+                // is cloned. Repeated edges conservatively pay the same cost.
+                self.charge(size_of::<DestinationLinks>())?;
+                self.charge(size_of::<(String, String)>())?;
+                self.charge(url.len())?;
+                self.charge(url.len())?;
+                self.charge(page.url.len())?;
+            }
+        }
+        Ok((links, metadata))
+    }
 }
 
 /// Aggregate execution counters, alongside a full, normally qualified report.
@@ -1609,44 +1688,48 @@ impl LinkReportBaseline {
         input: &LinkReportInput,
         source_locations: bool,
     ) -> anyhow::Result<Self> {
+        Self::prepare_with_limit(input, source_locations, MAX_LINK_CACHE_BYTES)
+    }
+
+    fn prepare_with_limit(
+        input: &LinkReportInput,
+        source_locations: bool,
+        limit: usize,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(input.version == 1, "unsupported link report input version");
+        let mut budget = LinkCacheBudget::new(input, limit)?;
         let origin = report_origin(input).to_owned();
+        let mut sources = std::collections::BTreeMap::new();
         let mut pages = std::collections::BTreeMap::new();
-        let mut ordered = Vec::new();
         for page in &input.pages {
             anyhow::ensure!(
                 !page.url.is_empty() && !pages.contains_key(&page.url),
                 "empty or duplicate page URL"
             );
-            let (links, metadata) = extract_report_page(
+            let before = budget.remaining;
+            let (links, metadata) = budget.extract(
                 page,
                 &origin,
                 input.snapshot_date.as_deref(),
                 source_locations,
-            );
-            ordered.extend(links.iter().cloned());
+            )?;
+            sources.insert(page.url.clone(), links);
             pages.insert(
                 page.url.clone(),
                 CachedLinkPage {
                     html: page.html.clone(),
-                    links,
                     metadata,
+                    charged_bytes: before - budget.remaining,
                 },
             );
         }
-        let index = IncrementalLinkCounts::new(
-            pages
-                .iter()
-                .map(|(url, page)| (url.clone(), page.links.clone()))
-                .collect(),
-        )
-        .map_err(anyhow::Error::msg)?;
+        let index = IncrementalLinkCounts::new(sources).map_err(anyhow::Error::msg)?;
         Ok(Self {
             source_locations,
             origin,
             snapshot_date: input.snapshot_date.clone(),
             pages,
-            counts: count_links(ordered),
+            destinations: index.summaries(),
             index,
         })
     }
@@ -1655,111 +1738,102 @@ impl LinkReportBaseline {
     /// while reusing unchanged page extraction and recounting affected links.
     /// Changing origin or snapshot date invalidates all cached extractions.
     pub fn evaluate(&self, input: &LinkReportInput) -> anyhow::Result<IncrementalLinkReport> {
+        self.evaluate_with_limit(input, MAX_LINK_CACHE_BYTES)
+    }
+
+    fn evaluate_with_limit(
+        &self,
+        input: &LinkReportInput,
+        limit: usize,
+    ) -> anyhow::Result<IncrementalLinkReport> {
         anyhow::ensure!(input.version == 1, "unsupported link report input version");
         let origin = report_origin(input);
         let same_context = self.origin == origin && self.snapshot_date == input.snapshot_date;
-        let mut pages = std::collections::BTreeMap::<String, CachedLinkPage>::new();
-        let mut order = std::collections::BTreeMap::new();
+        let mut budget = LinkCacheBudget::new(input, limit)?;
+        let mut metadata = Vec::new();
+        let mut changes = std::collections::BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
         let mut reused = 0;
-        for (position, page) in input.pages.iter().enumerate() {
+        for page in &input.pages {
             anyhow::ensure!(
-                !page.url.is_empty() && !order.contains_key(&page.url),
+                !page.url.is_empty() && seen.insert(page.url.as_str()),
                 "empty or duplicate page URL"
             );
-            order.insert(page.url.clone(), position);
             let cached = self
                 .pages
                 .get(&page.url)
                 .filter(|cached| same_context && cached.html == page.html);
-            let (links, metadata) = match cached {
-                Some(cached) => {
-                    reused += 1;
-                    (cached.links.clone(), cached.metadata.clone())
-                }
-                None => extract_report_page(
+            if let Some(cached) = cached {
+                budget.charge(cached.charged_bytes)?;
+                reused += 1;
+                metadata.push(cached.metadata.clone());
+            } else {
+                let (links, observed) = budget.extract(
                     page,
                     origin,
                     input.snapshot_date.as_deref(),
                     self.source_locations,
-                ),
-            };
-            pages.insert(
-                page.url.clone(),
-                CachedLinkPage {
-                    html: String::new(),
-                    links,
-                    metadata,
-                },
-            );
+                )?;
+                if self.index.evidence(&page.url) != Some(links.as_slice()) {
+                    changes.insert(page.url.clone(), Some(links));
+                }
+                metadata.push(observed);
+            }
         }
-        let mut changes = std::collections::BTreeMap::new();
         for source in self
             .pages
             .keys()
-            .filter(|source| !pages.contains_key(*source))
+            .filter(|source| !seen.contains(source.as_str()))
         {
             changes.insert(source.clone(), None);
         }
-        for (source, page) in &pages {
-            if self
-                .pages
-                .get(source)
-                .is_none_or(|base| base.links != page.links)
-            {
-                changes.insert(source.clone(), Some(page.links.clone()));
-            }
-        }
-        let delta = self.index.evaluate(&changes).map_err(anyhow::Error::msg)?;
+        let delta = self
+            .index
+            .evaluate_summaries(&changes)
+            .map_err(anyhow::Error::msg)?;
         let destinations_recounted = delta.destinations.len();
         let mut destinations: std::collections::BTreeMap<_, _> = self
-            .counts
             .destinations
             .iter()
+            .filter(|item| !delta.destinations.contains_key(&item.destination))
             .cloned()
             .map(|item| (item.destination.clone(), item))
             .collect();
         for (url, updated) in delta.destinations {
-            match updated {
-                Some(item) => {
-                    destinations.insert(url, item);
-                }
-                None => {
-                    destinations.remove(&url);
-                }
+            if let Some(item) = updated {
+                destinations.insert(url, item);
             }
         }
-        // Full reports preserve input-page order within each destination.
-        for destination in destinations.values_mut() {
-            destination
-                .evidence
-                .sort_by_key(|link| order.get(&link.source).copied().unwrap_or(usize::MAX));
-        }
+        // Populate the report once, in input-page order even after reordering.
         let mut links = LinkCounts {
-            destinations: destinations.into_values().collect(),
+            destinations: Vec::new(),
             same_document: Vec::new(),
             external: Vec::new(),
             unsupported: Vec::new(),
             indeterminate: Vec::new(),
         };
         for page in &input.pages {
-            for link in &pages[&page.url].links {
+            let evidence = changes
+                .get(&page.url)
+                .and_then(|links| links.as_deref())
+                .or_else(|| self.index.evidence(&page.url))
+                .ok_or_else(|| anyhow::anyhow!("missing link report source"))?;
+            for link in evidence {
                 match &link.resolution {
                     LinkResolution::SameDocument { .. } => links.same_document.push(link.clone()),
                     LinkResolution::External { .. } => links.external.push(link.clone()),
                     LinkResolution::Unsupported { .. } => links.unsupported.push(link.clone()),
                     LinkResolution::Indeterminate { .. } => links.indeterminate.push(link.clone()),
-                    LinkResolution::Internal { .. } => {}
+                    LinkResolution::Internal { url } => destinations
+                        .get_mut(url)
+                        .ok_or_else(|| anyhow::anyhow!("missing link report destination"))?
+                        .evidence
+                        .push(link.clone()),
                 }
             }
         }
-        let report = build_link_report_with(
-            input,
-            |page, _, _| {
-                let cached = &pages[&page.url];
-                (cached.links.clone(), cached.metadata.clone())
-            },
-            |_| links,
-        )?;
+        links.destinations = destinations.into_values().collect();
+        let report = build_link_report_with(input, metadata, links)?;
         Ok(IncrementalLinkReport {
             report,
             pages_reused: reused,
@@ -1816,6 +1890,97 @@ mod tests {
                 page("https://example.org/target", "<main>Target</main>"),
             ],
         }
+    }
+
+    #[test]
+    fn incremental_cache_rejects_amplified_evidence() -> anyhow::Result<()> {
+        let mut input = incremental_fixture();
+        input.pages.truncate(1);
+        let paragraph = "é".repeat(2048);
+        let anchor = "<a href='/target'>link</a>";
+        input.pages[0].html = format!("<main><p>{paragraph}{anchor}</p></main>");
+        let mut changed = input.clone();
+        changed.pages[0].html = format!("<main><p>{paragraph}{}</p></main>", anchor.repeat(16));
+        let limit = 16 * 1024;
+        assert!(changed.pages[0].html.len() < limit);
+        for locations in [false, true] {
+            let baseline = LinkReportBaseline::prepare_with_limit(&input, locations, limit)?;
+            assert!(matches!(
+                LinkReportBaseline::prepare_with_limit(&changed, locations, limit),
+                Err(error) if error.to_string().contains("cache exceeds byte limit")
+            ));
+            assert!(matches!(
+                baseline.evaluate_with_limit(&changed, limit),
+                Err(error) if error.to_string().contains("cache exceeds byte limit")
+            ));
+            assert_eq!(baseline.evaluate_with_limit(&input, limit)?.pages_reused, 1);
+            let report = build_link_report_with_source_locations(&changed, locations)?;
+            assert_eq!(report.links.destinations[0].evidence.len(), 16);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn incremental_cache_charges_reused_pages_and_coordinate_verification() -> anyhow::Result<()> {
+        let mut input = incremental_fixture();
+        // Repeated destinations in this document require the HTML5 tracing pass.
+        input.pages[0].html = r#"<!doctype html><html><head><title>x</title><script>const a = '<a href="/fake">';</script></head><body><main><svg><path d='M0 0'></path></svg><p><a href='/target'>one</a><a href='/target'>two</a></p></main></body></html>"#.into();
+        input.pages[1].html = "<a href='mailto:info@example.org'>contact</a>".into();
+        let plain = LinkReportBaseline::prepare(&input)?;
+        let baseline = LinkReportBaseline::prepare_with_source_locations(&input, true)?;
+        assert!(
+            baseline
+                .destinations
+                .iter()
+                .all(|item| item.evidence.is_empty())
+        );
+        let source = &input.pages[0].url;
+        let context =
+            report_origin(&input).len() + input.snapshot_date.as_deref().map_or(0, str::len);
+        // The first page fits by itself until the coordinate verification pass.
+        let first_page_limit = context + plain.pages[source].charged_bytes;
+        let mut first_page = input.clone();
+        first_page.pages.truncate(1);
+        assert!(
+            LinkReportBaseline::prepare_with_limit(&first_page, true, first_page_limit).is_err()
+        );
+        let limit = context
+            + baseline
+                .pages
+                .values()
+                .map(|page| page.charged_bytes)
+                .sum::<usize>();
+        assert!(LinkReportBaseline::prepare_with_limit(&input, true, limit - 1).is_err());
+        assert!(baseline.evaluate_with_limit(&input, limit - 1).is_err());
+        input.pages.swap(0, 1);
+        let result = baseline.evaluate_with_limit(&input, limit)?;
+        assert_eq!(result.pages_reused, 3);
+        assert_eq!(result.destinations_recounted, 0);
+        assert!(
+            result
+                .report
+                .issues
+                .iter()
+                .any(|issue| issue == "unclassified_link_context")
+        );
+        assert!(
+            result.report.links.destinations[0]
+                .evidence
+                .iter()
+                .all(|link| link.line.is_some())
+        );
+        assert_eq!(
+            serde_json::to_vec(&result.report)?,
+            serde_json::to_vec(&build_link_report_with_source_locations(&input, true)?)?
+        );
+        input.pages[0].html = "<main><a href='/target'>new</a></main>".into();
+        let changed = baseline.evaluate(&input)?;
+        assert_eq!(changed.destinations_recounted, 1);
+        assert_eq!(
+            serde_json::to_vec(&changed.report)?,
+            serde_json::to_vec(&build_link_report_with_source_locations(&input, true)?)?
+        );
+        Ok(())
     }
 
     #[test]

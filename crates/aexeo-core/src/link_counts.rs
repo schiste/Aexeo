@@ -55,73 +55,65 @@ struct Accumulator {
     evidence: Vec<LinkEvidence>,
 }
 
-/// Count URL-parser-equivalent source URLs once. Query variants remain distinct and
-/// redirects, canonical aliases and locale fallbacks are never inferred here.
-/// Absence from this report is not evidence that a page is an orphan.
-pub fn count_links(evidence: Vec<LinkEvidence>) -> LinkCounts {
-    let mut destinations = BTreeMap::<String, Accumulator>::new();
-    // Each observed source can occur in many destinations and count sets.
-    // Share its allocation while retaining the original evidence unchanged.
-    let mut source_pool = BTreeMap::<String, Rc<str>>::new();
-    let mut last_source: Option<(String, Rc<str>)> = None;
-    let mut same_document = Vec::new();
-    let mut external = Vec::new();
-    let mut unsupported = Vec::new();
-    let mut indeterminate = Vec::new();
-    for link in evidence {
-        match &link.resolution {
-            LinkResolution::Internal { url } => {
-                let source = if let Some((_, source)) =
-                    last_source.as_ref().filter(|(raw, _)| raw == &link.source)
-                {
-                    Rc::clone(source)
-                } else {
-                    let source =
-                        Rc::clone(source_pool.entry(link.source.clone()).or_insert_with(|| {
-                            let normalized = url::Url::parse(&link.source)
-                                .map(String::from)
-                                .unwrap_or_else(|_| link.source.clone());
-                            Rc::from(normalized)
-                        }));
-                    last_source = Some((link.source.clone(), Rc::clone(&source)));
-                    source
-                };
-                let destination = destinations.entry(url.clone()).or_default();
-                destination.sources.insert(Rc::clone(&source));
-                if link.is_nonconditional() {
-                    destination.nonconditional.insert(Rc::clone(&source));
-                } else {
-                    destination.conditional.insert(Rc::clone(&source));
-                }
+#[derive(Default)]
+struct DestinationCounts {
+    destinations: BTreeMap<String, Accumulator>,
+    // Share each normalized source across destinations and count sets.
+    source_pool: BTreeMap<String, Rc<str>>,
+    last_source: Option<(String, Rc<str>)>,
+}
+
+impl DestinationCounts {
+    fn observe(&mut self, url: &str, link: &LinkEvidence) -> &mut Accumulator {
+        let source = if let Some((_, source)) = self
+            .last_source
+            .as_ref()
+            .filter(|(raw, _)| raw == &link.source)
+        {
+            Rc::clone(source)
+        } else {
+            let source = Rc::clone(self.source_pool.entry(link.source.clone()).or_insert_with(
+                || {
+                    let normalized = url::Url::parse(&link.source)
+                        .map(String::from)
+                        .unwrap_or_else(|_| link.source.clone());
+                    Rc::from(normalized)
+                },
+            ));
+            self.last_source = Some((link.source.clone(), Rc::clone(&source)));
+            source
+        };
+        let destination = self.destinations.entry(url.to_owned()).or_default();
+        destination.sources.insert(Rc::clone(&source));
+        if link.is_nonconditional() {
+            destination.nonconditional.insert(Rc::clone(&source));
+        } else {
+            destination.conditional.insert(Rc::clone(&source));
+        }
+        destination
+            .contexts
+            .entry(link.context)
+            .or_default()
+            .insert(Rc::clone(&source));
+        if link.rel_observed == Some(true) {
+            if link.rel.is_empty() {
+                destination.followed.insert(Rc::clone(&source));
+            }
+            for token in &link.rel {
                 destination
-                    .contexts
-                    .entry(link.context)
+                    .rel
+                    .entry(token.clone())
                     .or_default()
                     .insert(Rc::clone(&source));
-                if link.rel_observed == Some(true) {
-                    if link.rel.is_empty() {
-                        destination.followed.insert(Rc::clone(&source));
-                    }
-                    for token in &link.rel {
-                        destination
-                            .rel
-                            .entry(token.clone())
-                            .or_default()
-                            .insert(Rc::clone(&source));
-                    }
-                } else {
-                    destination.rel_unobserved = true;
-                }
-                destination.evidence.push(link);
             }
-            LinkResolution::SameDocument { .. } => same_document.push(link),
-            LinkResolution::External { .. } => external.push(link),
-            LinkResolution::Unsupported { .. } => unsupported.push(link),
-            LinkResolution::Indeterminate { .. } => indeterminate.push(link),
+        } else {
+            destination.rel_unobserved = true;
         }
+        destination
     }
-    LinkCounts {
-        destinations: destinations
+
+    fn finish(self) -> Vec<DestinationLinks> {
+        self.destinations
             .into_iter()
             .map(|(destination, accumulator)| DestinationLinks {
                 destination,
@@ -142,7 +134,32 @@ pub fn count_links(evidence: Vec<LinkEvidence>) -> LinkCounts {
                     .collect(),
                 evidence: accumulator.evidence,
             })
-            .collect(),
+            .collect()
+    }
+}
+
+/// Count URL-parser-equivalent source URLs once. Query variants remain distinct and
+/// redirects, canonical aliases and locale fallbacks are never inferred here.
+/// Absence from this report is not evidence that a page is an orphan.
+pub fn count_links(evidence: Vec<LinkEvidence>) -> LinkCounts {
+    let mut destinations = DestinationCounts::default();
+    let mut same_document = Vec::new();
+    let mut external = Vec::new();
+    let mut unsupported = Vec::new();
+    let mut indeterminate = Vec::new();
+    for link in evidence {
+        match &link.resolution {
+            LinkResolution::Internal { url } => {
+                destinations.observe(url, &link).evidence.push(link);
+            }
+            LinkResolution::SameDocument { .. } => same_document.push(link),
+            LinkResolution::External { .. } => external.push(link),
+            LinkResolution::Unsupported { .. } => unsupported.push(link),
+            LinkResolution::Indeterminate { .. } => indeterminate.push(link),
+        }
+    }
+    LinkCounts {
+        destinations: destinations.finish(),
         same_document,
         external,
         unsupported,
@@ -188,6 +205,21 @@ impl IncrementalLinkCounts {
         Ok(Self { sources, incoming })
     }
 
+    pub(crate) fn evidence(&self, source: &str) -> Option<&[LinkEvidence]> {
+        self.sources.get(source).map(Vec::as_slice)
+    }
+
+    /// Only aggregate counts are cached. Evidence stays in the source index.
+    pub(crate) fn summaries(&self) -> Vec<DestinationLinks> {
+        let mut counts = DestinationCounts::default();
+        for link in self.sources.values().flatten() {
+            if let LinkResolution::Internal { url } = &link.resolution {
+                counts.observe(url, link);
+            }
+        }
+        counts.finish()
+    }
+
     /// Replace or remove whole source observations without changing the base.
     /// Each touched destination maps to its new count, or `None` when no
     /// observations remain. Same-document jumps never become incoming links.
@@ -195,6 +227,22 @@ impl IncrementalLinkCounts {
     pub fn evaluate(
         &self,
         changes: &BTreeMap<String, Option<Vec<LinkEvidence>>>,
+    ) -> Result<IncrementalLinkCountsReport, &'static str> {
+        self.recount(changes, true)
+    }
+
+    /// A full report will append evidence in input order from the source slices.
+    pub(crate) fn evaluate_summaries(
+        &self,
+        changes: &BTreeMap<String, Option<Vec<LinkEvidence>>>,
+    ) -> Result<IncrementalLinkCountsReport, &'static str> {
+        self.recount(changes, false)
+    }
+
+    fn recount(
+        &self,
+        changes: &BTreeMap<String, Option<Vec<LinkEvidence>>>,
+        include_evidence: bool,
     ) -> Result<IncrementalLinkCountsReport, &'static str> {
         let mut affected = BTreeSet::new();
         let mut replacement_sources_with_links = BTreeSet::new();
@@ -237,7 +285,7 @@ impl IncrementalLinkCounts {
             }
         }
         candidate_sources.extend(replacement_sources_with_links);
-        let mut evidence = Vec::new();
+        let mut counts = DestinationCounts::default();
         let mut sources_scanned = 0;
         for source in candidate_sources {
             let observed = match changes.get(&source) {
@@ -246,13 +294,20 @@ impl IncrementalLinkCounts {
             };
             if let Some(observed) = observed {
                 sources_scanned += 1;
-                evidence.extend(observed.iter().filter(|link| {
-                    matches!(&link.resolution, LinkResolution::Internal { url } if affected.contains(url))
-                }).cloned());
+                for link in observed {
+                    if let LinkResolution::Internal { url } = &link.resolution
+                        && affected.contains(url)
+                    {
+                        let destination = counts.observe(url, link);
+                        if include_evidence {
+                            destination.evidence.push(link.clone());
+                        }
+                    }
+                }
             }
         }
         let mut result: BTreeMap<_, _> = affected.into_iter().map(|url| (url, None)).collect();
-        for destination in count_links(evidence).destinations {
+        for destination in counts.finish() {
             result.insert(destination.destination.clone(), Some(destination));
         }
         Ok(IncrementalLinkCountsReport {

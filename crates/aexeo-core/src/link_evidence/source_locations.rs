@@ -1,19 +1,14 @@
 //! Optional enrichment of extracted links with verified source positions.
-use super::{HtmlLinkMetadata, LinkEvidence, extract_document, extract_from_dom, positions};
+use super::{HtmlLinkMetadata, LinkEvidence, extract_from_dom, positions};
 
-/// Extract links with opt-in, conservative coordinates in the supplied HTML.
-/// Unsupported or ambiguous markup retains unknown coordinates. This performs
-/// additional parsing and does not locate the CMS or template source.
-pub fn extract_document_with_source_locations(
+pub(super) fn locate<E>(
     html: &str,
     source_url: &str,
     site_origin: &str,
     snapshot_date: Option<&str>,
-) -> (Vec<LinkEvidence>, HtmlLinkMetadata) {
-    let (mut links, metadata) = extract_document(html, source_url, site_origin, snapshot_date);
-    if links.is_empty() {
-        return (links, metadata);
-    }
+    (mut links, metadata): (Vec<LinkEvidence>, HtmlLinkMetadata),
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+) -> Result<(Vec<LinkEvidence>, HtmlLinkMetadata), E> {
     use crate::html_content_adapter::{
         HtmlContentScope, html_content_with_scope, html_source_map_candidate,
     };
@@ -75,18 +70,17 @@ pub fn extract_document_with_source_locations(
             site_origin,
             snapshot_date,
             Some((html, &offsets)),
-        );
+            &mut charge,
+        )?;
         // Only use coordinates if the independent DOM produced exactly the same
         // evidence. Never use token or href order alone to infer node identity.
         if metadata == traced_metadata && links.len() == traced.len() {
-            let equivalent = links.iter().zip(&traced).all(|(original, candidate)| {
-                let mut original = original.clone();
-                let mut candidate = candidate.clone();
-                original.line = None;
-                original.column = None;
-                candidate.line = None;
-                candidate.column = None;
-                original == candidate
+            let equivalent = links.iter_mut().zip(&traced).all(|(original, candidate)| {
+                let position = (original.line, original.column);
+                (original.line, original.column) = (candidate.line, candidate.column);
+                let same = original == candidate;
+                (original.line, original.column) = position;
+                same
             });
             if equivalent {
                 for (original, candidate) in links.iter_mut().zip(traced) {
@@ -98,5 +92,5 @@ pub fn extract_document_with_source_locations(
             }
         }
     }
-    (links, metadata)
+    Ok((links, metadata))
 }
