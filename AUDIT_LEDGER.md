@@ -522,3 +522,7 @@ Optional annotated extraction now lives above basic link extraction. Retained th
 ### Phase C · Link report types
 
 Report assembly and finding qualification now share an internal model. Reviewed compatibility re-exports, serde attributes, audit digest and legacy qualification. All 178 targeted link tests and formatting passed. No link report cycle remains.
+
+### Phase C · Adapter position helpers
+
+Moved position mapping, list attribution and entity decoding below the incremental report mapper. Compared relocated definitions, reviewed UTF-8 offsets and preserved public adapter and source_mapping exports. 100 focused Markdown and HTML tests passed.
