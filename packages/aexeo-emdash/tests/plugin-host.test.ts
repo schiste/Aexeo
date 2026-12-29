@@ -132,6 +132,24 @@ describe("EmDash content adaptation", () => {
     expect(adaptContentItem({ ...item, data: { intro: before, cyclic } }, { contentFields: ["intro"] }).meta.bodySourcePaths).toBeUndefined();
     expect(adaptContentItem({ ...item, data: { intro: before, oversized: new Array(50_001).fill(null) } }, { contentFields: ["intro"] }).meta.bodySourcePaths).toBeUndefined();
   });
+  it("applies the same bounded traversal to original blocks and preserved inline spans", () => {
+    const item: EmdashContentItem = { id: "a", type: "posts", slug: "a", status: "draft", locale: "en", data: {} };
+    const content = [...body("First"), { _type: "block", children: [
+      { _type: "span", text: "Next", marks: [] }, { _type: "badge", label: "Badge" },
+    ] }];
+    const paths = (extra: unknown) => adaptContentItem({ ...item, data: { content, extra } },
+      { contentFields: ["content"], blockMappings: { badge: { inline: [] } } }).meta;
+    let nested: object = {};
+    for (let i = 0; i < 62; i++) nested = { nested };
+    const atLimit = paths(nested);
+    expect(atLimit.bodySourcePaths).toEqual([["data", "content", 0], null]);
+    expect(atLimit.bodySourceSpanPaths).toEqual([null, [["data", "content", 1, "children", 0, "text"]]]);
+    for (const extra of [{ nested }, new Array(50_001).fill(null)]) {
+      const oversized = paths(extra);
+      expect(oversized.bodySourcePaths).toBeUndefined();
+      expect(oversized.bodySourceSpanPaths).toBeUndefined();
+    }
+  });
   it("does not traverse unrelated data to calculate discarded source paths", () => {
     const visited = vi.fn(() => "unrelated");
     const item: EmdashContentItem = { id: "a", type: "posts", slug: "a", status: "draft", locale: "en", data: {

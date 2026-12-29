@@ -849,3 +849,7 @@ Gate summaries share an explicit field allow-list. Full and fragment evaluation 
 ### Phase C · Worker and revision projections
 
 Used the same projection in upgraded clients. Reviewed legacy v1 bare results, rejection of incomplete records and distinct revision handling. 131 focused and 37 real worker cases passed with all typechecks.
+
+### Phase C · Source identity
+
+Unified block and span traversal. Reviewed separate pass budgets, alias detection and block short-circuiting. Tested mixed inputs, depth 64 and 50,001 entries. 37 host tests, 586 plugin tests and typechecks passed.
