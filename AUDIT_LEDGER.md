@@ -795,3 +795,7 @@ Rendered the incorrect empty state for populated accessibility findings before r
 ### Phase C · JSON-LD traversal
 
 Generation, discovery and the facts prompt use the existing recursive schema type walker. Consolidated traversal with field extraction. Reviewed encounter order, repeated values, malformed blocks and sorted inventories. 47 focused tests passed.
+
+### Phase C · Gate metadata
+
+Content reports now validate count measurements as nonnegative safe integers. Shared primitives cover status, scope, capability, source indexing and mapping totals. Reviewed Rust count semantics and complete-record requirements. 35 focused tests and three typechecks passed.

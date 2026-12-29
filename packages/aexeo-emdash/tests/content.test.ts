@@ -29,6 +29,12 @@ describe("portable content API", () => {
     expect(onTelemetry).not.toHaveBeenCalled();
   });
 
+  it.each([-1, 0.1, Number.MAX_SAFE_INTEGER + 1])("rejects invalid bridge measurement count %j", async count => {
+    const gate = { gate_id: "id", scope: "document", required_capability: "text", status: "passed", blocking: false, reason: null, findings: [], measurements: { count } };
+    vi.mocked(evaluateWasm).mockResolvedValueOnce(JSON.stringify({ preset: "custom", input_id: "/sample", applied_fixes: [], gates: [gate] }));
+    await expect(evaluateContent(sample, "custom")).rejects.toThrow(/invalid content report/);
+  });
+
   it("rejects malformed projections before use by external observers", async () => {
     vi.mocked(inputWasm).mockResolvedValueOnce(JSON.stringify({ id: "/sample", text: 42 }));
     vi.mocked(adapterWasm).mockResolvedValueOnce(JSON.stringify({
