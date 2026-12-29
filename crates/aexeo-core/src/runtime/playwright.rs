@@ -33,7 +33,7 @@ const { chromium } = createRequire(nodePath.join(process.cwd(), 'aexeo-runner.cj
 
 const PLAYWRIGHT_RUNNER_HELPERS: &str = r#"
 import dns from 'node:dns/promises';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -54,6 +54,67 @@ function artifactStem(urlString) {
   } catch {
     return 'page';
   }
+}
+
+// Match JSON.stringify(events, null, 2) while formatting one record at a time.
+// encodeInto stops before a partial UTF-8 character, even for a huge message.
+function* eventChunks(events, count = events.length) {
+  if (count === 0) {
+    yield Buffer.from('[]');
+    return;
+  }
+  const encoder = new TextEncoder();
+  const size = 64 * 1024;
+  let chunk = new Uint8Array(size);
+  let used = 0;
+  for (let index = 0; index < count; index++) {
+    const item = JSON.stringify(events[index], null, 2).replaceAll('\n', '\n  ');
+    let text = (index ? ',\n  ' : '[\n  ') + item + (index + 1 === count ? '\n]' : '');
+    while (text.length) {
+      const { read, written } = encoder.encodeInto(text, chunk.subarray(used));
+      used += written;
+      if (read === text.length) break;
+      yield chunk.subarray(0, used);
+      chunk = new Uint8Array(size);
+      used = 0;
+      text = text.slice(read);
+    }
+  }
+  yield chunk.subarray(0, used);
+}
+
+async function writeArtifacts(context, page, spec, effectiveUrl, consoleEvents, networkEvents) {
+  const artifacts = { screenshotPath: null, tracePath: null, consolePath: null, networkPath: null };
+  if (spec.artifactDir) {
+    const artifactDir = path.resolve(spec.artifactDir);
+    const stem = artifactStem(effectiveUrl);
+    // Both listeners can keep appending during I/O. Include events through
+    // the screenshot, if any, and freeze both counts before the file writes.
+    let consoleCount = consoleEvents.length;
+    let networkCount = networkEvents.length;
+    await fs.mkdir(artifactDir, { recursive: true, mode: 0o700 });
+    if (spec.captureScreenshot) {
+      artifacts.screenshotPath = path.join(artifactDir, `${stem}.png`);
+      await page.screenshot({ path: artifacts.screenshotPath, fullPage: true });
+      consoleCount = consoleEvents.length;
+      networkCount = networkEvents.length;
+    }
+    if (spec.captureConsole && consoleCount > 0) {
+      artifacts.consolePath = path.join(artifactDir, `${stem}.console.json`);
+      await fs.writeFile(artifacts.consolePath, eventChunks(consoleEvents, consoleCount));
+    }
+    if (spec.captureNetwork && networkCount > 0) {
+      artifacts.networkPath = path.join(artifactDir, `${stem}.network.json`);
+      await fs.writeFile(artifacts.networkPath, eventChunks(networkEvents, networkCount));
+    }
+    if (spec.captureTrace) {
+      artifacts.tracePath = path.join(artifactDir, `${stem}.trace.zip`);
+      await context.tracing.stop({ path: artifacts.tracePath });
+    }
+  } else if (spec.captureTrace) {
+    await context.tracing.stop();
+  }
+  return artifacts;
 }
 
 function normalizeCookies(cookies, defaultUrl) {
@@ -267,34 +328,7 @@ await withPage(spec, async (context, page, guard) => {
     const mainResponse = await page.goto(spec.url, { waitUntil: spec.waitUntil || 'networkidle' });
     const { html, effectiveUrl, headers } = await readNavigation(page, mainResponse);
     const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
-    const artifactDir = spec.artifactDir ? path.resolve(spec.artifactDir) : null;
-    let screenshotPath = null;
-    let tracePath = null;
-    let consolePath = null;
-    let networkPath = null;
-
-    if (artifactDir) {
-      fs.mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
-      const stem = artifactStem(effectiveUrl);
-      if (spec.captureScreenshot) {
-        screenshotPath = path.join(artifactDir, `${stem}.png`);
-        await page.screenshot({ path: screenshotPath, fullPage: true });
-      }
-      if (spec.captureConsole && consoleEvents.length > 0) {
-        consolePath = path.join(artifactDir, `${stem}.console.json`);
-        fs.writeFileSync(consolePath, JSON.stringify(consoleEvents, null, 2));
-      }
-      if (spec.captureNetwork && networkEvents.length > 0) {
-        networkPath = path.join(artifactDir, `${stem}.network.json`);
-        fs.writeFileSync(networkPath, JSON.stringify(networkEvents, null, 2));
-      }
-      if (spec.captureTrace) {
-        tracePath = path.join(artifactDir, `${stem}.trace.zip`);
-        await context.tracing.stop({ path: tracePath });
-      }
-    } else if (spec.captureTrace) {
-      await context.tracing.stop();
-    }
+    const artifacts = await writeArtifacts(context, page, spec, effectiveUrl, consoleEvents, networkEvents);
 
     const payload = {
       statusCode: mainResponse ? mainResponse.status() : null,
@@ -303,12 +337,7 @@ await withPage(spec, async (context, page, guard) => {
       headers,
       effectiveUrl,
       redirectChain: await navigationRedirectChain(mainResponse, effectiveUrl),
-      artifacts: {
-        screenshotPath,
-        tracePath,
-        consolePath,
-        networkPath
-      }
+      artifacts
     };
     process.stdout.write(JSON.stringify(payload));
   } catch (error) {
@@ -360,34 +389,7 @@ async function runSession(context, page, guard, baseSpec, lines) {
       const mainResponse = await page.goto(url, { waitUntil: baseSpec.waitUntil || 'networkidle' });
       const { html, effectiveUrl, headers } = await readNavigation(page, mainResponse);
       const contentTypeHeader = Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type');
-      const artifactDir = baseSpec.artifactDir ? path.resolve(baseSpec.artifactDir) : null;
-      let screenshotPath = null;
-      let tracePath = null;
-      let consolePath = null;
-      let networkPath = null;
-
-      if (artifactDir) {
-        fs.mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
-        const stem = artifactStem(effectiveUrl);
-        if (baseSpec.captureScreenshot) {
-          screenshotPath = path.join(artifactDir, `${stem}.png`);
-          await page.screenshot({ path: screenshotPath, fullPage: true });
-        }
-        if (baseSpec.captureConsole && consoleEvents.length > 0) {
-          consolePath = path.join(artifactDir, `${stem}.console.json`);
-          fs.writeFileSync(consolePath, JSON.stringify(consoleEvents, null, 2));
-        }
-        if (baseSpec.captureNetwork && networkEvents.length > 0) {
-          networkPath = path.join(artifactDir, `${stem}.network.json`);
-          fs.writeFileSync(networkPath, JSON.stringify(networkEvents, null, 2));
-        }
-        if (baseSpec.captureTrace) {
-          tracePath = path.join(artifactDir, `${stem}.trace.zip`);
-          await context.tracing.stop({ path: tracePath });
-        }
-      } else if (baseSpec.captureTrace) {
-        await context.tracing.stop();
-      }
+      const artifacts = await writeArtifacts(context, page, baseSpec, effectiveUrl, consoleEvents, networkEvents);
 
       tracing = false;
 
@@ -399,12 +401,7 @@ async function runSession(context, page, guard, baseSpec, lines) {
         headers,
         effectiveUrl,
         redirectChain: await navigationRedirectChain(mainResponse, effectiveUrl),
-        artifacts: {
-          screenshotPath,
-          tracePath,
-          consolePath,
-          networkPath
-        }
+        artifacts
       };
     } catch (error) {
       if (tracing) {

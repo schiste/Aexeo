@@ -1155,3 +1155,7 @@ Append route findings in stable severity buckets. Count affected routes while pr
 ### Phase C · Checkpoint writer
 
 Serialize the borrowed snapshot with one sorted set of route references at a time. Flush before syncing and renaming. Compared bytes with and without optional fields, including 512 seeds and an escaped body over 32 KiB, then resumed. An interrupted write preserved the prior file and removed the temporary file. Reviewed redaction, FIFO ordering, permissions and error propagation. Formatting, strict Clippy and 173 focused tests passed.
+
+### Phase C · Browser runner artifacts
+
+Both runners await directory creation and event file writes. Capture event counts before either file write so appends during I/O cannot extend an artifact. Encode one record at a time into chunks of at most 64 KiB. Existing event arrays and a single large record can still occupy memory. Verified byte parity for multibyte data and 3,000 requests, no empty files, trace order, and failed writes stopping the next artifact. All 32 cases passed with real Chromium enabled. Reviewed guard, trace and error paths.
