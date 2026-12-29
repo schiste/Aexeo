@@ -1059,3 +1059,7 @@ Move the already saved snapshot, release page HTML capacity for JSON and release
 ### Phase C · Comparison inputs
 
 The findings reader and its callers in integrations/bing_ai.rs:217 and search_console.rs:33 only need findings and the command. Validate each page then release it. Metrics mode also validates and releases each finding, except legacy arrays which require summary computation. A 1 MiB replay projects below 1 KiB in the test. The complete UTF-8 input is read once so legacy fallback sees the same file. Two internal loaders in the unpublished workspace serve CLI comparisons. Reviewed status, invalid late rows, trailing input and legacy parity. 58 verification and integration tests passed with formatting, quality and cycle checks.
+
+### Phase C · Discovery manifest
+
+Project only direct artifact paths with a streaming visitor. Retain at most 64 candidate spellings including fallbacks and check all remaining syntax, numbers and nesting. Reviewed duplicate-key behavior, aliases and disallowed targets. Eight focused tests including 10,000 rows and a 1 MB unused field, Clippy, formatting and cycles passed.

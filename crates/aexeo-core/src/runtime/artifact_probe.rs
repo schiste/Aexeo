@@ -19,6 +19,8 @@
 //! and bounded (no more than 64 paths probed per crawl) so a
 //! manifest with thousands of entries can't blow up the audit budget.
 
+mod manifest;
+
 use aexeo_contracts::Finding;
 use anyhow::Result;
 use std::collections::HashMap;
@@ -122,14 +124,14 @@ pub(super) fn probe_well_known_artifacts(
     manifest: Option<(String, Result<FetchResult>)>,
 ) -> (Vec<String>, Vec<Finding>) {
     let mut findings = Vec::new();
-    let manifest_paths = manifest
+    let candidates = manifest
         .and_then(|(url, response)| manifest_paths(&url, response, &mut findings))
-        .unwrap_or_default();
+        .unwrap_or_else(manifest::fallbacks);
     let verified = probe_paths(
         base_url.trim_end_matches('/'),
         robots,
         workers,
-        manifest_paths,
+        candidates,
         &mut findings,
         |url| http.head_status(url, PER_PROBE_TIMEOUT),
     );
@@ -154,39 +156,17 @@ fn manifest_paths(
     {
         return None;
     }
-    let body = fetched.body?;
-    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let entries = parsed.get("artifacts")?.as_array()?;
-    let paths = entries
-        .iter()
-        .filter_map(|entry| entry.get("path")?.as_str().map(str::to_string))
-        .collect();
-    Some(paths)
+    manifest::paths(fetched.body.as_deref()?).ok()
 }
 
 fn probe_paths(
     base_url: &str,
     robots: &RobotsPolicy,
     workers: usize,
-    manifest_paths: Vec<String>,
+    candidates: Vec<String>,
     findings: &mut Vec<Finding>,
     head: impl Fn(&str) -> Result<reqwest::StatusCode> + Sync,
 ) -> Vec<String> {
-    // The limit counts distinct candidate spellings, including disallowed
-    // paths and aliases. Neither filtering nor sharing a HEAD frees a slot.
-    let mut candidates: Vec<_> = FALLBACK_ARTIFACT_PATHS
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    for path in manifest_paths {
-        if candidates.len() == MAX_PROBES_PER_CRAWL {
-            break;
-        }
-        if !candidates.contains(&path) {
-            candidates.push(path);
-        }
-    }
-
     let mut targets = Vec::new();
     let mut indices = HashMap::new();
     let mut approved = Vec::new();
@@ -247,6 +227,14 @@ mod tests {
         probe_well_known_artifacts(base_url, &http, &robots, 3, downloads.manifest).0
     }
 
+    fn candidates(paths: Vec<String>) -> Vec<String> {
+        let artifacts: Vec<_> = paths
+            .iter()
+            .map(|path| serde_json::json!({"path": path}))
+            .collect();
+        super::manifest::paths(&serde_json::json!({"artifacts": artifacts}).to_string()).unwrap()
+    }
+
     #[test]
     fn probes_share_approved_targets_and_preserve_candidate_order() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -273,7 +261,7 @@ mod tests {
             "https://example.test",
             &robots,
             2,
-            paths,
+            candidates(paths),
             &mut findings,
             |url| {
                 let path = url.strip_prefix("https://example.test/").unwrap();
@@ -332,7 +320,7 @@ mod tests {
                 "https://example.test",
                 &RobotsPolicy::default(),
                 workers,
-                vec!["/facts.json".into()],
+                candidates(vec!["/facts.json".into()]),
                 &mut Vec::new(),
                 |url| {
                     assert_eq!(thread::current().id(), caller);
