@@ -610,6 +610,23 @@ describe("sandboxed Setup form", () => {
 
   const SIDECAR_URL = "https://aexeo-crawl-worker.example.workers.dev";
 
+  it("never persists or redisplays credentials pasted into the URL", async () => {
+    for (const url of ["https://operator:private-marker@worker.test",
+      SIDECAR_URL + "?key=private-marker", SIDECAR_URL + "#private-marker", "private-marker bad URL"]) {
+      const kv = fakeKv();
+      const settings = new Map<string, unknown>();
+      const response = await save(kv, { evaluator_url: url, eval_token: "test-token" }, settings);
+      expect(banner(response).variant).toBe("error");
+      expect(JSON.stringify(response)).not.toContain("private-marker");
+      expect(kv.store.size).toBe(0);
+      expect(settings.size).toBe(0);
+    }
+    const kv = fakeKv({ "config:evaluator_url": SIDECAR_URL + "?key=private-marker", "config:eval_token": "legacy" });
+    const ctx = fakeCtx(kv);
+    const response = await sandboxAdmin()({ input: { type: "page_load", page: "/setup" } }, ctx);
+    expect(JSON.stringify(response)).not.toContain("private-marker");
+  });
+
   it("stores the token in settings, never in KV", async () => {
     const kv = fakeKv();
     const settings = new Map<string, unknown>();

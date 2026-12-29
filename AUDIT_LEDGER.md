@@ -250,3 +250,7 @@ E/src/sidecar-url.ts:52–98 accepts user information, query and fragment fields
 ### Phase C · Sandbox configuration
 
 The absent-process and malformed-host cases both failed before remediation. The descriptor and isolate share an optional startup reader with explicit option precedence and wildcard support. Both typechecks, 70 sandbox and host tests and the source scan passed. All 14 original source findings are cleared in 0.19 s. Reviewed capability selection and missing host behavior.
+
+### Phase C · Setup and bridge feedback
+
+A new setup test reproduced plaintext storage. URL input with credentials, queries or fragments now fails before persistence. Invalid new and legacy addresses stay out of rendered feedback. A separate probe injected a bridge error, verifying fixed WASM failure details. Verified valid deployment URLs, encrypted token retention and unchanged failure shapes. 457 plugin tests, both typechecks, real WASM smokes and five entry declaration comparisons passed.
