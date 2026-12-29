@@ -18,6 +18,11 @@ export function isFactValidationResult(value: unknown): value is FactValidationR
       && (item.severity === "error" || item.severity === "warning"));
 }
 
+// Shape validation is independent of mismatches against the current site.
+export function passesManifestShape(validation: FactValidationResult["validation"]): boolean {
+  return validation.valid && validation.errors.length === 0;
+}
+
 export function parseFactValidationResult(raw: string): FactValidationResult {
   const value = parseJson(raw);
   if (!isFactValidationResult(value)) throw new TypeError("Invalid manifest validation response");

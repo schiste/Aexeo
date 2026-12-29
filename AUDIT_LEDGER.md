@@ -833,3 +833,7 @@ Centralized the decision set, runtime guard and explanation limit for the config
 ### Phase C · Review form
 
 Applied the same decision tuple and guard to payload parsing and reviewed all option labels, order and length limits. 17 targeted tests passed alongside both typechecks and full plugin suite.
+
+### Phase C · Manifest shape
+
+Editor, stored state and route acceptance share one shape predicate. Error-level mismatch policy remains specific to the editor. Reviewed parse failures and route responses. 32 focused tests, both typechecks and 586 plugin cases passed.

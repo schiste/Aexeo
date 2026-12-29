@@ -15,7 +15,7 @@
 import { PluginRouteError } from "emdash";
 
 import { isObject, parseJson } from "./json.js";
-import { parseFactValidationResult } from "./facts-schema.js";
+import { parseFactValidationResult, passesManifestShape } from "./facts-schema.js";
 import type { SandboxCtx } from "./plugin.js";
 import { readAllDocuments, readStoredFacts } from "./plugin.js";
 import { saveManifest } from "./manifest-state.js";
@@ -118,7 +118,7 @@ async function handleValidate(ctx: SandboxCtx, manifest: string) {
 async function handleSave(ctx: SandboxCtx, manifest: string, parsed: unknown): Promise<unknown> {
   // Always validate the exact string being saved, even after a successful preview.
   const { validation } = await handleValidate(ctx, manifest);
-  if (!validation.valid || validation.errors.length > 0) {
+  if (!passesManifestShape(validation)) {
     throw PluginRouteError.badRequest(
       `manifest does not pass shape validation: ${validation.errors.slice(0, 3).join("; ")}`,
     );

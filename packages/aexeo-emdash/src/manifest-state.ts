@@ -1,5 +1,5 @@
 import { withKvWrite } from "./kv-write.js";
-import { parseFactValidationResult } from "./facts-schema.js";
+import { parseFactValidationResult, passesManifestShape } from "./facts-schema.js";
 import { FACTS_KEY, readAllDocuments, readStoredFacts, type KvNamespace } from "./plugin.js";
 import { readStoredFindings } from "./stored-records.js";
 import type { Finding } from "./types.js";
@@ -108,7 +108,7 @@ async function deriveManifestStateFindings(
     const raw = await validateFactsManifest(manifest, documents);
     const result = parseFactValidationResult(raw);
     const out: Finding[] = [];
-    if (!result.validation.valid || result.validation.errors.length > 0) {
+    if (!passesManifestShape(result.validation)) {
       out.push({
         rule_id: "FACTS001",
         message: `Truth manifest fails shape validation: ${result.validation.errors.slice(0, 3).join("; ")}`,
