@@ -122,6 +122,169 @@ function gated(...rules: string[]): { evaluator: EvaluatorFn; release: () => voi
   };
 }
 
+describe("refresh host reads", () => {
+  const translation = (id: string, locale: string, status = "published") =>
+    ({ id, locale, status, slug: id, updatedAt: OLD });
+
+  it("overlaps URL and translation reads, bounds nested reads and expires shared URLs at the cursor", async () => {
+    const first = Array.from({ length: 100 }, (_, index) => item(String(index), OLD));
+    const { ctx } = host();
+    const pages: unknown[] = [];
+    const urls = new Map<string, number>();
+    let active = 0;
+    let peak = 0;
+    let overlap = 0;
+    const resolving = new Set<string>();
+    const read = async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+    };
+    ctx.content.list = async (_collection, options) => {
+      pages.push({ options, active, resolved: urls.size });
+      return options?.cursor
+        ? { items: [item("last", OLD)], hasMore: false }
+        : { items: first, hasMore: true, cursor: "next" };
+    };
+    ctx.content.getPublicUrl = async (_collection, id) => {
+      resolving.add(id);
+      urls.set(id, (urls.get(id) ?? 0) + 1);
+      await read();
+      resolving.delete(id);
+      return `https://example.com/${id}`;
+    };
+    ctx.content.getTranslations = async (_collection, id) => {
+      if (resolving.has(id)) overlap++;
+      await read();
+      return {
+        translationGroup: id,
+        translations: [
+          translation(id, "en"), translation("shared", "de"), translation("shared", "fr"),
+          translation("private", "it", "draft"), translation("unknown", ""),
+          ...Array.from({ length: 10 }, (_, n) => translation(`${id}-${n}`, "de")),
+        ],
+      };
+    };
+    const evaluator = vi.fn(returning());
+    const summary = await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    expect(summary.documentsScanned).toBe(101);
+    expect(overlap).toBe(101);
+    expect(peak).toBe(8);
+    expect(pages).toEqual([
+      { options: { limit: 100 }, active: 0, resolved: 0 },
+      { options: { limit: 100, cursor: "next" }, active: 0, resolved: 1101 },
+    ]);
+    expect(urls.get("shared")).toBe(2);
+    urls.delete("shared");
+    expect(urls.size).toBe(101 * 11);
+    expect([...urls.values()].every(count => count === 1)).toBe(true);
+    expect(evaluator.mock.calls[0]?.[0][0]?.alternates).toEqual([
+      { lang: "en", href: "https://example.com/0" },
+      { lang: "de", href: "https://example.com/0-9" },
+      { lang: "fr", href: "https://example.com/shared" },
+    ]);
+  });
+
+  it("snapshots waiting rows and folds failures and successes in listing order", async () => {
+    const last = item("last", OLD);
+    const { ctx, store } = host([
+      item("first", OLD), item("bad-url", OLD), item("", OLD), item("bad-snapshot", OLD),
+      item("middle", OLD), item("bad-translation", OLD), last,
+    ]);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const finished: string[] = [];
+    ctx.content.getPublicUrl = async (_collection, id) => {
+      if (id === "first") {
+        last.data.title = "mutated";
+        await pending;
+      }
+      if (id === "bad-url") throw new Error("private URL");
+      if (id === "last") release();
+      finished.push(id);
+      return `https://example.com/${id}`;
+    };
+    ctx.content.getTranslations = async (_collection, id) => {
+      if (id === "bad-translation") throw new Error("private translation");
+      return { translationGroup: id, translations: [] };
+    };
+    const evaluator = vi.fn(returning("LOCAL"));
+    const captureSourceItem = (source: EmdashContentItem) => {
+      if (source.id === "bad-snapshot") throw new Error("private source");
+      return structuredClone(source);
+    };
+    const summary = await evaluateAndPersistAll(ctx, {
+      collections: ["pages"], evaluator: Object.assign(evaluator, { captureSourceItem }),
+    });
+    expect(finished).toEqual(["middle", "bad-translation", "last", "first"]);
+    expect(summary.errors).toEqual([
+      "pages: content adaptation failed", "pages: invalid content listing item",
+      "pages: content adaptation failed", "pages: content adaptation failed",
+    ]);
+    const call = evaluator.mock.calls[0];
+    expect(call?.[0].map(document => document.title)).toEqual(["first", "middle", "last"]);
+    expect(call?.[1]?.sourceItems?.map(source => source?.data.title)).toEqual(["first", "middle", "last"]);
+    expect(store.get(findingsKey("*"))).toMatchObject({ assessment: { reason: "inventory_incomplete" } });
+  });
+
+  it("drains the other alternate read on failure before reusing a row worker", async () => {
+    const failed = Array.from({ length: 10 }, (_, index) => item(String(index), OLD));
+    const { ctx } = host([...failed, { ...item("draft", OLD), status: "draft" }]);
+    let active = 0;
+    let peak = 0;
+    ctx.content.getTranslations = async (_collection, id) => ({
+      translationGroup: id,
+      translations: id === "draft" ? [] : [translation("bad-" + id, "en"), translation("slow-" + id, "fr")],
+    });
+    const getPublicUrl = vi.fn(async (_collection: string, id: string) => {
+      if (id.startsWith("bad-")) throw new Error("private alternate");
+      if (id.startsWith("slow-")) {
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        active--;
+      }
+      return "https://example.com/" + id;
+    });
+    ctx.content.getPublicUrl = getPublicUrl;
+    const evaluator = vi.fn(returning());
+    const summary = await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    expect(peak).toBe(4);
+    expect(active).toBe(0);
+    expect(summary.errors).toEqual(failed.map(() => "pages: content adaptation failed"));
+    expect(getPublicUrl).not.toHaveBeenCalledWith("pages", "draft");
+    expect(evaluator.mock.calls[0]?.[0]).toMatchObject([{ route: "/pages/draft" }]);
+  });
+
+  it.each([3, 35])("uses a fresh collision preflight and rechecks ownership at write time for %i rows", async size => {
+    const items = Array.from({ length: size }, (_, index) => item(String(index), OLD));
+    const { ctx, store } = host(items);
+    const marker = {
+      collision_collections: ["pages"], findings: [],
+      assessment: { status: "error", reason: "route_collision" },
+    };
+    ctx.content.list = async () => {
+      store.set(findingsKey("/0"), marker);
+      return { items, hasMore: false };
+    };
+    const lists = vi.spyOn(ctx.kv, "list");
+    const gets = vi.spyOn(ctx.kv, "get");
+    ctx.kv.set = async (key, value) => {
+      store.set(key, value);
+      if (key === findingsKey("*")) store.set(findingsKey("/1"), marker);
+    };
+    const evaluator = vi.fn(returning("LOCAL"));
+    await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator });
+    expect(evaluator.mock.calls[0]?.[0].map(doc => doc.route)).toEqual(items.slice(1).map(row => "/" + row.id));
+    expect(store.has(documentKey("/0"))).toBe(false);
+    expect(store.get(findingsKey("/0"))).toBe(marker);
+    expect(store.get(findingsKey("/1"))).toBe(marker);
+    expect(rulesAt(store, "/2")).toEqual(["LOCAL"]);
+    const preflightGets = size <= 16 ? size : 0;
+    expect(lists.mock.calls.filter(([prefix]) => prefix === "findings:")).toHaveLength(size <= 16 ? 2 : 3);
+    expect(gets.mock.calls.filter(([key]) => key.startsWith("findings:"))).toHaveLength(preflightGets + size - 1);
+  });
+});
+
 describe("ownership of overlapping refreshes", () => {
   it.each(["success", "failure"])("keeps the newest identical snapshot after late %s", async outcome => {
     const { ctx, store } = host([item("a", OLD)]);

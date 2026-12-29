@@ -977,3 +977,7 @@ Isolated the per-document capability chain. A new failure test verifies the next
 ### Phase C · Worker streams and external gates
 
 Preserved cumulative byte limits and serial provider calls. Extended the real workerd failure case to two drafts. Legacy clients receive a sanitized error. V2 clients keep both local assessments in input order. Typecheck, lint, 47 Worker tests and the configured plugin test passed. Reviewed stream cancellation and failure reporting.
+
+### Phase C · CMS refresh
+
+Four ordered row workers with two reads each share URL promises for one page. A 100 + 1 row test measured eight host calls in flight, one shared resolution per page and no leaked slots on rejection. Three routes use point reads, 35 use one fresh value-bearing prefix read instead of 35 preflight calls. Reviewed both hosts, ordered errors, draft snapshots and unchanged final per-owner checks. Both typechecks, 148 focused tests and scoped gates passed.
