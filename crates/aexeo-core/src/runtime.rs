@@ -28,7 +28,7 @@ use crate::crawl_attestation::CrawlRun;
 use crate::file_lock::FileLock;
 use crate::link_graph::redact_url;
 use crate::release_marker::ReleaseMarkerSpec;
-use crate::reporting::{build_audit_artifact, write_private_file};
+use crate::reporting::{build_audit_artifact, write_private_file_with};
 use crate::site::{Site, route_from_urlish};
 use crate::static_check::run_checks_for_site_profiled;
 use crate::verification::{DiffResult, diff_finding_sets};
@@ -82,6 +82,25 @@ pub struct RuntimeCheckpoint {
     /// Seed inventory captured at the first segment, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inventory_sha256_v1: Option<String>,
+}
+
+/// Write-only view of `RuntimeCheckpoint`. Keep its field order and optional
+/// fields identical to the owned resume format.
+#[derive(Serialize)]
+struct RuntimeCheckpointRef<'a> {
+    version: u32,
+    base_url: String,
+    engine: &'a str,
+    planner: &'a CrawlPlanner,
+    snapshot: &'a RuntimeSnapshotState,
+    crawl_findings: &'a [Finding],
+    crawl_stats: &'a CrawlStats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_marker: Option<&'a ReleaseMarkerSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inventory_sha256_v1: Option<&'a str>,
 }
 
 /// What identifies the crawl a checkpoint belongs to, beyond its progress.
@@ -1724,19 +1743,25 @@ fn checkpoint_state(
     crawl_findings: &[Finding],
     crawl_stats: &CrawlStats,
 ) -> Result<()> {
-    let checkpoint = RuntimeCheckpoint {
+    use std::io::{BufWriter, Write};
+
+    let checkpoint = RuntimeCheckpointRef {
         version: CHECKPOINT_VERSION,
         base_url: redact_url(scope.base_url),
-        engine: scope.engine.to_string(),
-        planner: planner.checkpoint_state(),
+        engine: scope.engine,
+        planner,
         snapshot: snapshot.checkpoint_state(),
-        crawl_findings: crawl_findings.to_vec(),
-        crawl_stats: crawl_stats.clone(),
+        crawl_findings,
+        crawl_stats,
         started_at: scope.started_at,
-        release_marker: scope.release_marker.cloned(),
-        inventory_sha256_v1: scope.inventory_sha256_v1.map(str::to_owned),
+        release_marker: scope.release_marker,
+        inventory_sha256_v1: scope.inventory_sha256_v1,
     };
-    write_private_file(checkpoint_path, &serde_json::to_vec_pretty(&checkpoint)?)?;
+    write_private_file_with(checkpoint_path, |file| {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, &checkpoint)?;
+        writer.flush()
+    })?;
     Ok(())
 }
 
@@ -3668,8 +3693,111 @@ mod tests {
     }
 
     #[test]
+    fn streamed_checkpoint_matches_owned_bytes_and_resumes() -> anyhow::Result<()> {
+        use super::*;
+        use aexeo_contracts::CrawlResponseProvenance;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("checkpoint.json");
+        let base = "https://user:secret@example.test/?token=secret#secret";
+        let marker = ReleaseMarkerSpec::new(Some("x-release"), Some("release"))
+            .map_err(anyhow::Error::msg)?;
+        let mut planner = CrawlPlanner::new(base, 8);
+        let config = Config::default();
+        let runtime = config.runtime();
+        for index in (0..512).rev() {
+            planner.seed_from_user_input(&format!("/guide/{index}"), &runtime);
+        }
+        for _ in 0..6 {
+            assert!(planner.next_url(&runtime).is_some());
+        }
+        planner.set_robots_policy(robots::RobotsPolicy::DenyAll);
+        assert!(planner.skip_if_disallowed("https://example.test/blocked?token=secret"));
+
+        let mut snapshot =
+            RuntimeSnapshotBuilder::from_state(serde_json::from_value(serde_json::json!({
+                "pages": {}, "llms_text": "guide", "robots_text": "User-agent: *",
+                "sitemap_text": "<urlset/>"
+            }))?);
+        snapshot.set_robots_skipped_urls(vec!["https://example.test/skip".into()]);
+        snapshot.write_page(
+            "",
+            &"<p>Escaped \"text\" and UTF-8 café</p>\n".repeat(1024),
+            &BTreeMap::from([("content-type".into(), "text/html".into())]),
+            Some(CrawlResponseProvenance {
+                requested_url: "https://example.test/".into(),
+                status_code: Some(200),
+                release_marker: Some("r1".into()),
+                ..Default::default()
+            }),
+        )?;
+        snapshot.write_page("about", "<p>About</p>", &BTreeMap::new(), None)?;
+        snapshot.record_failed_response(CrawlResponseProvenance {
+            requested_url: "https://example.test/gone".into(),
+            status_code: Some(404),
+            ..Default::default()
+        });
+        let findings = vec![crawl_warning("https://example.test/gone", "missing".into())];
+        let stats = CrawlStats {
+            engine: "http".into(),
+            max_pages: 8,
+            visited_pages: 2,
+            checkpoints_written: 3,
+            ..Default::default()
+        };
+        for with_metadata in [false, true] {
+            let scope = CheckpointScope {
+                base_url: base,
+                engine: "http",
+                started_at: with_metadata.then_some(123),
+                release_marker: marker.as_ref().filter(|_| with_metadata),
+                inventory_sha256_v1: with_metadata.then_some("inventory"),
+            };
+            let owned = RuntimeCheckpoint {
+                version: 1,
+                base_url: "https://example.test/".into(),
+                engine: scope.engine.into(),
+                planner: planner.checkpoint_state(),
+                snapshot: snapshot.checkpoint_state().clone(),
+                crawl_findings: findings.clone(),
+                crawl_stats: stats.clone(),
+                started_at: scope.started_at,
+                release_marker: scope.release_marker.cloned(),
+                inventory_sha256_v1: scope.inventory_sha256_v1.map(str::to_owned),
+            };
+            checkpoint_state(&path, &scope, &planner, &snapshot, &findings, &stats)?;
+            let bytes = fs::read(&path)?;
+            assert!(bytes == serde_json::to_vec_pretty(&owned)?);
+            assert!(!std::str::from_utf8(&bytes)?.contains("secret"));
+            let resumed = load_checkpoint(&path, &scope, 16)?;
+            assert_eq!(resumed.crawl_stats.max_pages, 16);
+            assert_eq!(resumed.crawl_findings, findings);
+            assert_eq!(
+                resumed.snapshot.release_markers(),
+                BTreeSet::from(["r1".into()])
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_stream_keeps_checkpoint_and_removes_temp_file() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("checkpoint.json");
+        std::fs::write(&path, b"previous")?;
+        let result = super::write_private_file_with(&path, |file| {
+            file.write_all(b"partial output")?;
+            Err(std::io::Error::from(ErrorKind::WriteZero))
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::WriteZero);
+        assert_eq!(std::fs::read(&path)?, b"previous");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn checkpoint_writes_replace_the_file_and_leave_nothing_behind() {
-        use super::write_private_file;
+        use crate::reporting::write_private_file;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("checkpoint.json");
         write_private_file(&path, b"first").unwrap();
@@ -3680,7 +3808,7 @@ mod tests {
 
     #[test]
     fn a_failed_checkpoint_write_removes_its_temporary_file() {
-        use super::write_private_file;
+        use crate::reporting::write_private_file;
         let dir = tempfile::tempdir().unwrap();
         // Renaming a file over a non-empty directory fails after the temp is written.
         let destination = dir.path().join("checkpoint.json");
@@ -3694,7 +3822,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn checkpoints_are_private_unless_the_destination_says_otherwise() {
-        use super::write_private_file;
+        use crate::reporting::write_private_file;
         use std::os::unix::fs::PermissionsExt;
         let mode =
             |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;

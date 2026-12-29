@@ -44,11 +44,7 @@ impl RuntimeSnapshotState {
 }
 
 pub(crate) struct RuntimeSnapshotBuilder {
-    pages: HashMap<String, CapturedPage>,
-    robots_text: Option<String>,
-    llms_text: Option<String>,
-    sitemap_text: Option<String>,
-    failed_responses: Vec<aexeo_contracts::CrawlResponseProvenance>,
+    state: RuntimeSnapshotState,
     robots_skipped_urls: Vec<String>,
 }
 
@@ -61,35 +57,18 @@ pub(super) struct ArtifactDownloads {
 
 impl RuntimeSnapshotBuilder {
     pub(crate) fn new() -> Self {
-        Self {
-            pages: HashMap::new(),
-            robots_text: None,
-            llms_text: None,
-            sitemap_text: None,
-            failed_responses: Vec::new(),
-            robots_skipped_urls: Vec::new(),
-        }
+        Self::from_state(RuntimeSnapshotState::default())
     }
 
     pub(crate) fn from_state(state: RuntimeSnapshotState) -> Self {
         Self {
-            pages: state.pages,
-            robots_text: state.robots_text,
-            llms_text: state.llms_text,
-            sitemap_text: state.sitemap_text,
-            failed_responses: state.failed_responses,
+            state,
             robots_skipped_urls: Vec::new(),
         }
     }
 
-    pub(crate) fn checkpoint_state(&self) -> RuntimeSnapshotState {
-        RuntimeSnapshotState {
-            pages: self.pages.clone(),
-            robots_text: self.robots_text.clone(),
-            llms_text: self.llms_text.clone(),
-            sitemap_text: self.sitemap_text.clone(),
-            failed_responses: self.failed_responses.clone(),
-        }
+    pub(crate) fn checkpoint_state(&self) -> &RuntimeSnapshotState {
+        &self.state
     }
 
     /// Record a non-2xx response. It is not a page of the site: its route stays
@@ -98,11 +77,11 @@ impl RuntimeSnapshotBuilder {
         &mut self,
         response: aexeo_contracts::CrawlResponseProvenance,
     ) {
-        self.failed_responses.push(response);
+        self.state.failed_responses.push(response);
     }
 
     pub(crate) fn set_robots_text(&mut self, text: Option<String>) {
-        self.robots_text = text;
+        self.state.robots_text = text;
     }
 
     pub(crate) fn set_robots_skipped_urls(&mut self, urls: Vec<String>) {
@@ -125,11 +104,11 @@ impl RuntimeSnapshotBuilder {
             headers: headers.clone(),
             crawl_response,
         };
-        let page = match self.pages.remove(route) {
+        let page = match self.state.pages.remove(route) {
             Some(existing) => merge_captures(existing, incoming),
             None => incoming,
         };
-        self.pages.insert(route.to_string(), page);
+        self.state.pages.insert(route.to_string(), page);
         Ok(())
     }
 
@@ -195,8 +174,8 @@ impl RuntimeSnapshotBuilder {
                 continue;
             };
             match artifact {
-                "llms.txt" => self.llms_text = Some(body),
-                "sitemap.xml" => self.sitemap_text = Some(body),
+                "llms.txt" => self.state.llms_text = Some(body),
+                "sitemap.xml" => self.state.sitemap_text = Some(body),
                 _ => {}
             }
         }
@@ -211,11 +190,11 @@ impl RuntimeSnapshotBuilder {
         truncated: bool,
     ) -> Result<(Site, Vec<Finding>)> {
         build_runtime_site_from_owned_pages(
-            self.pages,
+            self.state.pages,
             SiteArtifacts {
-                llms_text: self.llms_text,
-                robots_text: self.robots_text,
-                sitemap_text: self.sitemap_text,
+                llms_text: self.state.llms_text,
+                robots_text: self.state.robots_text,
+                sitemap_text: self.state.sitemap_text,
             },
             CrawlMeta {
                 visited_pages,
@@ -223,7 +202,7 @@ impl RuntimeSnapshotBuilder {
                 discovered_internal_routes,
                 truncated,
                 probed_artifact_paths: Vec::new(),
-                failed_responses: self.failed_responses,
+                failed_responses: self.state.failed_responses,
                 robots_skipped_urls: self.robots_skipped_urls,
             },
         )
@@ -237,11 +216,11 @@ impl RuntimeSnapshotBuilder {
         truncated: bool,
     ) -> Result<(Site, Vec<Finding>)> {
         build_runtime_site_from_borrowed_pages(
-            &self.pages,
+            &self.state.pages,
             SiteArtifacts {
-                llms_text: self.llms_text.clone(),
-                robots_text: self.robots_text.clone(),
-                sitemap_text: self.sitemap_text.clone(),
+                llms_text: self.state.llms_text.clone(),
+                robots_text: self.state.robots_text.clone(),
+                sitemap_text: self.state.sitemap_text.clone(),
             },
             CrawlMeta {
                 visited_pages,
@@ -249,7 +228,7 @@ impl RuntimeSnapshotBuilder {
                 discovered_internal_routes,
                 truncated,
                 probed_artifact_paths: Vec::new(),
-                failed_responses: self.failed_responses.clone(),
+                failed_responses: self.state.failed_responses.clone(),
                 robots_skipped_urls: self.robots_skipped_urls.clone(),
             },
         )
@@ -453,8 +432,8 @@ mod tests {
             builder.capture_optional_artifacts(&base, &http, &RobotsPolicy::default(), 3);
         server.join().unwrap();
         assert!(downloads.warnings.is_empty());
-        assert_eq!(builder.llms_text.as_deref(), Some("/llms.txt"));
-        assert_eq!(builder.sitemap_text.as_deref(), Some("/sitemap.xml"));
+        assert_eq!(builder.state.llms_text.as_deref(), Some("/llms.txt"));
+        assert_eq!(builder.state.sitemap_text.as_deref(), Some("/sitemap.xml"));
         let (_, manifest) = downloads.manifest.unwrap();
         assert_eq!(manifest.unwrap().body.as_deref(), Some("/manifest.json"));
     }
@@ -536,7 +515,7 @@ mod tests {
                 Some(provenance.clone()),
             )
             .unwrap();
-        let restored = RuntimeSnapshotBuilder::from_state(builder.checkpoint_state());
+        let restored = RuntimeSnapshotBuilder::from_state(builder.checkpoint_state().clone());
         let (site, _) = restored.finalize(1, 10, 1, false).unwrap();
         let artifact = crate::site::audit_site_snapshot(&site, Some("https://example.test"));
         assert_eq!(artifact.pages[0].crawl_response.as_ref(), Some(&provenance));
@@ -590,7 +569,7 @@ mod tests {
                     .write_page("new", &body, &Default::default(), Some(response))
                     .unwrap();
             }
-            let page = builder.checkpoint_state().pages.remove("new").unwrap();
+            let page = builder.state.pages.remove("new").unwrap();
             (page.body, page.crawl_response.unwrap())
         });
         let (body, provenance) = &merged[0];
@@ -629,7 +608,7 @@ mod tests {
                 .write_page("new", "<html></html>", &Default::default(), Some(fetch))
                 .unwrap();
         }
-        let state = serde_json::to_string(&builder.checkpoint_state()).unwrap();
+        let state = serde_json::to_string(builder.checkpoint_state()).unwrap();
         let restored = RuntimeSnapshotBuilder::from_state(serde_json::from_str(&state).unwrap());
         let (site, _) = restored.finalize(1, 10, 1, false).unwrap();
         let artifact = crate::site::audit_site_snapshot(&site, Some("https://example.test"));
@@ -666,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_builder_round_trips_checkpoint_state() {
+    fn snapshot_builder_round_trips_checkpoint_state() -> anyhow::Result<()> {
         let mut builder = RuntimeSnapshotBuilder::new();
         builder
             .write_page(
@@ -674,17 +653,11 @@ mod tests {
                 "<html><head><title>Docs</title><meta name=\"description\" content=\"Docs\"></head><body><h1>Docs</h1></body></html>",
                 &std::collections::BTreeMap::new(),
                 None,
-            )
-            .unwrap();
-        let state = builder.checkpoint_state();
-        let restored = RuntimeSnapshotBuilder::from_state(RuntimeSnapshotState {
-            pages: state.pages,
-            robots_text: state.robots_text,
-            llms_text: state.llms_text,
-            sitemap_text: state.sitemap_text,
-            failed_responses: state.failed_responses,
-        });
-        let (site, _) = restored.finalize(1, 10, 1, false).unwrap();
+            )?;
+        let state = serde_json::to_vec(builder.checkpoint_state())?;
+        let restored = RuntimeSnapshotBuilder::from_state(serde_json::from_slice(&state)?);
+        let (site, _) = restored.finalize(1, 10, 1, false)?;
         assert!(site.has_route("docs"));
+        Ok(())
     }
 }

@@ -1151,3 +1151,7 @@ Index the private captured snapshot for multi-field evaluations. Only reuse a fu
 ### Phase C · Findings totals
 
 Append route findings in stable severity buckets. Count affected routes while projecting summaries and leave sitewide totals separate. Reviewed out-of-order keys, extension fields, visibility, empty routes and rejection ordering. 143 tests and both typechecks passed.
+
+### Phase C · Checkpoint writer
+
+Serialize the borrowed snapshot with one sorted set of route references at a time. Flush before syncing and renaming. Compared bytes with and without optional fields, including 512 seeds and an escaped body over 32 KiB, then resumed. An interrupted write preserved the prior file and removed the temporary file. Reviewed redaction, FIFO ordering, permissions and error propagation. Formatting, strict Clippy and 173 focused tests passed.

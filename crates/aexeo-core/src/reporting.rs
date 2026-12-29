@@ -1236,9 +1236,18 @@ fn update_trend_locked(
 /// unpredictable name, and is private until it takes over the destination's mode:
 /// a checkpoint holds crawled page bodies, which may come from an authenticated site.
 pub fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    write_private_file_with(path, |file| file.write_all(contents))
+}
+
+/// Stream a file through the same private, atomic replacement as byte slices.
+/// The callback must flush any buffering before it returns successfully.
+pub(crate) fn write_private_file_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let (temporary, mut file) = create_temporary_sibling(path)?;
     let written = (|| -> std::io::Result<()> {
-        file.write_all(contents)?;
+        write(&mut file)?;
         if let Some(existing) = missing_as_none(fs::metadata(path))? {
             file.set_permissions(existing.permissions())?;
         }

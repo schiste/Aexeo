@@ -21,18 +21,42 @@ pub(crate) struct CrawlPlannerState {
     pub(crate) robots_skipped_urls: Vec<String>,
 }
 
-#[derive(Debug)]
+/// Serialize in the field order of `CrawlPlannerState`, omitting live-only
+/// data and redacting the base URL before any bytes reach the checkpoint.
+#[derive(Debug, Serialize)]
 pub(crate) struct CrawlPlanner {
+    #[serde(serialize_with = "serialize_redacted_base")]
     normalized_base: String,
     base_host: String,
     queue: VecDeque<String>,
+    #[serde(skip)]
     queued: HashSet<String>,
+    #[serde(serialize_with = "serialize_sorted_routes")]
     visited: HashSet<String>,
+    #[serde(serialize_with = "serialize_sorted_routes")]
     discovered_routes: HashSet<String>,
     max_pages: usize,
     truncated: bool,
+    #[serde(skip)]
     robots: RobotsPolicy,
     robots_skipped_urls: BTreeSet<String>,
+}
+
+fn serialize_redacted_base<S: serde::Serializer>(
+    base: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&redact_url(base))
+}
+
+fn serialize_sorted_routes<S: serde::Serializer>(
+    routes: &HashSet<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    // Sort only references, one set at a time. The queue retains its FIFO order.
+    let mut sorted = routes.iter().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    sorted.serialize(serializer)
 }
 
 impl CrawlPlanner {
@@ -76,6 +100,8 @@ impl CrawlPlanner {
         self.truncated
     }
 
+    /// Original owned representation for resume and byte parity tests.
+    #[cfg(test)]
     pub(crate) fn checkpoint_state(&self) -> CrawlPlannerState {
         CrawlPlannerState {
             normalized_base: redact_url(&self.normalized_base),
@@ -239,6 +265,7 @@ fn canonicalize_route_entry(entry: &str) -> Option<String> {
     Some(entry.trim_matches('/').to_string())
 }
 
+#[cfg(test)]
 fn sorted_vec(values: &HashSet<String>) -> Vec<String> {
     let mut entries = values.iter().cloned().collect::<Vec<_>>();
     entries.sort();
