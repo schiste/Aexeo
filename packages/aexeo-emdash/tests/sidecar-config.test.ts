@@ -284,6 +284,63 @@ function harness(options: { withSettings: boolean }): Harness {
 describe("sidecar config storage", () => {
   const CONFIG = { url: "https://evaluator.test", token: "super-secret-token" };
 
+  it("orders ten rotations with reads on the same namespace", async () => {
+    const h = harness({ withSettings: true });
+    const results = await Promise.all(Array.from({ length: 10 }, (_, n) => {
+      const expected = { url: "https://host" + n + ".test", token: "secret" + n };
+      return Promise.all([writeSidecarConfig(h.store, expected), readSidecarConfig(h.store)])
+        .then(([, actual]) => ({ actual, expected }));
+    }));
+    for (const { actual, expected } of results) expect(actual).toEqual(expected);
+  });
+
+  it("fails closed after a URL write failure and releases the namespace for retry", async () => {
+    const h = harness({ withSettings: true });
+    await writeSidecarConfig(h.store, CONFIG);
+    const set = h.store.kv.set;
+    h.store.kv.set = async () => { throw new Error("private diagnostic"); };
+    const next = { url: "https://next.test", token: "rotated" };
+    await expect(writeSidecarConfig(h.store, next)).rejects.toBeInstanceOf(TokenStorageError);
+    expect(await readSidecarConfig(h.store)).toBeNull();
+    h.store.kv.set = set;
+    await writeSidecarConfig(h.store, next);
+    expect(await readSidecarConfig(h.store)).toEqual(next);
+  });
+
+  it("does not rotate when the old URL is still published", async () => {
+    const h = harness({ withSettings: true });
+    await writeSidecarConfig(h.store, CONFIG);
+    h.store.kv.delete = async () => false;
+    await expect(writeSidecarConfig(h.store, { url: "https://next.test", token: "rotated" }))
+      .rejects.toBeInstanceOf(TokenStorageError);
+    expect(await readSidecarConfig(h.store)).toEqual(CONFIG);
+  });
+
+  it("never republishes an old host after an ambiguous settings write", async () => {
+    const h = harness({ withSettings: true });
+    await writeSidecarConfig(h.store, CONFIG);
+    const settings = h.store.settings;
+    if (!settings) throw new Error("settings fixture missing");
+    const set = settings.set;
+    settings.set = async (key, value) => {
+      await set(key, value);
+      throw new Error("write acknowledgement lost");
+    };
+    await expect(writeSidecarConfig(h.store, { url: "https://next.test", token: "rotated" }))
+      .rejects.toBeInstanceOf(TokenStorageError);
+    expect(await readSidecarConfig(h.store)).toBeNull();
+  });
+
+  it("resolves blank-token edits after an in-flight rotation", async () => {
+    const h = harness({ withSettings: true });
+    await writeSidecarConfig(h.store, CONFIG);
+    await Promise.all([
+      writeSidecarConfig(h.store, { ...CONFIG, token: "rotated" }),
+      writeSidecarConfig(h.store, { url: "https://next.test", token: "" }),
+    ]);
+    expect(await readSidecarConfig(h.store)).toEqual({ url: "https://next.test", token: "rotated" });
+  });
+
   it("stores the token in settings and never writes it to KV", async () => {
     const h = harness({ withSettings: true });
     await writeSidecarConfig(h.store, CONFIG);

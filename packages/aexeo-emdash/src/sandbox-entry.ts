@@ -6,7 +6,6 @@ import type {
   EvaluatorFn,
   KvNamespace,
   SandboxCtx,
-  SidecarRuntimeConfig,
 } from "./plugin.js";
 import {
   DEFAULT_COLLECTIONS,
@@ -351,31 +350,10 @@ async function handleSetupSubmit(
     });
   }
 
-  // Resolve the token. Empty token + existing config = keep the
-  // current token (rotation-friendly UX: paste only the URL when the
-  // token hasn't changed). Empty token + no existing config = error.
-  const existing = await readSidecarConfig(ctx.ctx);
-  let resolvedToken: string;
-  if (token.length > 0) {
-    resolvedToken = token;
-  } else if (existing !== null) {
-    resolvedToken = existing.token;
-  } else {
-    return renderSetupPage(ctx, {
-      bannerError: "EVAL_TOKEN is required on first setup.",
-      initialUrl: validated.url,
-    });
-  }
-
-  const next: SidecarRuntimeConfig = {
-    url: validated.url,
-    token: resolvedToken,
-  };
-  // The URL goes to KV; the token goes to ctx.settings, where the host
-  // encrypts it (the descriptor declares it `type: "secret"`). Nothing on
-  // this path logs or echoes the token.
+  // An empty token keeps the active credential. Resolve it while holding
+  // the same queue position as the settings write.
   try {
-    await writeSidecarConfig(ctx.ctx, next);
+    await writeSidecarConfig(ctx.ctx, { url: validated.url, token });
   } catch (err) {
     if (!(err instanceof TokenStorageError)) throw err;
     return renderSetupPage(ctx, {

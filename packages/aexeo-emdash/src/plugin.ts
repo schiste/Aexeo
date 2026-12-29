@@ -1,3 +1,4 @@
+import { withKvWrite } from "./kv-write.js";
 import { collisionIndex, coversOwners, isOlderRevision, parseRouteCollision, type RouteCollision } from "./route-lifecycle.js";
 import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
@@ -222,25 +223,54 @@ export interface SidecarRuntimeConfig {
 export async function readSidecarConfig(
   store: SidecarConfigStore,
 ): Promise<SidecarRuntimeConfig | null> {
-  const url = await store.kv.get<unknown>(CONFIG_URL_KEY);
-  const token = await readStoredToken(store);
-  if (typeof url !== "string" || typeof token !== "string") {
-    return null;
-  }
-  if (url.length === 0 || token.length === 0) {
-    return null;
-  }
-  return { url, token };
+  return withKvWrite(store.kv, async () => {
+    const url = await store.kv.get<unknown>(CONFIG_URL_KEY);
+    if (typeof url !== "string" || !url) return null;
+    const token = await readStoredToken(store);
+    // Another client can rotate across the settings read.
+    if (!token || await store.kv.get(CONFIG_URL_KEY) !== url) return null;
+    return { url, token };
+  });
 }
 
-// The token goes first: if the host cannot encrypt it, nothing changes and
-// the existing configuration stays intact.
+// Keep blank-token resolution and rotation in one namespace operation.
+// Across hosts, unpublish the old URL before changing the credential so
+// a failed final KV write cannot send the new token to the previous host.
 export async function writeSidecarConfig(
   store: SidecarConfigStore,
-  config: SidecarRuntimeConfig,
+  { url, token }: SidecarRuntimeConfig,
 ): Promise<void> {
-  await writeStoredToken(store, config.token);
-  await store.kv.set(CONFIG_URL_KEY, config.url);
+  return withKvWrite(store.kv, async () => {
+    try {
+      const previous = await store.kv.get<unknown>(CONFIG_URL_KEY);
+      const oldUrl = typeof previous === "string" && previous ? previous : null;
+      const changingHost = oldUrl !== null && oldUrl !== url;
+      const oldToken = oldUrl && (changingHost || !token) ? await readStoredToken(store) : null;
+      const next = token || oldToken;
+      if (!next) throw new TokenStorageError("EVAL_TOKEN is required on first setup.");
+      if (changingHost) {
+        await store.kv.delete(CONFIG_URL_KEY);
+        if (await store.kv.get(CONFIG_URL_KEY) !== null) {
+          throw new TokenStorageError("Previous evaluator URL is still active. Check KV access and retry setup.");
+        }
+      }
+      try {
+        await writeStoredTokenLocked(store, next);
+      } catch (error) {
+        // A rejected write can still have committed. Restore the URL only
+        // after confirming that the effective credential did not change.
+        if (changingHost && await readStoredToken(store, true) === oldToken &&
+            await store.kv.get(CONFIG_URL_KEY) === null) {
+          await store.kv.set(CONFIG_URL_KEY, oldUrl);
+        }
+        throw error;
+      }
+      await store.kv.set(CONFIG_URL_KEY, url);
+    } catch (error) {
+      if (error instanceof TokenStorageError) throw error;
+      throw new TokenStorageError("Configuration could not be confirmed. Check KV access and retry setup.");
+    }
+  });
 }
 
 // True when the token is held in plaintext in plugin KV, which only happens
@@ -264,6 +294,7 @@ async function readLegacyToken(
 // earlier version fell back to KV when a rotation could not be encrypted.
 async function readStoredToken(
   store: SidecarConfigStore,
+  requireConfirmation = false,
 ): Promise<string | null> {
   const legacy = await readLegacyToken(store);
   if (legacy !== null) {
@@ -276,7 +307,8 @@ async function readStoredToken(
       if (typeof stored === "string" && stored.length > 0) {
         return stored;
       }
-    } catch {
+    } catch (error) {
+      if (requireConfirmation) throw error;
       // The host throws PluginSettingEncryptionError when the stored value
       // is an encrypted envelope the schema no longer declares as a secret
       // (a site downgraded from a build that had it), or when the value was
@@ -294,7 +326,7 @@ async function readStoredToken(
 // message; it never contains the token.
 export class TokenStorageError extends Error {}
 
-async function writeStoredToken(
+async function writeStoredTokenLocked(
   store: SidecarConfigStore,
   token: string,
 ): Promise<void> {
@@ -344,7 +376,7 @@ export interface SandboxCtx {
   // EmDash's encrypted settings store (PluginContext.settings). Optional
   // because the sandboxed descriptor path assembles its own context: a host
   // build that predates the setting leaves this undefined, and the token
-  // cannot be saved there. See writeStoredToken.
+  // cannot be saved there. See writeStoredTokenLocked.
   settings?: PluginSettingsAccess;
   http: SidecarHttp;
   content: SandboxContentApi;

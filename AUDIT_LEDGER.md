@@ -694,3 +694,7 @@ The host KV has no compare-and-set or distributed transaction. Distinct proxy ob
 ### Phase B · Concurrency gate
 
 The TypeScript AST gate caught 25 real unguarded sites in 0.54 s. File checks found nine in 0.04 s. Synthetic probes exercise ORM read/update and async effect races, transaction exclusions and lock ownership. No ORM is present. Reviewed the gate against production sources, Knip, lint, Ruff and the prior error gate.
+
+### Phase C · Settings rotation
+
+A weakly keyed FIFO owns sidecar config reads and writes on a shared namespace. Blank-token edits resolve inside the queue. Unpublish the old URL and verify removal before changing hosts. Republish only after confirmation, including after rejected writes. Five red cases now pass, covering ten interleaved writes and reads, acknowledged and ambiguous failures, blank edits and retry. Both typechecks, 61 focused cases, lint, configuration and diff checks passed. Reviewed KV keys, encrypted settings, unconfirmed errors and release in finally.
