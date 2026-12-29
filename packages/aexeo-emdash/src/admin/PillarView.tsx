@@ -17,8 +17,7 @@
 // facing reframing the four-pillar restructure is about. The actual
 // rendering work lives here.
 
-import { readData } from "./api.js";
-import { isFindingsData, isRefreshData } from "./findings-data.js";
+import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -31,9 +30,6 @@ import {
   type FindingSeverity,
   type Layer,
 } from "../types.js";
-
-const PLUGIN_ID = "aexeo-emdash";
-const API_BASE = "/_emdash/api";
 
 interface FetchState {
   loading: boolean;
@@ -61,12 +57,7 @@ export function PillarView({
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/data`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: "{}",
-      });
-      const payload = await readData(res, isFindingsData);
+      const payload = await loadFindings();
       setState({ loading: false, error: null, payload });
     } catch (err) {
       setState({
@@ -81,12 +72,7 @@ export function PillarView({
     setRefreshing(true);
     setToast(null);
     try {
-      const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/refresh`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: "{}",
-      });
-      const data = await readData(res, isRefreshData);
+      const data = await refreshFindings();
       setState({ loading: false, error: null, payload: data.payload });
       setToast(`Refreshed ${data.payload.totals.routes} routes`);
     } catch (err) {
@@ -319,11 +305,4 @@ function SeverityBadge({ severity }: { severity: FindingSeverity }): React.JSX.E
       {severity}
     </span>
   );
-}
-
-function csrfHeaders(): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "X-EmDash-Request": "1",
-  };
 }
