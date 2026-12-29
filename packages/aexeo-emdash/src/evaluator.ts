@@ -1,3 +1,4 @@
+import { parseSiteScore } from "./finding-schema.js";
 import type {
   EmdashDocument,
   SiteIntelligenceScore,
@@ -19,5 +20,5 @@ export async function scoreSite(
   documents: readonly EmdashDocument[],
 ): Promise<SiteIntelligenceScore | null> {
   const raw = scoreIntelligence(JSON.stringify(documents));
-  return JSON.parse(raw) as SiteIntelligenceScore;
+  return parseSiteScore(raw);
 }

@@ -48,7 +48,9 @@ import type { ContentPresetOptions, ExternalGateProvider, ExternalGateTelemetry,
 export type { ExternalGateProvider, ExternalGateTelemetry, LinkObservationProvider, FragmentLinkObservationProvider, LinkProviderTelemetry, EvidenceSourceProvider, EvidenceSourceTelemetry, PresetSelectionTelemetry } from "./content-evaluator.js";
 import type { CustomBlockMappings, DescriptionField, MetadataFields, EmdashContentItem } from "./adapter.js";
 import { validateMetadataFieldsByCollection } from "./adapter.js";
-import type { Finding, SiteIntelligenceScore } from "./types.js";
+import type { SiteIntelligenceScore } from "./types.js";
+import { isFinding, parseSiteScore } from "./finding-schema.js";
+import { parseJson } from "./json.js";
 
 // emdash's definePlugin normalizes hook configs and validates the
 // shape — without going through it, the host's HookPipeline crashes
@@ -144,12 +146,12 @@ const inProcessEvaluator: EvaluatorFn = async (documents) => {
       JSON.stringify(documents),
       buildCmsContextConfig(),
     );
-    const findings = JSON.parse(raw) as Finding[];
-    if (!Array.isArray(findings)) {
+    const findings = parseJson(raw);
+    if (!Array.isArray(findings) || !findings.every(isFinding)) {
       return {
         ok: false,
         reason: "invalid_response",
-        detail: "WASM returned non-array body",
+        detail: "WASM returned invalid findings",
       };
     }
     return { ok: true, findings };
@@ -621,7 +623,7 @@ async function scoreLocally(
   // manifest+schema state rather than schema-only.
   const manifestJson = manifest === null ? null : JSON.stringify(manifest);
   const raw = await scoreIntelligence(JSON.stringify(documents), manifestJson);
-  return JSON.parse(raw) as SiteIntelligenceScore;
+  return parseSiteScore(raw);
 }
 
 // Translate the bridge's structured_truth_source enum into the label that

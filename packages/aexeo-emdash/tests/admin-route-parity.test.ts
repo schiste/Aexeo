@@ -72,7 +72,7 @@ vi.mock("../src/evaluator.js", () => ({
 // the WASM bridge. Stub the whole module so the refresh tests drive
 // findings we control.
 vi.mock("../src/wasm-init.js", () => ({
-  evaluateDocuments: async () => JSON.stringify(engineFindings),
+  evaluateDocuments: vi.fn(async () => JSON.stringify(engineFindings)),
   scoreIntelligence: async () => JSON.stringify(NEUTRAL_SCORE),
   generateFactsPrompt: async () => "{}",
   validateFactsManifest: async () =>
@@ -416,6 +416,28 @@ describe("admin route parity across entrypoints", () => {
  * has always passed the filter — see data-route.ts) removed them. Both
  * surfaces are driven here against the same rule set.
  */
+describe("configured bridge responses", () => {
+  it("reads Rust blocker fields and rejects malformed score counts", async () => {
+    const { parseSiteScore } = await import("../src/finding-schema.js");
+    const blockers = [{ route: null, severity: 90, message: "No structured data" }];
+    expect(parseSiteScore(JSON.stringify({ ...NEUTRAL_SCORE, blockers })).blockers)
+      .toEqual([{ severity: "90", message: "No structured data" }]);
+    expect(() => parseSiteScore(JSON.stringify({ ...NEUTRAL_SCORE, answer_pack: {} }))).toThrow(/invalid site score/);
+  });
+
+  it("rejects malformed entries before persisting a findings array", async () => {
+    const { evaluateDocuments } = await import("../src/wasm-init.js");
+    vi.mocked(evaluateDocuments).mockResolvedValueOnce(JSON.stringify([
+      ...engineFindings, { ...engineFindings[0], severity: ["error"] },
+    ]));
+    const kv = fakeKv();
+    await configuredPlugin().refresh(fakeCtx(kv));
+    expect(await kv.get("findings:*")).toMatchObject({
+      findings: [], assessment: { status: "error", reason: "invalid_response" },
+    });
+  });
+});
+
 describe("Refresh applies suppressions on every path", () => {
   const suppressions = [{ ruleIds: ["RULE_SUPPRESS"] }] as const;
 

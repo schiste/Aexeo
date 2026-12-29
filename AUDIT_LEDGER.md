@@ -297,3 +297,7 @@ Four malformed provider records reached incorrect outcomes before the change. Al
 ### Phase C · Bounded CLI input
 
 The CLI accepted duplicate metadata with exit 0. It now rejects duplicate object members, including nested collection fields, with the original user error status. The CLI and external results share the strict decoder. All 51 affected tests and formatting passed. Reviewed byte limits, v1 compatibility and error classification.
+
+### Phase C · Finding and score adapters
+
+A nested severity array passed the old check. The new finding decoder rejects malformed fields while retaining optional legacy metadata and extensions. The private score adapter converts Rust u8 blocker severity and absent routes to the existing widget types. Both typechecks, Knip, filtered Oxlint and 76 plugin and host tests passed. Review confirmed no changes to the Rust serialization or SDK declarations.
