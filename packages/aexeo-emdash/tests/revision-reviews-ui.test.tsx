@@ -1,12 +1,48 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RevisionReviewInstructions, ReviewHistory } from "../src/admin/RevisionReviews.js";
 import { initialHistory, reviewHistory } from "../src/admin/review-history.js";
+import { cancelRequest, readLatest, runExclusive } from "../src/admin/requests.js";
 import {
   loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
 } from "../src/admin/review-api.js";
 
 describe("revision client", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("only starts one audit and one submission per ten concurrent attempts", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: { status: "not_checked", reason: "unavailable" } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: "unconfirmed", reason: "current_review_write_failed" } }));
+    vi.stubGlobal("fetch", request);
+    const commands = { current: null };
+    const run = () => runExclusive(commands, async signal => {
+      await runRevisionAudit({ collection: "posts", id: "p", revision: "r" }, signal);
+    });
+    const save = () => runExclusive(commands, async signal => {
+      const result = await saveReview("a", { gate: "g", index: 0 },
+        { decision: "needs_revision", explanation: "Check facts" }, signal);
+      expect(result.status).toBe("unconfirmed");
+    });
+    await Promise.all(Array.from({ length: 10 }, run));
+    await Promise.all(Array.from({ length: 10 }, save));
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "/_emdash/api/plugins/aexeo-emdash/audit-revision",
+      "/_emdash/api/plugins/aexeo-emdash/set-revision-review",
+    ]);
+  });
+
+  it("cancels the review read when the user edits its draft", async () => {
+    const review = { decision: "needs_revision", explanation: "Old text" };
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ data: { status: "recorded", review } }));
+    vi.stubGlobal("fetch", request);
+    const reads = { current: null };
+    const deliver = vi.fn();
+    const reading = readLatest(reads, signal => loadReview("a", { gate: "g", index: 0 }, signal), deliver, deliver);
+    cancelRequest(reads);
+    await reading;
+    expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(deliver).not.toHaveBeenCalled();
+  });
 
   it("binds review commands to the exact audit, gate and finding without sending display text", async () => {
     const revision = { collection: "posts", id: "p", revision: "r" };
