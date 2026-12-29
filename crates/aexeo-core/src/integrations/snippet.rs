@@ -105,7 +105,10 @@ pub fn inspect_snippet_controls_url(url: &str) -> Result<SnippetInspection> {
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    let body = response.text().unwrap_or_default();
+    let body = response
+        .text()
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("failed to read snippet response from {}", redact_url(url)))?;
     let route = route_from_urlish(&effective_url).unwrap_or_default();
     let audit_path = if route.is_empty() {
         "index.html".to_string()

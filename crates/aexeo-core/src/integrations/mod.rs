@@ -98,3 +98,45 @@ fn normalize_audit_path_to_route(path: &str) -> Option<String> {
     }
     route_from_urlish(trimmed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{inspect_snippet_controls_url, validate_indexnow};
+    use std::io::{Read, Write};
+
+    fn truncated_response() -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort",
+                )
+                .unwrap();
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    #[test]
+    fn truncated_key_body_does_not_report_a_mismatch() {
+        let (url, server) = truncated_response();
+        let result = validate_indexnow(&url, "private-marker", None);
+        server.join().unwrap();
+        let error = result.unwrap_err();
+        assert!(error.is::<reqwest::Error>());
+        assert!(!format!("{error:#}").contains("private-marker"));
+    }
+
+    #[test]
+    fn truncated_snippet_body_cannot_be_a_clean_inspection() {
+        let (url, server) = truncated_response();
+        let result = inspect_snippet_controls_url(&format!("{url}/?key=private-marker"));
+        server.join().unwrap();
+        let error = result.unwrap_err();
+        assert!(error.is::<reqwest::Error>());
+        assert!(!format!("{error:#}").contains("private-marker"));
+    }
+}
