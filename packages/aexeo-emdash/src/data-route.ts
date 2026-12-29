@@ -20,7 +20,7 @@ import type {
   SandboxCtx,
 } from "./plugin.js";
 import { evaluateAndPersistAll } from "./plugin.js";
-import type { Finding, FindingSeverity } from "./types.js";
+import type { Finding } from "./types.js";
 
 // What the React component receives. Stable wire format — bumping
 // this is a breaking change for any consumer who has cached the
@@ -156,6 +156,7 @@ async function buildFindingsPayload(
   // findings:<route> and the value is { route, findings: Finding[] }.
   const entries = rows.value;
   const findings: FindingRow[] = [];
+  const warnings: FindingRow[] = [];
   const sitewide: Finding[] = [];
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
   const sitewideFailed = sitewideAssessment?.status === "error";
@@ -167,7 +168,9 @@ async function buildFindingsPayload(
     if (entry.value === null) continue;
     const route = entry.key.replace(/^findings:/, "");
     if (route === "*") {
-      sitewide.push(...entry.value.findings.filter(finding => isVisibleFinding(finding, true, sitewideFailed)));
+      for (const finding of entry.value.findings) {
+        if (isVisibleFinding(finding, true, sitewideFailed)) sitewide.push(finding);
+      }
       continue;
     }
     let bucket = perRoute.get(route);
@@ -178,9 +181,13 @@ async function buildFindingsPayload(
     }
     for (const finding of entry.value.findings) {
       if (!isVisibleFinding(finding, entry.value.body_coverage === "complete", sitewideFailed)) continue;
-      if (finding.severity === "error") bucket.errors += 1;
-      else bucket.warnings += 1;
-      findings.push({ ...finding, route });
+      if (finding.severity === "error") {
+        bucket.errors++;
+        findings.push({ ...finding, route });
+      } else {
+        bucket.warnings++;
+        warnings.push({ ...finding, route });
+      }
     }
   }
   // An indexed document may have no findings record, for example if evaluation
@@ -192,10 +199,14 @@ async function buildFindingsPayload(
       perRoute.set(route, { errors: 0, warnings: 0 });
     }
   }
-  findings.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
+  // Preserve storage order within each severity, even for very large buckets.
+  const errors = findings.length;
+  for (const warning of warnings) findings.push(warning);
+  let routesWithFindings = 0;
 
   const routes: RouteSummary[] = [];
   for (const [route, bucket] of perRoute) {
+    if (bucket.errors + bucket.warnings > 0) routesWithFindings++;
     const meta = documents.get(route);
     routes.push({
       route,
@@ -234,10 +245,10 @@ async function buildFindingsPayload(
     findings,
     totals: {
       routes: routes.length,
-      routesWithFindings: routes.filter((route) => route.findingCount > 0).length,
+      routesWithFindings,
       findings: findings.length,
-      errors: findings.filter((f) => f.severity === "error").length,
-      warnings: findings.filter((f) => f.severity === "warning").length,
+      errors,
+      warnings: warnings.length,
       documentsIndexed: documents.size,
       documentsWithoutFindings,
     },
@@ -245,10 +256,6 @@ async function buildFindingsPayload(
     sitewideFindings: sitewide,
     ...(sitewideAssessment === undefined ? {} : { sitewideAssessment }),
   };
-}
-
-function severityRank(severity: FindingSeverity): number {
-  return severity === "error" ? 0 : 1;
 }
 
 function buildEditUrl(meta: { collection: string; id: string }): string {

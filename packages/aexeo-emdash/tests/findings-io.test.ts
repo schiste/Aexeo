@@ -124,3 +124,23 @@ describe("findings list projections", () => {
       .toMatchObject({ status: "error", reason: "invalid_stored_record" });
   });
 });
+
+it("orders route findings stably by severity while counting sitewide findings separately", async () => {
+  const { kv, load } = host(0);
+  const records = ["/z", "*", "/a", "/empty"].map(path => ({
+    key: "findings:" + path,
+    value: {
+      findings: path === "/empty" ? [] : ["warning", "error", "warning"].map((severity, index) => ({
+        rule_id: "RULE_KEEP", path, line: 1, column: 1, severity, scope: path === "*" ? "sitewide" : "page",
+        message: path + index, suggestion: null,
+      })),
+      body_coverage: "complete",
+    },
+  }));
+  kv.list = async <T>(prefix?: string) => prefix === "findings:"
+    ? records.map(({ key, value }) => ({ key, value: value as T })) : [];
+  const { payload } = await load();
+  expect(payload.findings.map(row => row.message)).toEqual(["/z1", "/a1", "/z0", "/z2", "/a0", "/a2"]);
+  expect(payload.sitewideFindings.map(row => row.message)).toEqual(["*0", "*1", "*2"]);
+  expect(payload.totals).toMatchObject({ routes: 3, routesWithFindings: 2, findings: 6, errors: 2, warnings: 4 });
+});

@@ -1147,3 +1147,7 @@ Bound findings, history and mismatch lists to 100 rows per page plus the selecto
 ### Phase C · Fragment source paths
 
 Index the private captured snapshot for multi-field evaluations. Only reuse a full walk within both original budgets on plain, unaliased data. Fall back on getters including indexed getters, cycles, aliases, overflow and exotic objects. Detach earlier projections before evaluation. Five fields inspected the unrelated marker once. Tiny inputs may incur extra indexing work. Reviewed source locations, callback mutation, alias and failure handling. Both typechecks and 203 tests passed.
+
+### Phase C · Findings totals
+
+Append route findings in stable severity buckets. Count affected routes while projecting summaries and leave sitewide totals separate. Reviewed out-of-order keys, extension fields, visibility, empty routes and rejection ordering. 143 tests and both typechecks passed.
