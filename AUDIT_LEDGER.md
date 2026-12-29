@@ -466,3 +466,7 @@ Four fetch calls in two views now use a typed client. Reviewed POST paths, exact
 ### Phase C · Presence schema
 
 Shared pure URL and result guards now serve the admin payload, cache reader and live providers. Reviewed status variants, URL credentials and the unchanged timestamp check. Both compiler checks, lint, Knip and 170 focused tests across the two schema batches passed.
+
+### Phase C · Coverage schema
+
+Extracted the coverage and unmapped-component guards from stored records. The same guard functions check cached and admin data. Checked nullable legacy fields and array validation. Compiler checks, Knip, lint and 170 focused tests passed.

@@ -1,17 +1,12 @@
 import type { EmdashContentMeta, UnmappedComponents } from "./adapter.js";
 import type { CmsBodyCoverage, CmsMetadataCoverage } from "./cms-coverage.js";
 import { isContentReport, isDocumentAssessment, isEmdashDocument } from "./content-schema.js";
+import { isMetadataCoverage, isUnmappedComponents } from "./coverage-schema.js";
 import { isCount, isFinding, isPath } from "./finding-schema.js";
 import type { FragmentAssessment } from "./fragment-evaluation.js";
 import { isObject } from "./json.js";
 import type { DocumentAssessment, KvEntry, KvNamespace, StoredDocument } from "./plugin.js";
 import type { EmdashDocument, Finding } from "./types.js";
-
-export function isUnmappedComponents(value: unknown): value is UnmappedComponents {
-  return isObject(value) && typeof value.truncated === "boolean" && Array.isArray(value.entries)
-    && value.entries.every(entry => isObject(entry) && (entry.kind === "block" || entry.kind === "inline")
-      && typeof entry.type === "string" && isCount(entry.occurrences));
-}
 
 function isPaths(value: unknown): boolean {
   return Array.isArray(value) && value.every(path => path === null || isPath(path));
@@ -75,16 +70,6 @@ export function toStoredDocument(value: unknown): StoredDocument | null {
       id: document.route, collection: "", slug: null, status: "", title: document.title, publicUrl: null,
     },
   };
-}
-
-function strings(value: unknown): boolean {
-  return Array.isArray(value) && value.every(item => typeof item === "string");
-}
-
-export function isMetadataCoverage(value: unknown): value is CmsMetadataCoverage {
-  return isObject(value) && strings(value.observed_fields) && strings(value.supplied_fields)
-    && strings(value.unavailable_fields) && typeof value.description_source_observed === "boolean"
-    && typeof value.description_value_supplied === "boolean";
 }
 
 function isFragment(value: unknown): value is FragmentAssessment {
