@@ -357,3 +357,7 @@ Findings, pillars and presence now use the same checked host reader. Reviewed en
 ### Phase C · Admin revision responses
 
 The previous reader accepted a missing review, a null actor and malformed gate lists. Verified the new audit, review and history variants against the backend and preserved unavailable results and legacy actor behavior. Review checked event IDs, status values, error feedback and CSRF. Both typechecks, 134 combined admin and revision tests, static gates, all WASM scripts and entry declarations passed.
+
+### Phase C · EmDash host interface
+
+Removing seven as-never casts exposed 13 compiler errors. A malformed save event originally entered the hook. Its validation now precedes storage access. Bound optional host methods at use and paired original Zod inputs with typed handlers. Two explicit adapter assertions remain for the generic KV facade and the host-validated input. The public createPlugin signature is unchanged. Reviewed hook timing, permissions, paths and capability failures. 491 plugin tests, 38 workerd tests, typechecks, Knip, byte budgets and all five declarations passed.

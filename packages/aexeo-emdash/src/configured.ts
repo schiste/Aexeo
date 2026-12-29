@@ -13,8 +13,7 @@
 // entry. The sandbox entry stays around for future external publish.
 
 import type {
-  ContentAfterDeleteEvent,
-  ContentAfterSaveEvent,
+  KvNamespace,
   EvaluatorFn,
   SandboxCtx,
 } from "./plugin.js";
@@ -50,7 +49,7 @@ import type { CustomBlockMappings, DescriptionField, MetadataFields, EmdashConte
 import { validateMetadataFieldsByCollection } from "./adapter.js";
 import type { SiteIntelligenceScore } from "./types.js";
 import { isFinding, parseSiteScore } from "./finding-schema.js";
-import { parseJson } from "./json.js";
+import { isObject, parseJson } from "./json.js";
 
 // emdash's definePlugin normalizes hook configs and validates the
 // shape — without going through it, the host's HookPipeline crashes
@@ -58,17 +57,71 @@ import { parseJson } from "./json.js";
 // array that definePlugin fills in. We import lazily/loosely (the
 // peer dep is optional in package.json so consumers without emdash
 // installed still get a buildable package).
-import { definePlugin } from "emdash";
-import { enum as zEnum, type infer as Infer, json, number, strictObject, string, uuid } from "zod";
+import { definePlugin, type PluginContext, type PluginRoute, type RouteContext as HostRouteContext } from "emdash";
+import { enum as zEnum, type infer as Infer, type ZodType, json, number, strictObject, string, uuid } from "zod";
 import { auditCandidate, auditRevision, getRevisionAudit } from "./revision-audit.js";
 import type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
 export type { CandidateExternalGateProvider, CandidateLinkObservationProvider, RevisionExternalGateProvider, RevisionLinkObservationProvider, RevisionLocaleProvider, RevisionLocaleTelemetry } from "./revision-audit.js";
-import { getReviewDisposition, getReviewHistory, setReviewDisposition, type ReviewRequest } from "./review-dispositions.js";
+import { getReviewDisposition, getReviewHistory, setReviewDisposition } from "./review-dispositions.js";
 
+const revisionSchema = strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() });
+const getAuditSchema = strictObject({ audit_id: uuid() });
 const candidateSchema = strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128), candidate: json() });
 
 const reviewKeySchema = strictObject({ audit_id: uuid(), gate_id: string().min(1).max(128), finding_index: number().int().min(0) });
 const reviewSchema = reviewKeySchema.extend({ decision: zEnum(["retain_with_explanation", "needs_revision", "not_applicable"]), explanation: string().trim().min(1).max(2000) });
+
+function isSavedContent(value: unknown, collection: string): value is EmdashContentItem {
+  const nullableText = (item: unknown) => item === null || typeof item === "string";
+  return isObject(value) && value.type === collection && typeof value.id === "string" && value.id !== ""
+    && typeof value.status === "string" && nullableText(value.slug) && nullableText(value.locale)
+    && isObject(value.data) && (value.updatedAt === undefined || typeof value.updatedAt === "string")
+    && (value.translationGroup === undefined || nullableText(value.translationGroup))
+    && (value.seo === undefined || (isObject(value.seo)
+      && [value.seo.title, value.seo.description, value.seo.canonical].every(item => item === undefined || nullableText(item))));
+}
+
+// EmDash types content and HTTP as optional across all plugins. Check each
+// capability at use time so a missing revision API still yields not_checked.
+function hostContext(ctx: PluginContext & Partial<Pick<HostRouteContext, "user" | "input">>): RouteContext {
+  const api = ctx.content;
+  const content = {
+    ...(api?.get && { get: api.get.bind(api) }),
+    ...(api?.getRevision && { getRevision: api.getRevision.bind(api) }),
+    async list(...args: Parameters<SandboxCtx["content"]["list"]>) {
+      if (!api) throw new Error("content listing unavailable");
+      return api.list(...args);
+    },
+    async getPublicUrl(collection: string, id: string) {
+      if (!api?.getPublicUrl) throw new Error("content URL unavailable");
+      return api.getPublicUrl(collection, id);
+    },
+    async getTranslations(collection: string, id: string) {
+      if (!api?.getTranslations) throw new Error("translations unavailable");
+      return api.getTranslations(collection, id);
+    },
+  };
+  return {
+    // The local KV interface permits list<T>, while the host returns unknown
+    // values. No decoder runs here. Consumers must narrow persisted entries.
+    kv: ctx.kv as KvNamespace,
+    content, settings: ctx.settings, site: ctx.site, log: ctx.log, input: ctx.input,
+    ...(ctx.user === undefined ? {} : { user: ctx.user }),
+    http: { async fetch(url, init) {
+      if (!ctx.http) throw new Error("HTTP unavailable");
+      return ctx.http.fetch(url, init);
+    } },
+  };
+}
+
+// EmDash validates with input before dispatch but erases TInput to unknown
+// in the routes dictionary. Keep the schema and handler paired here.
+function validatedRoute<S extends ZodType>(
+  input: S,
+  handle: (ctx: RouteContext, input: Infer<S>) => Promise<unknown>,
+): Pick<PluginRoute, "input" | "handler"> {
+  return { input, handler: ctx => handle(hostContext(ctx), ctx.input as Infer<S>) };
+}
 
 // Resolve the final collection list from the user's three knobs.
 // Exposed at module scope so its precedence rules can be unit-tested
@@ -285,10 +338,11 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       // afterSave processes one saved document at a time — collections
       // list isn't needed here. The hook always runs regardless of
       // which collection the document came from.
-      "content:afterSave": (event: ContentAfterSaveEvent, ctx: SandboxCtx) =>
-        handleAfterSaveConfigured(
-          event,
-          ctx,
+      "content:afterSave": async (event, ctx) => {
+        if (!isSavedContent(event.content, event.collection)) throw new Error("invalid saved content");
+        return handleAfterSaveConfigured(
+          { ...event, content: event.content },
+          hostContext(ctx),
           evaluator,
           suppressionFilter,
           options.blockMappings,
@@ -297,17 +351,17 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
           false,
           options.metadataFieldsByCollection?.[event.content.type],
           options.titleFieldsByCollection?.[event.content.type],
-        ),
-      "content:afterDelete": (event: ContentAfterDeleteEvent, ctx: SandboxCtx) =>
-        handleAfterDelete(event, ctx),
-    } as never,
+        );
+      },
+      "content:afterDelete": (event, ctx) => handleAfterDelete(event, hostContext(ctx)),
+    },
     // emdash requires plugins:manage (admin) on a route that declares no
     // permission. Reading findings only needs plugins:read (editor); anything
     // that writes stays admin, stated explicitly so the split is visible.
     mcp: { tools: {
-      audit_revision: { description: "Evaluate a CMS revision or an explicitly configured fragment using its editorial preset.", route: "audit-revision", input: strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() }) },
+      audit_revision: { description: "Evaluate a CMS revision or an explicitly configured fragment using its editorial preset.", route: "audit-revision", input: revisionSchema },
       audit_candidate: { description: "Evaluate an unsaved proposed fragment against a CMS revision without modifying content.", route: "audit-candidate", input: candidateSchema },
-      get_audit: { description: "Retrieve an editorial audit and check whether its revision is still current.", route: "get-revision-audit", input: strictObject({ audit_id: uuid() }) },
+      get_audit: { description: "Retrieve an editorial audit and check whether its revision is still current.", route: "get-revision-audit", input: getAuditSchema },
       set_review: { description: "Record an explained decision for one finding in an exact audit.", route: "set-revision-review", input: reviewSchema },
       get_review_history: { description: "Retrieve advisory review submissions for one finding; history completeness is not guaranteed.", route: "get-revision-review-history", input: reviewKeySchema },
       get_review: { description: "Retrieve the decision for one finding in an exact audit.", route: "get-revision-review", input: reviewKeySchema },
@@ -316,67 +370,62 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       "audit-revision": {
         permission: "plugins:manage",
         request: { body: "json" },
-        input: strictObject({ collection: string().min(1).max(128), id: string().min(1).max(128), revision: string().min(1).max(128), field: string().min(1).max(128).optional() }),
-        handler: async (ctx: SandboxCtx & { input: { collection: string; id: string; revision: string; field?: string } }) => {
+        ...validatedRoute(revisionSchema, async (ctx, input) => {
           const startedAt = Date.now();
-          const result = await auditRevision(ctx as never, ctx.input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, revisionExternalGates: runtime.revisionExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, revisionLinkObservations: runtime.revisionLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
-          try { ctx.log?.info("aexeo.revision_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : { revision_status: result.revision_status }), scope: ctx.input.field === undefined ? "content" : "fragment", duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
+          const { field, ...target } = input;
+          const result = await auditRevision(ctx, field === undefined ? target : { ...target, field }, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, revisionExternalGates: runtime.revisionExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, revisionLinkObservations: runtime.revisionLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
+          try { ctx.log?.info("aexeo.revision_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : { revision_status: result.revision_status }), scope: input.field === undefined ? "content" : "fragment", duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       "audit-candidate": {
         permission: "plugins:manage",
         request: { body: "json" },
-        input: candidateSchema,
-        handler: async (ctx: SandboxCtx & { input: Infer<typeof candidateSchema> }) => {
+        ...validatedRoute(candidateSchema, async (ctx, input) => {
           const startedAt = Date.now();
-          const result = await auditCandidate(ctx as never, ctx.input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, candidateExternalGates: runtime.candidateExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, candidateLinkObservations: runtime.candidateLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
+          const result = await auditCandidate(ctx, input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, candidateExternalGates: runtime.candidateExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, candidateLinkObservations: runtime.candidateLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
           try { ctx.log?.info("aexeo.candidate_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : {}), duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       "get-revision-audit": {
         permission: "plugins:read",
         request: { body: "json" },
-        input: strictObject({ audit_id: uuid() }),
-        handler: async (ctx: SandboxCtx & { input: { audit_id: string } }) => {
+        ...validatedRoute(getAuditSchema, async (ctx, input) => {
           const startedAt = Date.now();
-          const result = await getRevisionAudit(ctx as never, ctx.input.audit_id);
+          const result = await getRevisionAudit(ctx, input.audit_id);
           try { ctx.log?.info("aexeo.revision_audit_read", { status: "revision_status" in result ? "retrieved" : "not_checked", duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       "set-revision-review": {
         permission: "plugins:manage",
         request: { body: "json" },
-        input: reviewSchema,
-        handler: async (ctx: SandboxCtx & { input: ReviewRequest; user?: { id?: unknown } }) => {
-          const result = await setReviewDisposition(ctx.kv, ctx.input, ctx.user);
+        ...validatedRoute(reviewSchema, async (ctx, input) => {
+          const result = await setReviewDisposition(ctx.kv, input, ctx.user);
           try { ctx.log?.info("aexeo.review_disposition", { status: result.status }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       "get-revision-review": {
         permission: "plugins:read",
         request: { body: "json" },
-        input: reviewKeySchema,
-        handler: async (ctx: SandboxCtx & { input: Pick<ReviewRequest, "audit_id" | "gate_id" | "finding_index"> }) => {
+        ...validatedRoute(reviewKeySchema, async (ctx, input) => {
           const startedAt = Date.now();
-          const result = await getReviewDisposition(ctx.kv, ctx.input);
+          const result = await getReviewDisposition(ctx.kv, input);
           try { ctx.log?.info("aexeo.review_read", { status: result.status, duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       "get-revision-review-history": {
         permission: "plugins:read",
         request: { body: "json" },
-        input: reviewKeySchema,
-        handler: async (ctx: SandboxCtx & { input: Pick<ReviewRequest, "audit_id" | "gate_id" | "finding_index"> }) => {
+        ...validatedRoute(reviewKeySchema, async (ctx, input) => {
           const startedAt = Date.now();
-          const result = await getReviewHistory(ctx.kv, ctx.input);
+          const result = await getReviewHistory(ctx.kv, input);
           try { ctx.log?.info("aexeo.review_history_read", { status: result.status, duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
           return result;
-        },
+        }),
       },
       // The Refresh sweep (handleAdminRoute → handleRefresh) is the
       // one consumer of `collections`. Bind the resolved list here so
@@ -386,8 +435,8 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       // refresh_findings action, which handleAdminRoute gates itself.
       admin: {
         permission: "plugins:read",
-        handler: (ctx: RouteContext) =>
-          handleAdminRoute(ctx, collections, suppressionFilter, evaluator, options.blockMappings, options.contentFieldsByCollection, options.descriptionFieldsByCollection, options.metadataFieldsByCollection, options.titleFieldsByCollection),
+        handler: ctx =>
+          handleAdminRoute(hostContext(ctx), collections, suppressionFilter, evaluator, options.blockMappings, options.contentFieldsByCollection, options.descriptionFieldsByCollection, options.metadataFieldsByCollection, options.titleFieldsByCollection),
       },
       // JSON data endpoint for the React adminEntry. Two routes:
       //   POST /_emdash/api/plugins/aexeo-emdash/data    — read current findings
@@ -398,8 +447,8 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       // express in any element type as of emdash 0.8.0.
       data: {
         permission: "plugins:read",
-        handler: async (ctx: SandboxCtx) =>
-          (await handleDataRoute(ctx, {
+        handler: async ctx =>
+          (await handleDataRoute(hostContext(ctx), {
             collections,
             evaluator,
             refresh: false,
@@ -413,8 +462,8 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       },
       refresh: {
         permission: "plugins:manage",
-        handler: (ctx: SandboxCtx) =>
-          handleDataRoute(ctx, {
+        handler: ctx =>
+          handleDataRoute(hostContext(ctx), {
             collections,
             evaluator,
             refresh: true,
@@ -432,7 +481,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       // facts-route.ts for the full contract.
       facts: {
         permission: "plugins:manage",
-        handler: (ctx: SandboxCtx) => handleFactsRoute(ctx as never),
+        handler: ctx => handleFactsRoute(hostContext(ctx)),
       },
       // /presence route serves the layer-4 entity-presence
       // diagnostic on the /entity-legitimacy admin page. It hits
@@ -442,9 +491,9 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
       // see presence-route.ts.
       presence: {
         permission: "plugins:manage",
-        handler: (ctx: SandboxCtx) => handlePresenceRoute(ctx as never),
+        handler: ctx => handlePresenceRoute(hostContext(ctx)),
       },
-    } as never,
+    },
     admin: {
       // Sidebar ordered around the four-layer GEO model — each pillar
       // is its own sidebar entry. The root URL `/admin/plugins/<id>/`
@@ -482,9 +531,8 @@ export default createPlugin;
 // Configured-plugin route handlers receive a single RouteContext
 // argument (vs. the sandboxed wrapper's (input, ctx) two-arg form).
 // The interaction body lives at ctx.input; bridges (kv, http,
-// content) hang off ctx directly. We use a permissive type because
-// emdash's full RouteContext type pulls in @emdash-cms/core that
-// the package doesn't take as a hard peer dep.
+// content) hang off ctx directly. hostContext narrows the available
+// capabilities to the shared handler surface.
 //
 // Permissive at the *input* layer because emdash 0.17 reaches this
 // endpoint with empty / partial bodies on admin and widget
@@ -494,7 +542,7 @@ export default createPlugin;
 interface RouteContext extends SandboxCtx {
   input?: unknown;
   // Authenticated caller, attested by the host.
-  user?: { role: number };
+  user?: { role: number; id?: string };
 }
 
 // @emdash-cms/auth's Role.ADMIN, which holds plugins:manage. Mirrored because
