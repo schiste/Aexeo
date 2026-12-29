@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { KvNamespace, SandboxCtx } from "../src/plugin.js";
+import { CONFIG_URL_KEY, type KvNamespace, type SandboxCtx } from "../src/plugin.js";
 import type { BlockResponse } from "../src/findings-view.js";
 import type { Finding } from "../src/types.js";
 
@@ -494,6 +494,32 @@ describe("Refresh applies suppressions on every path", () => {
       "RULE_KEEP",
       "RULE_SUPPRESS",
     ]);
+  });
+
+  it("overlaps mapping reads without loading credentials for invalid metadata", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx(kv, new Map([["metadata_fields_by_collection", "{"]]));
+    if (!ctx.settings) throw new Error("Missing test settings");
+    const get = ctx.settings.get;
+    const calls: string[] = [];
+    let active = 0;
+    let peak = 0;
+    ctx.settings.get = async <T>(key: string) => {
+      calls.push(key);
+      peak = Math.max(peak, ++active);
+      try {
+        return await get<T>(key);
+      } finally {
+        active--;
+      }
+    };
+    const reads = vi.spyOn(kv, "get");
+    await sandboxAdmin()({ input: { type: "block_action", action_id: "refresh_findings" } }, ctx);
+    expect(peak).toBe(4);
+    expect(calls.sort()).toEqual([
+      "block_mappings", "content_fields_by_collection", "description_fields_by_collection", "metadata_fields_by_collection",
+    ]);
+    expect(reads).not.toHaveBeenCalledWith(CONFIG_URL_KEY);
   });
 
   it("applies sandbox list attestation on refresh only for explicitly configured collections", async () => {

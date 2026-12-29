@@ -965,3 +965,7 @@ Enabled a dedicated no-await-in-loop check with leaf fetch restrictions. The sca
 ### Phase C · Findings route
 
 The route issues three overlapping KV requests for both one and 200 rows. The selected panel issues two overlapping requests and none before selection. Three red overlap assertions now pass. Reviewed all settled results in the original order, including a delayed document failure after an earlier findings failure, and kept refresh writes ahead of reads. All 127 targeted tests, both typechecks, Knip, lint and error checks passed. Four serial findings sites cleared.
+
+### Phase C · Sandbox settings
+
+Refresh now starts four mapping reads together. The test measured one in flight before and four after. Invalid metadata keeps credentials unread. Both typechecks, 77 sandbox and sidecar tests, Knip, typed lint and layer checks passed. Reviewed credential timing and per-setting fallback behavior.
