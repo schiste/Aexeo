@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::indexnow::indexnow_ledger_path;
 use super::indexnow::{IndexNowSubmission, IndexNowValidation};
-use super::indexnow::{submit_indexnow_with_ledger, validate_indexnow};
+use super::indexnow::{SubmissionBatch, submit_indexnow_with_ledger, validate_indexnow};
 use super::search_console::{
     SearchConsoleExportRow, project_search_console_rows, render_search_console_rows_csv,
 };
@@ -62,6 +62,15 @@ pub fn build_publish_hook_report_with_config(
     submit_indexnow_request: bool,
     indexnow_endpoint: &str,
 ) -> Result<PublishHookReport> {
+    let credentials = config.site().site_url.zip(indexnow_key);
+    let submission = credentials.filter(|_| submit_indexnow_request && !changed_urls.is_empty());
+    let indexnow_validation = match (submission, credentials) {
+        (Some((site_url, key)), _) => {
+            Some(SubmissionBatch::new(site_url, key, changed_urls)?.validate_key(Some(root))?)
+        }
+        (None, Some((site_url, key))) => Some(validate_indexnow(site_url, key, Some(root))?),
+        (None, None) => None,
+    };
     ensure_reports_dir(root)?;
     let findings = run_native_static_audit_with_config(root, config)?;
     let changed_routes = changed_urls
@@ -102,37 +111,27 @@ pub fn build_publish_hook_report_with_config(
     let search_console_csv = render_search_console_rows_csv(&search_console_rows)?;
     let search_console_export_path = publish_hook_search_console_path(root);
     write_private_file(&search_console_export_path, search_console_csv.as_bytes())?;
-    let indexnow_validation = match (config.site().site_url, indexnow_key) {
-        (Some(site_url), Some(key)) => Some(validate_indexnow(site_url, key, Some(root))?),
-        _ => None,
+    let (indexnow_submission, indexnow_ledger_path) = if let Some((site_url, key)) = submission {
+        let ledger_entry =
+            submit_indexnow_with_ledger(root, indexnow_endpoint, site_url, key, changed_urls)?;
+        (
+            Some(IndexNowSubmission {
+                endpoint: ledger_entry.endpoint.clone(),
+                host: ledger_entry.host.clone(),
+                submitted_urls: ledger_entry.submitted_urls,
+                key_location: ledger_entry.key_location.clone(),
+                status_code: ledger_entry.status_code.unwrap_or_default(),
+                success: ledger_entry.success,
+                response_body: ledger_entry
+                    .response_body
+                    .clone()
+                    .or(ledger_entry.error.clone()),
+            }),
+            Some(indexnow_ledger_path(root).to_string_lossy().into_owned()),
+        )
+    } else {
+        (None, None)
     };
-    let (indexnow_submission, indexnow_ledger_path) =
-        if submit_indexnow_request && !changed_urls.is_empty() && indexnow_validation.is_some() {
-            let ledger_entry = submit_indexnow_with_ledger(
-                root,
-                indexnow_endpoint,
-                config.site().site_url.unwrap_or_default(),
-                indexnow_key.unwrap_or_default(),
-                changed_urls,
-            )?;
-            (
-                Some(IndexNowSubmission {
-                    endpoint: ledger_entry.endpoint.clone(),
-                    host: ledger_entry.host.clone(),
-                    submitted_urls: ledger_entry.submitted_urls,
-                    key_location: ledger_entry.key_location.clone(),
-                    status_code: ledger_entry.status_code.unwrap_or_default(),
-                    success: ledger_entry.success,
-                    response_body: ledger_entry
-                        .response_body
-                        .clone()
-                        .or(ledger_entry.error.clone()),
-                }),
-                Some(indexnow_ledger_path(root).to_string_lossy().into_owned()),
-            )
-        } else {
-            (None, None)
-        };
     Ok(PublishHookReport {
         changed_routes,
         finding_count: findings.len(),
@@ -158,6 +157,28 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn publish_hook_rejects_an_unowned_submission_before_writing_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("aexeo.toml"),
+            "version = 1\n[site]\nurl = \"https://example.com\"\nsource_dir = \".\"\n",
+        );
+        write(&root.join("index.html"), "<h1>Example</h1>");
+        let error = build_publish_hook_report(
+            root,
+            None,
+            &["https://other.invalid/".into()],
+            Some("abc123"),
+            true,
+            "ftp://example.invalid",
+        )
+        .unwrap_err();
+        assert!(crate::error::is_user_error(&error));
+        assert!(!reports_dir(root).exists());
+    }
 
     #[test]
     fn builds_publish_hook_reports() {
