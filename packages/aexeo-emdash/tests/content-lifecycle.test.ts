@@ -14,6 +14,8 @@ import {
   handleAfterSave,
   readSandboxBlockMappings,
   readSandboxMetadataFields,
+  readAllStoredDocuments,
+  readAssessment,
   documentKey,
   evaluateAndPersistAll,
   type EvaluatorFn,
@@ -1264,5 +1266,42 @@ describe("fragment assessment lifecycle", () => {
     release();
     await pending;
     expect(seen).toBe("first");
+  });
+});
+
+describe("stored record boundaries", () => {
+  it("keeps legacy documents and unknown fields and excludes malformed documents and metadata", async () => {
+    const { ctx, store } = host();
+    const legacy = { route: "/legacy", title: "Title", vendor: { extra: 1 } };
+    store.set(documentKey("/legacy"), legacy);
+    store.set(documentKey("/bad"), { route: "/bad", title: 7 });
+    store.set(documentKey("/wrapped"), {
+      document: { route: "/wrapped", title: "Wrapped" },
+      meta: { id: 8, collection: "pages" },
+    });
+    const records = await readAllStoredDocuments(ctx.kv);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ document: legacy, meta: { id: "/legacy", collection: "" } });
+  });
+
+  it("distinguishes a missing assessment from a malformed evaluation", async () => {
+    const { ctx, store } = host();
+    expect(await readAssessment(ctx.kv, "/a")).toBeUndefined();
+    for (const bad of [
+      { findings: [false] },
+      { findings: [], assessment: { status: "evaluated", preset: "article", gates: {} } },
+      { findings: [], fragments: [{ status: "evaluated", report: null }] },
+      { findings: [], metadata_coverage: { observed_fields: true } },
+    ]) {
+      store.set(findingsKey("/a"), { route: "/a", ...bad });
+      expect(await readAssessment(ctx.kv, "/a")).toMatchObject({ status: "error", reason: "invalid_stored_record" });
+    }
+  });
+
+  it("rejects malformed nested block fields before adaptation", async () => {
+    const { ctx } = host();
+    const invalid = { card: [{ kind: "repeat", field: "items", fields: [{ kind: "heading", field: "label", level: 7 }] }] };
+    ctx.settings = { get: async <T>() => JSON.stringify(invalid) as T, set: async () => {} };
+    expect(await readSandboxBlockMappings(ctx)).toBeUndefined();
   });
 });

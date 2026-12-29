@@ -1,6 +1,8 @@
+import { isObject } from "./json.js";
+import { listStoredFindings, readStoredFindings } from "./stored-records.js";
 import { describeGate, describeSourceMapping, summarizeGates } from "./assessment-display.js";
-import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice, isCmsObservableFinding, type CmsBodyCoverage } from "./cms-coverage.js";
-import type { CustomBlockMappings, DescriptionField, MetadataFields, UnmappedComponents } from "./adapter.js";
+import { cmsBodyCoverageNotice, cmsMetadataCoverageNotice, unmappedComponentsNotice, isCmsObservableFinding } from "./cms-coverage.js";
+import type { CustomBlockMappings, DescriptionField, MetadataFields } from "./adapter.js";
 // Shared Block Kit view layer for both plugin entrypoints.
 //
 // `configured.ts` (in-process, the production-hit path) and
@@ -85,17 +87,8 @@ export interface BlockResponse {
  * an un-normalized `ctx.input`. Ten edge cases are covered there.
  */
 export function normalizeInteraction(input: unknown): BlockInteraction {
-  if (!input || typeof input !== "object") {
-    return { type: "page_load", page: "/findings" };
-  }
-  const raw = input as Partial<{
-    type: string;
-    page: string;
-    action_id: string;
-    block_id: string;
-    value: unknown;
-    values: Record<string, unknown>;
-  }>;
+  if (!isObject(input)) return { type: "page_load", page: "/findings" };
+  const raw = input;
   if (raw.type === "page_load") {
     return {
       type: "page_load",
@@ -118,10 +111,7 @@ export function normalizeInteraction(input: unknown): BlockInteraction {
       type: "form_submit",
       action_id: typeof raw.action_id === "string" ? raw.action_id : "",
       ...(typeof raw.block_id === "string" ? { block_id: raw.block_id } : {}),
-      values:
-        raw.values && typeof raw.values === "object"
-          ? (raw.values as Record<string, unknown>)
-          : {},
+      values: isObject(raw.values) ? raw.values : {},
     };
   }
   // Unknown / missing type — treat as the canonical landing.
@@ -292,7 +282,7 @@ async function readFindingsSnapshot(kv: KvNamespace, includeDocuments = false): 
   // Values are returned inline; include assessments with no findings so editors
   // can inspect passing, incomplete and failed evaluations from the picker.
   const [entries, documents] = await Promise.all([
-    kv.list<{ route: string; findings: Finding[]; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage }>("findings:"),
+    listStoredFindings(kv),
     includeDocuments ? readAllStoredDocuments(kv) : Promise.resolve([]),
   ]);
   const sitewideAssessment = entries.find((entry) => entry.key === "findings:*")?.value?.assessment;
@@ -488,7 +478,7 @@ export async function renderDocumentPanel(
     };
   }
   const incomplete = (await readAssessment(kv, "*"))?.status === "error";
-  const record = await kv.get<{ findings: Finding[]; assessment?: DocumentAssessment; body_coverage?: CmsBodyCoverage; body_projected_blocks?: number; metadata_coverage?: import("./cms-coverage.js").CmsMetadataCoverage; body_unmapped_components?: UnmappedComponents; fragments?: import("./fragment-evaluation.js").FragmentAssessment[] }>(findingsKey(route));
+  const record = await readStoredFindings(kv, findingsKey(route));
   const findings = (record?.findings ?? []).filter((finding) => isCmsObservableFinding(finding, record?.body_coverage === "complete") && (!incomplete || !isSiteGraphFinding(finding)));
   const assessment = record?.assessment;
   const bodyNotice = record && assessment?.status !== "error" ? cmsBodyCoverageNotice(record.body_coverage, record.body_projected_blocks) : undefined;

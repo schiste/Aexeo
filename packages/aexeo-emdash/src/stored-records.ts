@@ -4,7 +4,7 @@ import { isContentReport, isDocumentAssessment, isEmdashDocument } from "./conte
 import { isCount, isFinding, isPath } from "./finding-schema.js";
 import type { FragmentAssessment } from "./fragment-evaluation.js";
 import { isObject } from "./json.js";
-import type { DocumentAssessment, KvNamespace, StoredDocument } from "./plugin.js";
+import type { DocumentAssessment, KvEntry, KvNamespace, StoredDocument } from "./plugin.js";
 import type { EmdashDocument, Finding } from "./types.js";
 
 function isUnmappedComponents(value: unknown): value is UnmappedComponents {
@@ -137,4 +137,9 @@ function decodeFindings(value: unknown): StoredFindings | null {
 
 export async function readStoredFindings(kv: KvNamespace, key: string): Promise<StoredFindings | null> {
   return decodeFindings(await kv.get<unknown>(key));
+}
+
+export async function listStoredFindings(kv: KvNamespace): Promise<KvEntry<StoredFindings | null>[]> {
+  const entries = await kv.list<unknown>("findings:");
+  return entries.map(({ key, value }) => ({ key, value: decodeFindings(value) }));
 }
