@@ -770,6 +770,21 @@ fn link_observation_inventories_work_with_items_and_composed_presets() {
     assert_eq!(telemetry["proposals_with_link_observations"], 2);
     assert!(!String::from_utf8_lossy(&output.stderr).contains("example.org"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("abc"));
+    let assert_partial_requires_observations = |source: &Value| {
+        let mut partial = source.clone();
+        let proposal = partial["proposals"][0].as_object_mut().unwrap();
+        proposal.remove("link_observations");
+        proposal.insert("link_unavailable".into(), json!(["b"]));
+        let result = run(&partial, &[]);
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(
+            lines(&result)[0]["result"],
+            json!({
+                "status":"not_checked", "reason":"partial link inventory requires observations"
+            })
+        );
+    };
+    assert_partial_requires_observations(&input);
     let mut null_inventory = input.clone();
     null_inventory["base_link_observations"] = Value::Null;
     assert!(!run(&null_inventory, &[]).status.success());
@@ -786,6 +801,7 @@ fn link_observation_inventories_work_with_items_and_composed_presets() {
     for proposal in input["proposals"].as_array_mut().unwrap() {
         proposal["change"]["entries"][0]["metadata"] = json!({"slug":"a"});
     }
+    assert_partial_requires_observations(&input);
     let output = run(&input, &[]);
     assert_eq!(
         output.status.code(),

@@ -109,6 +109,8 @@ struct Proposal {
     evidence: Option<IncrementalEvidence>,
 }
 
+const MISSING_OBSERVATIONS: &str = "partial link inventory requires observations";
+
 enum Baseline {
     Items(IncrementalBaseline),
     Collection(CollectionBaseline),
@@ -128,7 +130,7 @@ fn prepare_baseline(
 ) -> Result<Baseline, NotChecked> {
     if unavailable.is_some() && observations.is_none() {
         return Err(NotChecked {
-            reason: "partial link inventory requires observations".into(),
+            reason: MISSING_OBSERVATIONS.into(),
         });
     }
     let collection_gates = preset
@@ -165,7 +167,7 @@ fn prepare_baseline(
                 preset,
                 scope,
                 observations.ok_or_else(|| NotChecked {
-                    reason: "partial link inventory requires observations".into(),
+                    reason: MISSING_OBSERVATIONS.into(),
                 })?,
                 unavailable,
                 evidence,
@@ -217,7 +219,7 @@ fn prepare_baseline(
             scope,
             metadata,
             observations.ok_or_else(|| NotChecked {
-                reason: "partial link inventory requires observations".into(),
+                reason: MISSING_OBSERVATIONS.into(),
             })?,
             unavailable,
             evidence,
@@ -551,6 +553,87 @@ fn export_observation_templates(
     Ok(0)
 }
 
+// Items and Composed expose the same input methods with different concrete
+// return types. Keep their policy for choosing one of those methods in one
+// place without changing either engine API or erasing either result type.
+macro_rules! evaluate_item_gates {
+    ($baseline:expr, $proposal:expr, $provider:expr) => {{
+        let baseline = $baseline;
+        let proposal = $proposal;
+        let provider = $provider;
+        if let (Some(unavailable), Some(observations)) =
+            (&proposal.link_unavailable, &proposal.link_observations)
+        {
+            if let Some(provider) = provider {
+                baseline.evaluate_with_sources_and_partial_links(
+                    &proposal.change,
+                    &proposal.after,
+                    provider,
+                    MAX_CONTENT_INPUT_BYTES,
+                    MAX_TOTAL_CONTENT_BYTES,
+                    observations,
+                    unavailable,
+                    proposal.evidence.as_ref(),
+                )
+            } else {
+                baseline.evaluate_with_partial_links(
+                    &proposal.change,
+                    &proposal.after,
+                    observations,
+                    unavailable,
+                    proposal.evidence.as_ref(),
+                )
+            }
+        } else if let Some(evidence) = &proposal.evidence {
+            if let Some(provider) = provider {
+                baseline.evaluate_with_sources_and_evidence(
+                    &proposal.change,
+                    &proposal.after,
+                    provider,
+                    MAX_CONTENT_INPUT_BYTES,
+                    MAX_TOTAL_CONTENT_BYTES,
+                    proposal.link_observations.as_ref(),
+                    evidence,
+                )
+            } else {
+                baseline.evaluate_with_evidence(
+                    &proposal.change,
+                    &proposal.after,
+                    proposal.link_observations.as_ref(),
+                    evidence,
+                )
+            }
+        } else if let Some(observations) = &proposal.link_observations {
+            if let Some(provider) = provider {
+                baseline.evaluate_with_sources_and_link_observations(
+                    &proposal.change,
+                    &proposal.after,
+                    provider,
+                    MAX_CONTENT_INPUT_BYTES,
+                    MAX_TOTAL_CONTENT_BYTES,
+                    observations,
+                )
+            } else {
+                baseline.evaluate_with_link_observations(
+                    &proposal.change,
+                    &proposal.after,
+                    observations,
+                )
+            }
+        } else if let Some(provider) = provider {
+            baseline.evaluate_with_sources(
+                &proposal.change,
+                &proposal.after,
+                provider,
+                MAX_CONTENT_INPUT_BYTES,
+                MAX_TOTAL_CONTENT_BYTES,
+            )
+        } else {
+            baseline.evaluate(&proposal.change, &proposal.after)
+        }
+    }};
+}
+
 pub fn command_content_incremental(args: &ArgMatches) -> Result<i32> {
     let started = std::time::Instant::now();
     let mut bytes = Vec::new();
@@ -701,81 +784,16 @@ pub fn command_content_incremental(args: &ArgMatches) -> Result<i32> {
                 serde_json::json!({"status":"not_checked", "reason":error.reason}),
                 true,
             ),
+            Ok(Baseline::Items(_) | Baseline::Composed(_))
+                if proposal.link_unavailable.is_some() && proposal.link_observations.is_none() =>
+            {
+                (
+                    serde_json::json!({"status":"not_checked", "reason":MISSING_OBSERVATIONS}),
+                    true,
+                )
+            }
             Ok(Baseline::Items(baseline)) => {
-                let result = if let Some(unavailable) = &proposal.link_unavailable {
-                    if let Some(observations) = &proposal.link_observations {
-                        if let Some(provider) = providers[index].as_mut() {
-                            baseline.evaluate_with_sources_and_partial_links(
-                                &proposal.change,
-                                &proposal.after,
-                                provider,
-                                MAX_CONTENT_INPUT_BYTES,
-                                MAX_TOTAL_CONTENT_BYTES,
-                                observations,
-                                unavailable,
-                                proposal.evidence.as_ref(),
-                            )
-                        } else {
-                            baseline.evaluate_with_partial_links(
-                                &proposal.change,
-                                &proposal.after,
-                                observations,
-                                unavailable,
-                                proposal.evidence.as_ref(),
-                            )
-                        }
-                    } else {
-                        IncrementalEvaluation::NotChecked {
-                            reason: "partial link inventory requires observations".into(),
-                        }
-                    }
-                } else if let Some(evidence) = &proposal.evidence {
-                    if let Some(provider) = providers[index].as_mut() {
-                        baseline.evaluate_with_sources_and_evidence(
-                            &proposal.change,
-                            &proposal.after,
-                            provider,
-                            MAX_CONTENT_INPUT_BYTES,
-                            MAX_TOTAL_CONTENT_BYTES,
-                            proposal.link_observations.as_ref(),
-                            evidence,
-                        )
-                    } else {
-                        baseline.evaluate_with_evidence(
-                            &proposal.change,
-                            &proposal.after,
-                            proposal.link_observations.as_ref(),
-                            evidence,
-                        )
-                    }
-                } else if let Some(observations) = &proposal.link_observations {
-                    if let Some(provider) = providers[index].as_mut() {
-                        baseline.evaluate_with_sources_and_link_observations(
-                            &proposal.change,
-                            &proposal.after,
-                            provider,
-                            MAX_CONTENT_INPUT_BYTES,
-                            MAX_TOTAL_CONTENT_BYTES,
-                            observations,
-                        )
-                    } else {
-                        baseline.evaluate_with_link_observations(
-                            &proposal.change,
-                            &proposal.after,
-                            observations,
-                        )
-                    }
-                } else if let Some(provider) = providers[index].as_mut() {
-                    baseline.evaluate_with_sources(
-                        &proposal.change,
-                        &proposal.after,
-                        provider,
-                        MAX_CONTENT_INPUT_BYTES,
-                        MAX_TOTAL_CONTENT_BYTES,
-                    )
-                } else {
-                    baseline.evaluate(&proposal.change, &proposal.after)
-                };
+                let result = evaluate_item_gates!(baseline, proposal, providers[index].as_mut());
                 let unchecked = totals.items(&result);
                 (serde_json::to_value(result)?, unchecked)
             }
@@ -807,85 +825,8 @@ pub fn command_content_incremental(args: &ArgMatches) -> Result<i32> {
                     unchecked,
                 )
             }
-            Ok(Baseline::Composed(_))
-                if proposal.link_unavailable.is_some() && proposal.link_observations.is_none() =>
-            {
-                (
-                    serde_json::json!({"status":"not_checked", "reason":"partial link inventory requires observations"}),
-                    true,
-                )
-            }
             Ok(Baseline::Composed(baseline)) => {
-                let result = if let (Some(unavailable), Some(observations)) =
-                    (&proposal.link_unavailable, &proposal.link_observations)
-                {
-                    if let Some(provider) = providers[index].as_mut() {
-                        baseline.evaluate_with_sources_and_partial_links(
-                            &proposal.change,
-                            &proposal.after,
-                            provider,
-                            MAX_CONTENT_INPUT_BYTES,
-                            MAX_TOTAL_CONTENT_BYTES,
-                            observations,
-                            unavailable,
-                            proposal.evidence.as_ref(),
-                        )
-                    } else {
-                        baseline.evaluate_with_partial_links(
-                            &proposal.change,
-                            &proposal.after,
-                            observations,
-                            unavailable,
-                            proposal.evidence.as_ref(),
-                        )
-                    }
-                } else if let Some(evidence) = &proposal.evidence {
-                    if let Some(provider) = providers[index].as_mut() {
-                        baseline.evaluate_with_sources_and_evidence(
-                            &proposal.change,
-                            &proposal.after,
-                            provider,
-                            MAX_CONTENT_INPUT_BYTES,
-                            MAX_TOTAL_CONTENT_BYTES,
-                            proposal.link_observations.as_ref(),
-                            evidence,
-                        )
-                    } else {
-                        baseline.evaluate_with_evidence(
-                            &proposal.change,
-                            &proposal.after,
-                            proposal.link_observations.as_ref(),
-                            evidence,
-                        )
-                    }
-                } else if let Some(observations) = &proposal.link_observations {
-                    if let Some(provider) = providers[index].as_mut() {
-                        baseline.evaluate_with_sources_and_link_observations(
-                            &proposal.change,
-                            &proposal.after,
-                            provider,
-                            MAX_CONTENT_INPUT_BYTES,
-                            MAX_TOTAL_CONTENT_BYTES,
-                            observations,
-                        )
-                    } else {
-                        baseline.evaluate_with_link_observations(
-                            &proposal.change,
-                            &proposal.after,
-                            observations,
-                        )
-                    }
-                } else if let Some(provider) = providers[index].as_mut() {
-                    baseline.evaluate_with_sources(
-                        &proposal.change,
-                        &proposal.after,
-                        provider,
-                        MAX_CONTENT_INPUT_BYTES,
-                        MAX_TOTAL_CONTENT_BYTES,
-                    )
-                } else {
-                    baseline.evaluate(&proposal.change, &proposal.after)
-                };
+                let result = evaluate_item_gates!(baseline, proposal, providers[index].as_mut());
                 // Evaluate both sides even when one is unchecked: preserve all observed diagnostics.
                 let item_unchecked = totals.items(&result.items);
                 let collection_unchecked = totals.collection(&result.collection);
