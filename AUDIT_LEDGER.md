@@ -289,3 +289,7 @@ The Oxlint fixture on the real sources found 26 raw parses, 12 direct HTTP JSON 
 ### Phase C · Jev record binding
 
 Synthetic explicit any, suppression comments and raw Python JSON reads were rejected by the new gates. Thirteen malformed record cases failed before remediation. The saved and live evaluators now index nonblank string IDs, refuse duplicates and compare validated claim and source strings. Reviewed partial inventory behavior, including unreviewed claims without sources. All 43 Jev tests passed with the real CLI.
+
+### Phase C · Presence providers
+
+Four malformed provider records reached incorrect outcomes before the change. All 29 presence tests and both typechecks now pass. Centralized parsing to unknown, narrowed provider and cached shapes, retained the distinction between absent and unreachable, and verified the source ordering and 404 paths. Oxlint passed the changed modules.

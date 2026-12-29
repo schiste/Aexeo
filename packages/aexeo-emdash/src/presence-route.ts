@@ -25,8 +25,9 @@ import {
   type SourceResult,
   checkAllSources,
   entityFromManifest,
+  isSourceResult,
 } from "./presence-check.js";
-import type { TruthManifest } from "./types.js";
+import { isObject } from "./json.js";
 
 // 24h, in ms. The "freshness" the editor sees in the UI is computed
 // from each result's checkedAt timestamp; this constant is just the
@@ -65,14 +66,16 @@ interface RouteContext extends SandboxCtx {
   input?: unknown;
 }
 
-interface PresenceBody {
-  kind?: string;
+function isPresenceCache(value: unknown): value is PresenceCachePayload {
+  return isObject(value) && typeof value.entityName === "string" &&
+    typeof value.generatedAt === "string" && ageMillis(value.generatedAt) !== null &&
+    Array.isArray(value.results) && value.results.every(isSourceResult);
 }
 
 export async function handlePresenceRoute(
   ctx: RouteContext,
 ): Promise<unknown> {
-  const body = (ctx.input ?? {}) as PresenceBody;
+  const body = isObject(ctx.input) ? ctx.input : {};
   switch (body.kind) {
     case "data":
       return await handleData(ctx);
@@ -86,7 +89,7 @@ export async function handlePresenceRoute(
 }
 
 async function handleData(ctx: SandboxCtx): Promise<PresencePayload> {
-  const manifest = (await readStoredFacts(ctx.kv)) as TruthManifest | null;
+  const manifest = await readStoredFacts(ctx.kv);
   if (manifest === null) {
     return payload("no_manifest", [], null, null);
   }
@@ -95,8 +98,8 @@ async function handleData(ctx: SandboxCtx): Promise<PresencePayload> {
     return payload("no_organization", [], null, null);
   }
 
-  const cached = await ctx.kv.get<PresenceCachePayload>(PRESENCE_KEY);
-  if (!cached) {
+  const cached = await ctx.kv.get<unknown>(PRESENCE_KEY);
+  if (!isPresenceCache(cached)) {
     return payload("empty", [], null, entity.name);
   }
   // Manifest drift: editor changed the org name since the last run;
@@ -114,7 +117,7 @@ async function handleData(ctx: SandboxCtx): Promise<PresencePayload> {
 async function handleRefresh(
   ctx: SandboxCtx,
 ): Promise<PresencePayload> {
-  const manifest = (await readStoredFacts(ctx.kv)) as TruthManifest | null;
+  const manifest = await readStoredFacts(ctx.kv);
   if (manifest === null) {
     return payload("no_manifest", [], null, null);
   }

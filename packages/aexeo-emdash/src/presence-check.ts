@@ -33,7 +33,7 @@
 //                         we cache aggressively.
 //   Common Crawl CDX:     no cap; community-run service.
 
-import type { TruthManifest } from "./types.js";
+import { isObject, parseJson, readJson } from "./json.js";
 
 const FETCH_TIMEOUT_MS = 5_000;
 
@@ -86,17 +86,36 @@ export type SourceName = (typeof SOURCE_NAMES)[number];
 // when the manifest has no organization — callers render the
 // "author manifest first" state in that case.
 export function entityFromManifest(
-  manifest: TruthManifest | null,
+  manifest: unknown,
 ): EntityInput | null {
-  if (manifest === null) return null;
+  if (!isObject(manifest)) return null;
   const org = manifest.organization;
-  if (!org || typeof org.name !== "string" || org.name.length === 0) {
+  if (!isObject(org) || typeof org.name !== "string" || org.name.length === 0) {
     return null;
   }
   const result: EntityInput = { name: org.name };
   if (typeof org.website === "string") result.website = org.website;
-  if (Array.isArray(org.aliases)) result.aliases = org.aliases;
+  if (Array.isArray(org.aliases) && org.aliases.every((alias) => typeof alias === "string")) result.aliases = org.aliases;
   return result;
+}
+
+function webUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function isSourceResult(value: unknown): value is SourceResult {
+  return isObject(value) && typeof value.source === "string" &&
+    (value.status === "found" || value.status === "not_found" ||
+      value.status === "unreachable" || value.status === "skipped") &&
+    typeof value.checkedAt === "string" && Number.isFinite(Date.parse(value.checkedAt)) &&
+    (value.url === undefined || webUrl(value.url)) &&
+    [value.label, value.extra, value.error].every((field) => field === undefined || typeof field === "string");
 }
 
 export async function checkAllSources(
@@ -116,7 +135,7 @@ export async function checkAllSources(
     // Promise rejection bubbled past the per-source try/catch; treat
     // as unreachable rather than crashing the whole page.
     return unreachable(
-      SOURCE_NAMES[idx]!,
+      SOURCE_NAMES[idx] ?? "unknown",
       result.reason instanceof Error
         ? result.reason.message
         : String(result.reason),
@@ -140,30 +159,28 @@ async function checkWikipedia(
     const res = await timedFetch(fetcher, url.toString());
     if (!res.ok) return unreachable("wikipedia", `HTTP ${res.status}`);
     // OpenSearch shape: [query, [titles], [descriptions], [urls]]
-    const body = (await res.json()) as unknown;
+    const body = await readJson(res);
     if (!Array.isArray(body) || body.length < 4) {
       return unreachable("wikipedia", "unexpected response shape");
     }
     const titles = body[1] as unknown;
     const descriptions = body[2] as unknown;
     const urls = body[3] as unknown;
-    if (
-      !Array.isArray(titles) ||
-      !Array.isArray(urls) ||
-      titles.length === 0
-    ) {
-      return notFound("wikipedia");
+    if (!Array.isArray(titles) || !Array.isArray(urls) || !Array.isArray(descriptions)) {
+      return unreachable("wikipedia", "unexpected response shape");
     }
-    const title = String(titles[0]);
+    if (titles.length === 0) return notFound("wikipedia");
+    const title: unknown = titles[0];
+    const articleUrl: unknown = urls[0];
+    const description: unknown = descriptions[0] ?? "";
+    if (typeof title !== "string" || !webUrl(articleUrl) || typeof description !== "string") {
+      return unreachable("wikipedia", "unexpected response shape");
+    }
     // OpenSearch fuzzy-matches; if the top hit names something else,
     // treat as not_found rather than claim the entity has an article.
     if (!namesEntity(title, input)) {
       return notFound("wikipedia");
     }
-    const articleUrl = String(urls[0] ?? "");
-    const description = Array.isArray(descriptions)
-      ? String(descriptions[0] ?? "")
-      : "";
     return found("wikipedia", {
       label: title,
       url: articleUrl,
@@ -187,17 +204,15 @@ async function checkWikidata(
   try {
     const res = await timedFetch(fetcher, url.toString());
     if (!res.ok) return unreachable("wikidata", `HTTP ${res.status}`);
-    const body = (await res.json()) as {
-      search?: Array<{
-        id?: string;
-        label?: string;
-        description?: string;
-        concepturi?: string;
-      }>;
-    };
-    const top = body.search?.[0];
-    if (!top || typeof top.id !== "string") {
-      return notFound("wikidata");
+    const body = await readJson(res);
+    if (!isObject(body) || !Array.isArray(body.search)) return unreachable("wikidata", "unexpected response shape");
+    if (body.search.length === 0) return notFound("wikidata");
+    const top: unknown = body.search[0];
+    if (!isObject(top) || typeof top.id !== "string" ||
+        (top.label !== undefined && typeof top.label !== "string") ||
+        (top.description !== undefined && typeof top.description !== "string") ||
+        (top.concepturi !== undefined && !webUrl(top.concepturi))) {
+      return unreachable("wikidata", "unexpected response shape");
     }
     const label = top.label ?? input.name;
     if (!namesEntity(label, input)) {
@@ -239,14 +254,10 @@ async function checkGitHub(
       return unreachable("github", "rate-limited (try Refresh later)");
     }
     if (!res.ok) return unreachable("github", `HTTP ${res.status}`);
-    const body = (await res.json()) as {
-      login?: string;
-      name?: string;
-      type?: string;
-      html_url?: string;
-      public_repos?: number;
-    };
-    if (typeof body.login !== "string") {
+    const body = await readJson(res);
+    if (!isObject(body) || typeof body.login !== "string" ||
+        (body.name != null && typeof body.name !== "string") ||
+        (body.html_url != null && !webUrl(body.html_url))) {
       return unreachable("github", "unexpected response shape");
     }
     const display = body.name ?? body.login;
@@ -284,13 +295,13 @@ async function checkRdap(
     const res = await timedFetch(fetcher, url);
     if (res.status === 404) return notFound("rdap");
     if (!res.ok) return unreachable("rdap", `HTTP ${res.status}`);
-    const body = (await res.json()) as {
-      events?: Array<{ eventAction?: string; eventDate?: string }>;
-    };
-    const reg = (body.events ?? []).find(
-      (e) => e.eventAction === "registration",
-    );
-    if (!reg || typeof reg.eventDate !== "string") {
+    const body = await readJson(res);
+    if (!isObject(body) || (body.events !== undefined &&
+        (!Array.isArray(body.events) || !body.events.every(isObject)))) {
+      return unreachable("rdap", "unexpected response shape");
+    }
+    const reg: unknown = body.events?.find((event) => event.eventAction === "registration");
+    if (!isObject(reg) || typeof reg.eventDate !== "string") {
       return found("rdap", {
         label: host,
         extra: "registered (date not disclosed by registry)",
@@ -331,7 +342,7 @@ async function checkCommonCrawl(
       "https://index.commoncrawl.org/collinfo.json",
     );
     if (!res.ok) return unreachable("common_crawl", `HTTP ${res.status}`);
-    const newest = newestCrawlId((await res.json()) as unknown);
+    const newest = newestCrawlId(await readJson(res));
     if (newest === null) {
       return unreachable(
         "common_crawl",
@@ -357,16 +368,17 @@ async function checkCommonCrawl(
     // there's at most one line, possibly with a trailing newline.
     const text = (await res.text()).trim();
     if (text.length === 0) return notFound("common_crawl");
-    let firstLine = text.split("\n")[0];
+    const firstLine = text.split("\n")[0];
     if (firstLine === undefined || firstLine.length === 0) {
       return notFound("common_crawl");
     }
-    let entry: { timestamp?: string; url?: string };
+    let entry: unknown;
     try {
-      entry = JSON.parse(firstLine) as { timestamp?: string; url?: string };
+      entry = parseJson(firstLine);
     } catch {
       return unreachable("common_crawl", "non-JSON response from CDX");
     }
+    if (!isObject(entry)) return unreachable("common_crawl", "unexpected CDX record");
     return found("common_crawl", {
       label: host,
       extra:
