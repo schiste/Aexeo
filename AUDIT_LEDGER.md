@@ -718,3 +718,7 @@ Ten interleaved writes no longer let a delayed commit win. Saves own an active r
 ### Phase C · Review UI ownership
 
 Abort older audit, review and history reads. Write acknowledgements cannot replace newer edits. Ten calls per mutation against a mocked transport issue one client POST. Reviewed selection ownership, stale errors and retry behavior. All 95 targeted revision checks, 13 UI and helper tests, typechecks, lint, published declarations and budgets passed.
+
+### Phase C · Concurrent validation
+
+Three failures reproduced for superseded manifest and document snapshots. Save marks prior findings unavailable. A validator must own the latest attempt and see identical inputs before write. Ten delayed requests cannot replace newer output. Reviewed error transport and queue scope. 26 tests, typechecks and lint passed.

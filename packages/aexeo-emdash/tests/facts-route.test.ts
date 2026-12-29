@@ -218,3 +218,51 @@ describe("manifest evaluation failures", () => {
     });
   });
 });
+
+describe("manifest cache commit ordering", () => {
+  function pauseValidation() {
+    let entered = () => {};
+    let release = () => {};
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    bridge.validateFactsManifest.mockImplementationOnce(async () => {
+      entered();
+      await waiting;
+      return JSON.stringify(VALID);
+    });
+    return { started, release };
+  }
+
+  it("keeps the newest mismatch while ten saves overlap a slow validator", async () => {
+    const { saveManifest, readManifestStateFindings } = await import("../src/manifest-state.js");
+    const { ctx, store } = ctxWith(DOCUMENT);
+    const paused = pauseValidation();
+    const first = saveManifest(ctx.kv, { organization: { name: "Original" } });
+    await paused.started;
+    bridge.validateFactsManifest.mockResolvedValue(JSON.stringify({
+      ...VALID, assessment: { mismatches: [{ field: "brand", severity: "error" }] },
+    }));
+    try {
+      await Promise.all(Array.from({ length: 10 }, (_, index) =>
+        saveManifest(ctx.kv, { organization: { name: `Updated ${index}` } })));
+    } finally {
+      paused.release();
+    }
+    await first;
+    expect(store.get(FACTS_KEY)).toEqual({ organization: { name: "Updated 9" } });
+    expect(await readManifestStateFindings(ctx.kv)).toMatchObject([{ rule_id: "FACTS003" }]);
+  });
+
+  it.each(["manifest", "documents"])("discards a refresh if another client changed the %s", async (input) => {
+    const { persistManifestStateFindings } = await import("../src/manifest-state.js");
+    const { ctx, store } = ctxWith({ ...DOCUMENT, [FACTS_KEY]: { organization: { name: "Original" } } });
+    const paused = pauseValidation();
+    const refreshing = persistManifestStateFindings(ctx.kv);
+    await paused.started;
+    if (input === "manifest") store.set(FACTS_KEY, { organization: { name: "Updated" } });
+    else store.delete("document:/a");
+    paused.release();
+    expect(await refreshing).toMatch(/changed/i);
+    expect(store.has("meta:facts-findings")).toBe(false);
+  });
+});
