@@ -75,6 +75,10 @@ export async function setReviewDisposition(kv: KvNamespace, input: ReviewRequest
   if (!explanation || explanation.length > 2000 || !isKey(request) || !isDecision(request.decision)) {
     return { status: "not_recorded", reason: "invalid_review" } as const;
   }
+  // The host may reuse its user object while the audit read is pending.
+  const actorId = user?.id;
+  const actor: ReviewActor = typeof actorId === "string" && actorId.trim()
+    ? { kind: "authenticated_account", id: actorId } : { kind: "unattributed" };
   let audit: AuditBinding | undefined;
   try {
     audit = await findingBinding(kv, request);
@@ -82,9 +86,6 @@ export async function setReviewDisposition(kv: KvNamespace, input: ReviewRequest
     return { status: "not_recorded", reason: "audit_read_failed" } as const;
   }
   if (!audit) return { status: "not_recorded", reason: "finding_unavailable" } as const;
-  // Only the host context can provide this identity; request data is never trusted.
-  const actor: ReviewActor = typeof user?.id === "string" && user.id.trim()
-    ? { kind: "authenticated_account", id: user.id } : { kind: "unattributed" };
   const record: StoredReview & { actor: ReviewActor } = {
     audit_id: request.audit_id, gate_id: request.gate_id, finding_index: request.finding_index,
     decision: request.decision, explanation, actor, ...audit,

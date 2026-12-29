@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../src/wasm-init.js", () => ({}));
+import type { KvNamespace } from "../src/plugin.js";
 import { getReviewDisposition, getReviewHistory, setReviewDisposition } from "../src/review-dispositions.js";
 
 function store() {
@@ -11,6 +12,27 @@ function store() {
 }
 const request = { audit_id: "a", gate_id: "style", finding_index: 0, decision: "retain_with_explanation" as const, explanation: "  The causal clause is intentional.  " };
 describe("revision-bound editorial review", () => {
+  it("keeps the host actor for each of ten concurrent submissions", async () => {
+    const kv = { ...store(), delete: async () => false } as KvNamespace;
+    const user = { id: "" };
+    const submissions = Array.from({ length: 10 }, (_, index) => {
+      user.id = `editor-${index}`;
+      return setReviewDisposition(kv, { ...request, explanation: `note-${index}` }, user);
+    });
+    user.id = "next-request";
+    const results = await Promise.all(submissions);
+    const history = await getReviewHistory(kv, request);
+    const current = await getReviewDisposition(kv, request);
+    if (history.status !== "available" || current.status !== "recorded") throw new Error("Missing review records");
+    expect(new Set(history.events.map(event => event.event_id)).size).toBe(10);
+    for (const [index, result] of results.entries()) {
+      const expected = { explanation: `note-${index}`, actor: { kind: "authenticated_account", id: `editor-${index}` } };
+      expect(result).toMatchObject({ status: "recorded", review: expected });
+      expect(history.events).toContainEqual(expect.objectContaining(expected));
+    }
+    expect(history.events).toContainEqual(expect.objectContaining(current.review));
+  });
+
   it("keeps the validated finding identity while awaiting the audit", async () => {
     const kv = store();
     const input = { ...request };
