@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isObject } from "../src/json.js";
 
 // Uses the real definePlugin, so this also proves the host's normalization
 // keeps what it needs for buildRouteMeta. Only the WASM is out of the picture.
@@ -41,6 +42,18 @@ describe("configured plugin declaration", () => {
     expect(plugin.allowedHosts).toEqual(
       expect.arrayContaining(["rdap.org", "index.commoncrawl.org"]),
     );
+  });
+
+  it("rejects malformed or misrouted save events before reading private storage", async () => {
+    const hook = plugin.hooks["content:afterSave"];
+    if (!isObject(hook) || typeof hook.handler !== "function") throw new Error("save hook missing");
+    const list = vi.fn(async () => []);
+    const item = { type: "pages", id: "one", status: "draft", locale: "en", slug: null, data: {} };
+    for (const content of [{ ...item, data: [] }, { ...item, type: "posts" }, { ...item, id: null }]) {
+      await expect(hook.handler({ collection: "pages", content, isNew: false }, { kv: { list } }))
+        .rejects.toThrow("invalid saved content");
+    }
+    expect(list).not.toHaveBeenCalled();
   });
 
   it("registers the delete hook", () => {
