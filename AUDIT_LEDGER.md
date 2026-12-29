@@ -583,3 +583,27 @@ Both initial regression tests failed on the previous implementation. Canonical U
 ### Phase D · Lifecycle verification
 
 All 1,992 workspace tests, 520 plugin tests, 38 workerd tests, typechecks, both Clippy jobs, formatting, Knip, lifecycle and import gates, WASM smoke tests, bundle budgets, docs and quality checks passed. All five published TypeScript declarations are unchanged. The typed gate took 0.96 s. Confirmed no new schema or key, and checked revision ordering and stale callbacks. GitHub checks are still queued on recent batches.
+
+## #7 · Error handling
+
+### Phase A · Discovery at 2485a20
+
+| Location | Defect and risk | Proposed change |
+| --- | --- | --- |
+| crates/aexeo-core/src/reporting.rs:1137–1189 and runtime.rs:2310 | Corrupt trend history reads as empty, prune errors disappear and a completed crawl can leave a stale checkpoint. | Propagate corrupt or unreadable data before replacement, check deletion failures except missing files and protect unrelated artifacts. |
+| crates/aexeo-core/src/docs.rs:223,237 and site.rs:485–489,769–771,865–867 | Read failures become missing docs or absent site inputs. | Distinguish missing files from failed reads and keep existing decoding. Review llm_rules.rs:11 and sitemap_rules.rs:9,49 for optional inputs and existing report semantics. |
+| crates/aexeo-core/src/integrations/indexnow.rs:134–164,356–359 and integrations/snippet.rs:108 | Failed key-file, ledger and response-body reads look missing, mismatched or empty. | Return contextual failures, strip sensitive URLs and retain missing-key warnings and optional bodies after a confirmed POST. |
+| adapters/jev/review.py:64–65,115, batch.py:66 and clef.py:30–31,99–104 | Truncated HTTP and invalid status lines can bypass sanitized CLI output. | Catch HTTPException at each command boundary. Verify no partial output or provider text. |
+| E/src/telemetry.ts:3–9, host-log.ts:4–5, plugin.ts:285,375–388,424–437,608–623,677,707,978–1130,1319, sandbox-list-coverage.ts:26,37, sidecar.ts:108 and configured.ts:377–426 | Thrown or rejected logging calls escape error handling or disappear. Some prevent failure persistence. | One immediate rejection handler and a safe diagnostic with no error payload. Keep logging nonblocking. |
+| W/src/content-presets.ts:157–159,193–196 | A logger in finally can replace a valid result. | Use the same nonfatal observer boundary for the worker. |
+| E/src/manifest-state.ts:12–26,66–107, data-route.ts:142,226 | Failed bridge validation and malformed cached findings can appear clean. | Persist a safe unavailable finding and carry failure into refresh status. Preserve existing payload fields. |
+| E/src/findings-view.ts:225–236, facts-route.ts:93–114, presence-check.ts:114–124,444–450, plugin.ts:307–329 and admin/api.ts:39–42 | Raw host, provider, bridge and storage exceptions reach UI responses. | Use stage-specific safe messages and protected internal causes. Keep actionable client errors and distinguish settings writes from plaintext cleanup. |
+| E/src/admin.tsx:19–41, admin/EntityLegitimacy.tsx:40–44 and admin/Findings.tsx:166 | One failed render can remove the whole admin page. | Add retryable render boundaries around routes and independent panels with fixed safe diagnostics. |
+| E/src/admin/PillarView.tsx:33–35 and admin/Facts.tsx:43–52,123–135 | Partial refresh displays success and failed initial loads keep showing Loading. | Show partial status and retry, preserve edits and last good results. |
+
+Existing per-source settled results inspect failures. Keep explicit invalid-input decoding, superseded requests, optional observations, advisory telemetry, documented best-effort cleanup while returning a primary error, and failures already surfaced as typed unavailable outcomes. No database or optimistic store layer was found.
+
+
+### Phase B · Failure checks
+
+The new syntax scans reported 28 silent handlers in 0.28 s and 15 Rust and Jev sites in 0.13 s. This adds E/src/content-evaluator.ts:265, revision-audit.ts:238 and wasm-init.ts:64 to the manifest. Retain the controlled fallback with explicit diagnostics or causes. Synthetic probes failed for no-empty, preserve-caught-error, no-floating-promises and no-misused-promises. Existing typed and ordinary lint, Knip and Ruff passed. Reviewed test fixtures and exclusions for failed atomic replacement cleanup.

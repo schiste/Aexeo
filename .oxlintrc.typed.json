@@ -7,6 +7,10 @@
   },
   "rules": {
     "typescript/no-unnecessary-condition": "error",
-    "typescript/switch-exhaustiveness-check": "error"
+    "typescript/switch-exhaustiveness-check": "error",
+    "no-empty": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "preserve-caught-error": "error"
   }
 }
