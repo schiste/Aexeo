@@ -177,10 +177,10 @@ def run_ollama(request, model, port, *, timeout=TIMEOUT_SECONDS, connection_fact
     conn = connection_factory("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("POST", "/api/generate", body=payload, headers={"Content-Type": "application/json"})
-        response = conn.getresponse()
-        data = response.read(MAX_RESPONSE_BYTES + 1)
-        if response.status != 200:
-            raise ModelUnavailable("model request failed")
+        with conn.getresponse() as response:
+            data = response.read(MAX_RESPONSE_BYTES + 1)
+            if response.status != 200:
+                raise ModelUnavailable("model request failed")
         if len(data) > MAX_RESPONSE_BYTES:
             raise ValueError("model response too large")
         envelope = review.strict_json(data)

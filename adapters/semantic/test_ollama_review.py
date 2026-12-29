@@ -11,14 +11,13 @@ import ollama_review as local
 import review
 
 
-class MockResponse:
+class MockResponse(io.BytesIO):
     status = 200
 
-    def __init__(self, body):
-        self.body = body
-
     def read(self, limit):
-        return self.body[:limit]
+        if self.fail_read:
+            raise OSError("read failure")
+        return super().read(limit)
 
 
 class MockConnection:
@@ -26,12 +25,15 @@ class MockConnection:
         self.host, self.port, self.timeout, self.body = host, port, timeout, body
         self.requested = None
         self.closed = False
+        self.fail_read = False
 
     def request(self, method, path, body, headers):
         self.requested = (method, path, json.loads(body), headers)
 
     def getresponse(self):
-        return MockResponse(self.body)
+        self.response = MockResponse(self.body)
+        self.response.fail_read = self.fail_read
+        return self.response
 
     def close(self):
         self.closed = True
@@ -228,6 +230,16 @@ class LocalSemanticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evidence()
 
+    def test_partial_or_failed_body_closes_before_return(self):
+        for fail_read, error in ((False, ValueError), (True, OSError)):
+            with self.subTest(fail_read=fail_read), patch.object(local, "MAX_RESPONSE_BYTES", 3):
+                conn = MockConnection("", 0, 0, b"unfinished")
+                conn.fail_read = fail_read
+                with self.assertRaises(error):
+                    local.run_ollama({}, "qwen2.5:7b", 11434, connection_factory=lambda *a, **kw: conn)
+                self.assertTrue(conn.closed)
+                self.assertTrue(conn.response.closed)
+
     def test_local_http_schema_and_fail_closed_envelope(self):
         response = {"model": "qwen2.5:7b", "done": True, "done_reason": "stop", "response": json.dumps(self.response)}
         conn = MockConnection("", 0, 0, json.dumps(response).encode())
@@ -241,6 +253,7 @@ class LocalSemanticTests(unittest.TestCase):
         self.assertEqual(conn.requested[2]["options"]["temperature"], 0)
         self.assertEqual(conn.requested[2]["options"]["seed"], 0)
         self.assertTrue(conn.closed)
+        self.assertTrue(conn.response.closed)
         response["done_reason"] = "length"
         conn.body = json.dumps(response).encode()
         with self.assertRaises(ValueError):
