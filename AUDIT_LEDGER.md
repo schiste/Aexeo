@@ -817,3 +817,7 @@ Factored link extraction for LLM discovery and checks. Quoted link titles no lon
 ### Phase C · Snippet controls
 
 Consolidated page-level snippet controls for reports and HTML rules. Reviewed general noindex decisions, negative snippet limits and three severity levels. Eleven focused tests passed.
+
+### Phase C · Submission preflight
+
+IndexNow plans validate normalized groups. Direct, ledger, retry and publish paths validate exact outbound batches with the same scheme, ownership and count policy. Corrupt retries now fail before the first send. Reviewed lock order, multiplicity, input errors, missing-file warnings and transport retry handling. 23 focused tests including loopback and ten concurrent callers passed.

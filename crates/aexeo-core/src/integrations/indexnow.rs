@@ -3,7 +3,7 @@
 
 mod attempt;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use attempt::{AttemptOutcome, next_attempt_number, pending_retries};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -102,11 +102,11 @@ pub(super) fn indexnow_ledger_path(root: &Path) -> PathBuf {
 }
 
 fn indexnow_host(site_url: &str) -> Result<String> {
-    let parsed = Url::parse(site_url)?;
+    let parsed = Url::parse(site_url).user_context("invalid IndexNow site URL")?;
     parsed
         .host_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow::anyhow!("site URL is missing a host"))
+        .user_context("site URL is missing a host")
 }
 
 fn validate_indexnow_key_format(key: &str) -> Vec<String> {
@@ -131,15 +131,19 @@ pub fn validate_indexnow(
     let host = indexnow_host(site_url)?;
     let key_location = format!("{}/{}.txt", site_url.trim_end_matches('/'), key);
     let key_file_path = root.map(|value| value.join(format!("{key}.txt")));
-    let (validation_mode, key_file_present, key_file_matches, remote_status_code, file_warning) =
-        if let Some(path) = &key_file_path {
+    let mut errors = validate_indexnow_key_format(key);
+    let validation_mode = if root.is_some() { "local" } else { "remote" }.to_string();
+    let (key_file_present, key_file_matches, remote_status_code, file_warning) =
+        if !errors.is_empty() {
+            // Report malformed keys without using them as paths or URLs.
+            (false, false, None, None)
+        } else if let Some(path) = &key_file_path {
             // The filename itself contains the key and must stay out of diagnostics.
             match missing_as_none(fs::read_to_string(path))
                 .user_context("cannot read the local IndexNow key file")?
             {
-                Some(content) => ("local".to_string(), true, content.trim() == key, None, None),
+                Some(content) => (true, content.trim() == key, None, None),
                 None => (
-                    "local".to_string(),
                     false,
                     false,
                     None,
@@ -153,7 +157,6 @@ pub fn validate_indexnow(
                     let status_code = response.status().as_u16();
                     if !response.status().is_success() {
                         (
-                            "remote".to_string(),
                             false,
                             false,
                             Some(status_code),
@@ -168,17 +171,10 @@ pub fn validate_indexnow(
                             .text()
                             .map_err(reqwest::Error::without_url)
                             .context("cannot read the remote IndexNow key file")?;
-                        (
-                            "remote".to_string(),
-                            true,
-                            content.trim() == key,
-                            Some(status_code),
-                            None,
-                        )
+                        (true, content.trim() == key, Some(status_code), None)
                     }
                 }
                 Err(error) => (
-                    "remote".to_string(),
                     false,
                     false,
                     None,
@@ -190,7 +186,6 @@ pub fn validate_indexnow(
                 ),
             }
         };
-    let mut errors = validate_indexnow_key_format(key);
     let mut warnings = Vec::new();
     if let Some(warning) = file_warning {
         warnings.push(warning);
@@ -221,51 +216,79 @@ pub fn submit_indexnow(
     key: &str,
     urls: &[String],
 ) -> Result<IndexNowSubmission> {
-    if urls.is_empty() {
-        bail!("at least one URL is required for IndexNow submission");
+    SubmissionBatch::new(site_url, key, urls)?.send(endpoint)
+}
+
+/// Check the exact outbound sequence. Only a dry run deduplicates URLs.
+/// All senders use this constructor before probing the key or writing files.
+pub(super) struct SubmissionBatch<'a> {
+    site_url: &'a str,
+    key: &'a str,
+    urls: &'a [String],
+}
+
+impl<'a> SubmissionBatch<'a> {
+    pub(super) fn new(site_url: &'a str, key: &'a str, urls: &'a [String]) -> Result<Self> {
+        let errors = batch_errors(&indexnow_host(site_url)?, urls);
+        if !errors.is_empty() {
+            crate::user_bail!("IndexNow validation failed: {}", errors.join("; "));
+        }
+        Ok(Self {
+            site_url,
+            key,
+            urls,
+        })
     }
-    let validation = validate_indexnow(site_url, key, None)?;
-    if !validation.errors.is_empty() {
-        bail!(
-            "IndexNow validation failed: {}",
-            validation.errors.join("; ")
-        );
+
+    pub(super) fn validate_key(&self, root: Option<&Path>) -> Result<IndexNowValidation> {
+        let validation = validate_indexnow(self.site_url, self.key, root)?;
+        if !validation.errors.is_empty() {
+            crate::user_bail!(
+                "IndexNow validation failed: {}",
+                validation.errors.join("; ")
+            );
+        }
+        Ok(validation)
     }
-    let client = Client::builder().timeout(SUBMISSION_TIMEOUT).build()?;
-    let payload = json!({
-        "host": validation.host,
-        "key": key,
-        "keyLocation": validation.key_location,
-        "urlList": urls,
-    });
-    let response = client
-        .post(endpoint)
-        .header("content-type", "application/json")
-        .body(payload.to_string())
-        .send()
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| {
-            format!(
-                "failed to submit IndexNow payload to {}",
-                redact_url(endpoint)
-            )
-        })?;
-    let status_code = response.status().as_u16();
-    // Only the status determines retry eligibility. The diagnostic body is
-    // optional; losing it must never replay a submission the server accepted.
-    let response_body = response
-        .text()
-        .ok()
-        .filter(|text: &String| !text.trim().is_empty());
-    Ok(IndexNowSubmission {
-        endpoint: endpoint.to_string(),
-        host: validation.host,
-        submitted_urls: urls.len(),
-        key_location: validation.key_location,
-        status_code,
-        success: AttemptOutcome::from_status(Some(status_code)) == AttemptOutcome::Succeeded,
-        response_body,
-    })
+
+    fn send(&self, endpoint: &str) -> Result<IndexNowSubmission> {
+        let validation = self.validate_key(None)?;
+        let client = Client::builder().timeout(SUBMISSION_TIMEOUT).build()?;
+        let payload = json!({
+            "host": validation.host,
+            "key": self.key,
+            "keyLocation": validation.key_location,
+            "urlList": self.urls,
+        });
+        let response = client
+            .post(endpoint)
+            .header("content-type", "application/json")
+            .body(payload.to_string())
+            .send()
+            .map_err(reqwest::Error::without_url)
+            .with_context(|| {
+                format!(
+                    "failed to submit IndexNow payload to {}",
+                    redact_url(endpoint)
+                )
+            })?;
+        let status_code = response.status().as_u16();
+        // Only the status determines retry eligibility. The diagnostic body is
+        // optional; losing it must never replay a submission the server accepted.
+        let response_body = response
+            .text()
+            .ok()
+            .filter(|text: &String| !text.trim().is_empty());
+        Ok(IndexNowSubmission {
+            endpoint: endpoint.to_string(),
+            host: validation.host,
+            submitted_urls: self.urls.len(),
+            key_location: validation.key_location,
+            status_code,
+            success: AttemptOutcome::from_status(Some(status_code)) == AttemptOutcome::Succeeded,
+            response_body,
+        })
+    }
 }
 
 fn normalize_indexnow_urls(urls: &[String]) -> Vec<String> {
@@ -279,8 +302,17 @@ fn normalize_indexnow_urls(urls: &[String]) -> Vec<String> {
     normalized.into_iter().collect()
 }
 
-fn validate_indexnow_url_ownership(host: &str, urls: &[String]) -> Vec<String> {
+fn batch_errors(host: &str, urls: &[String]) -> Vec<String> {
     let mut errors = Vec::new();
+    if urls.is_empty() {
+        errors.push("at least one URL is required for IndexNow submission".to_string());
+    }
+    if urls.len() > 10_000 {
+        errors.push(format!(
+            "IndexNow payload contains {} URLs; split submissions into batches of at most 10,000 URLs",
+            urls.len()
+        ));
+    }
     for url in urls {
         let parsed = match Url::parse(url) {
             Ok(parsed) => parsed,
@@ -320,19 +352,7 @@ pub fn plan_indexnow_submission(
             redact_url(site_url)
         ));
     }
-    if normalized_urls.is_empty() {
-        errors.push("at least one URL is required for IndexNow submission".to_string());
-    }
-    if normalized_urls.len() > 10_000 {
-        errors.push(format!(
-            "IndexNow payload contains {} URLs; split submissions into batches of at most 10,000 URLs",
-            normalized_urls.len()
-        ));
-    }
-    errors.extend(validate_indexnow_url_ownership(
-        &validation.host,
-        &normalized_urls,
-    ));
+    errors.extend(batch_errors(&validation.host, &normalized_urls));
     if validation.validation_mode == "remote" {
         warnings.push(
             "remote validation checks the live key file; use --path for local pre-publish validation"
@@ -395,35 +415,26 @@ fn lock_ledger(path: &Path) -> Result<LockedLedger<'_>> {
 impl LockedLedger<'_> {
     fn submit(
         &mut self,
-        root: &Path,
         endpoint: &str,
-        site_url: &str,
-        key: &str,
-        urls: &[String],
+        batch: &SubmissionBatch<'_>,
+        validation: IndexNowValidation,
     ) -> Result<IndexNowLedgerEntry> {
-        let validation = validate_indexnow(site_url, key, Some(root))?;
-        if !validation.errors.is_empty() {
-            bail!(
-                "IndexNow validation failed: {}",
-                validation.errors.join("; ")
-            );
-        }
-        let attempt = next_attempt_number(&self.ledger, endpoint, site_url, urls)?;
-        let (status_code, response_body, error) =
-            match submit_indexnow(endpoint, site_url, key, urls) {
-                Ok(submission) => (Some(submission.status_code), submission.response_body, None),
-                Err(error) => (None, None, Some(error.to_string())),
-            };
+        let attempt = next_attempt_number(&self.ledger, endpoint, batch.site_url, batch.urls)?;
+        let (status_code, response_body, error) = match batch.send(endpoint) {
+            Ok(submission) => (Some(submission.status_code), submission.response_body, None),
+            Err(error) if crate::error::is_user_error(&error) => return Err(error),
+            Err(error) => (None, None, Some(error.to_string())),
+        };
         let (success, retryable) = AttemptOutcome::from_status(status_code).flags();
         let entry = IndexNowLedgerEntry {
             submitted_at: now_epoch_seconds(),
             attempt,
             endpoint: endpoint.to_string(),
-            site_url: site_url.to_string(),
+            site_url: validation.site_url,
             host: validation.host,
             key_location: validation.key_location,
-            urls: urls.to_vec(),
-            submitted_urls: urls.len(),
+            urls: batch.urls.to_vec(),
+            submitted_urls: batch.urls.len(),
             status_code,
             success,
             retryable,
@@ -443,8 +454,10 @@ pub fn submit_indexnow_with_ledger(
     key: &str,
     urls: &[String],
 ) -> Result<IndexNowLedgerEntry> {
+    let batch = SubmissionBatch::new(site_url, key, urls)?;
+    let validation = batch.validate_key(Some(root))?;
     let path = indexnow_ledger_path(root);
-    lock_ledger(&path)?.submit(root, endpoint, site_url, key, urls)
+    lock_ledger(&path)?.submit(endpoint, &batch, validation)
 }
 
 type AttemptId<'a> = (&'a str, &'a str, &'a [String], usize);
@@ -498,8 +511,17 @@ fn lock_and_retry(
         .take(limit)
         .cloned()
         .collect::<Vec<_>>();
-    for entry in pending {
-        retried.push(locked.submit(root, &entry.endpoint, &entry.site_url, key, &entry.urls)?);
+    // Reject malformed historical input before sending any selected batch.
+    let requests = pending
+        .iter()
+        .map(|entry| {
+            let batch = SubmissionBatch::new(&entry.site_url, key, &entry.urls)?;
+            let validation = batch.validate_key(Some(root))?;
+            Ok((&entry.endpoint, batch, validation))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (endpoint, batch, validation) in requests {
+        retried.push(locked.submit(endpoint, &batch, validation)?);
     }
 
     Ok(retried)
@@ -530,14 +552,20 @@ mod tests {
         assert_eq!(validation.site_url, target);
         assert!(!validation.warnings.is_empty());
         assert!(!validation.warnings.join(" ").contains("private-marker"));
-        let error = submit_indexnow(target, target, "examplekey", &[target.into()]).unwrap_err();
+        let error = submit_indexnow(
+            target,
+            target,
+            "examplekey",
+            &["https://example.invalid/path?query=private-marker".into()],
+        )
+        .unwrap_err();
         assert!(error.downcast_ref::<reqwest::Error>().is_some());
         assert!(!format!("{error:#}").contains("private-marker"));
     }
 
     #[test]
     fn indexnow_redacts_invalid_and_unowned_urls() {
-        let errors = validate_indexnow_url_ownership(
+        let errors = batch_errors(
             "example.invalid",
             &[
                 "unparseable-private-marker".into(),
@@ -574,6 +602,92 @@ mod tests {
         let error = validate_indexnow(target, key, Some(root.path())).unwrap_err();
         assert!(error.is::<std::io::Error>());
         assert!(!format!("{error:#}").contains(key));
+    }
+
+    #[test]
+    fn indexnow_invalid_keys_never_probe_the_file_system() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("bad key.txt")).unwrap();
+        let validation =
+            validate_indexnow("https://example.com", "bad key", Some(root.path())).unwrap();
+        assert!(!validation.errors.is_empty());
+        assert!(!validation.key_file_present);
+        assert!(validation.remote_status_code.is_none());
+    }
+
+    #[test]
+    fn indexnow_invalid_payloads_are_user_errors_without_ledger_effects() {
+        let root = tempfile::tempdir().unwrap();
+        let site = "http://127.0.0.1:0";
+        let endpoint = "ftp://example.invalid";
+        let url = format!("{site}/article");
+        let oversized = vec![url.clone(); 10_001];
+        // Planning advertises a deduplicated batch. A real request keeps
+        // duplicates, so its physical length is what must satisfy the limit.
+        write(&root.path().join("key.txt"), "key");
+        let plan =
+            plan_indexnow_submission(endpoint, site, "key", Some(root.path()), &oversized).unwrap();
+        assert!(plan.can_submit);
+        assert_eq!(plan.urls, [url]);
+        for urls in [
+            Vec::new(),
+            vec![" ".into()],
+            vec!["ftp://127.0.0.1/file".into()],
+            vec!["https://other.invalid/private?token=private-marker".into()],
+            oversized,
+        ] {
+            for error in [
+                submit_indexnow(endpoint, site, "key", &urls).unwrap_err(),
+                submit_indexnow_with_ledger(root.path(), endpoint, site, "key", &urls).unwrap_err(),
+            ] {
+                assert!(crate::error::is_user_error(&error));
+                assert!(!format!("{error:#}").contains("private-marker"));
+            }
+            assert!(!reports_dir(root.path()).exists());
+        }
+    }
+
+    #[test]
+    fn indexnow_key_mismatch_is_input_but_missing_key_preserves_transport_outcomes() {
+        let root = tempfile::tempdir().unwrap();
+        let key_path = root.path().join("key.txt");
+        let target = "ftp://example.invalid";
+        let urls = vec![
+            "https://example.invalid/b".into(),
+            "https://example.invalid/a".into(),
+            "https://example.invalid/b".into(),
+        ];
+        let submit = || submit_indexnow_with_ledger(root.path(), target, target, "key", &urls);
+        write(&key_path, "different");
+        assert!(crate::error::is_user_error(&submit().unwrap_err()));
+        assert!(!reports_dir(root.path()).exists());
+
+        // Unsupported endpoint scheme makes the transport fail deterministically.
+        fs::remove_file(key_path).unwrap();
+        let failed = submit().unwrap();
+        assert_eq!(failed.status_code, None);
+        assert!(failed.retryable);
+        assert!(!failed.success);
+        assert_eq!(failed.urls, urls);
+        assert_eq!(load_indexnow_ledger(root.path()).unwrap().entries, [failed]);
+    }
+
+    #[test]
+    fn indexnow_invalid_pending_batch_aborts_before_any_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let ledger = IndexNowLedger {
+            entries: vec![
+                recorded_attempt(&["http://127.0.0.1:0/ok"], 1, 429),
+                recorded_attempt(&["https://other.invalid/bad"], 1, 429),
+            ],
+        };
+        write(
+            &indexnow_ledger_path(root.path()),
+            &serde_json::to_string_pretty(&ledger).unwrap(),
+        );
+        let error = retry_indexnow_submissions(root.path(), "key", 2).unwrap_err();
+        assert!(crate::error::is_user_error(&error));
+        assert_eq!(load_indexnow_ledger(root.path()).unwrap(), ledger);
     }
 
     #[test]
