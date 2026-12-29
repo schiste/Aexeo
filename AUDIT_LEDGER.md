@@ -667,3 +667,30 @@ The worker now reports optional telemetry through the private observer interface
 ### Phase D · Verification and review
 
 The CI error gate is active, down from 28 TypeScript and 15 Rust and Jev reports to zero in 0.71 s in a clean tree. All 2,004 Rust, 539 plugin, 38 workerd and 45 Jev tests passed locally, including the real CLI fixture. Both Clippy runs, fmt, three typechecks, WASM integration scripts, five budgets and five declaration comparisons passed. Gitleaks, Knip, typed and ordinary lint, layers, module cycles, lifecycle, docs, quality and 24 release checks passed. Reviewed scoped diffs for public contracts, error masking and lost writes. No routes, stored keys or published declarations changed. GitHub checks proceed separately. A queued job on #1241 failed to fetch its retired PR merge ref, before testing.
+
+## Wave 3 · Audit #8 · Concurrent mutations
+
+### Phase A · Discovery and target design at a702ca3
+
+| Location | Defect and risk | Proposed change |
+| --- | --- | --- |
+| crates/aexeo-core/src/integrations/indexnow.rs:371–432 | Competing senders load the same attempts, issue duplicate retries and replace each other's records. | Lock a stable sibling of the ledger. Recompute pending retries under exclusive access, allocate attempts and atomically replace data. Ten explicit submissions remain ten separate requests. |
+| reporting.rs:1137–1207,1253–1299 and integrations/bing_ai.rs:379–400 | Read, append and overwrite can lose history. Live files can be truncated and pruning can interleave with publication. | Serialize per command or trend file with a sibling lock and nonrecursive helpers. Atomically replace complete files and retain private modes. |
+| runtime.rs:1749–1801,1872–1901,2187–2195,2313–2320 | Two crawls can overwrite or delete the same checkpoint. | Acquire a nonblocking lease for the output checkpoint over the crawl. Keep read-only resume and unrelated paths independent. |
+| integrations/publish_hook.rs:92–104, search_console.rs:25–32 | Reopening shared latest can export another invocation's rows. | Project from the in-memory artifact through a shared helper. Keep the public file API and replace complete CSVs atomically. |
+| fix.rs:43–87,123–136,650–666 | A staged rewrite can replace a new user edit or a file created after planning. | Compare original bytes and safety before replacement and publish new files without overwriting existing ones. Leave dry runs read-only. |
+| adapters/jev/clef.py:38–63,88–94 | Independent runs can both pay for a case and regress checkpoint progress. | Hold a nonblocking advisory lock on a stable sibling across resume, review and publication. Release on failure. |
+| E/src/plugin.ts:448–465,644–750,802–817,1034–1104,1114–1202,1254–1353 | Snapshot checks and writes yield separately. A slow save can overwrite a newer revision or resurrect a delete. Two refreshes can commit stale results. | Serialize read/check/write on a shared KV namespace. Keep CMS and evaluator I/O outside mutation locks. Fence late completions and retain whole-record and collision checks. |
+| E/src/plugin.ts:222–243,297–323 and sandbox-entry.ts:354–378 | Rotation can pair one URL with another token, including when a write fails. | Serialize reading, blank-token resolution and rotation. Disable the previous URL across a host change and fail closed for ambiguous writes. Never put the secret in KV. |
+| E/src/manifest-state.ts:35–42,59–88, presence-route.ts:92–136 | A delayed bridge or provider can publish for a superseded manifest or entity. | Recheck inputs during the commit and reject stale outcomes. Defer persisted cache identity to #15. |
+| E/src/review-dispositions.ts:71–112 and configured.ts:406 | Caller-owned actor can change while KV is pending. | Capture the actor before yielding. Preserve documented unique submission events, last-write-wins projection and unconfirmed failures. |
+| E/src/admin/Facts.tsx:59–127,163–192 and manifest-api.ts:6–20 | Same-tick validate or save can dispatch twice. Stale reads can complete after retry. | Immediate per-mount command ownership through reload and cancellation on supersession. |
+| E/src/admin/RevisionReviews.tsx:46–104, review-api.ts:16–42 and api.ts:9–22 | Late reads can replace an edit or a newer selection. Duplicate clicks create distinct audits and review events. | Abort replaceable reads, verify ownership before success and error delivery, lock writes before the first await and release in finally. |
+
+The file interface uses persistent sibling lock files on supported hosts so replacements keep the same lock identity. Acquire before reading shared state, hold through commit and release on every exit. Respect Rust 1.88. For TypeScript, use a private FIFO critical section keyed weakly by the actual KV object. A rejected operation propagates to its caller without poisoning the queue. Reads or results that outlive their ownership cannot commit. Test ten simultaneous calls, reverse completion, failure release, and independent keys.
+
+The host KV has no compare-and-set or distributed transaction. Distinct proxy objects, workers and crashes require host support for stronger guarantees. IndexNow has no remote idempotency key for an accepted request interrupted before durable recording. Keep these limits explicit. Exclude independent toggles, append-only audit IDs, pure worker evaluations, explicit resubmissions and existing guarded resource effects. No SQL, payment handlers or replicated cron scheduler were found.
+
+### Phase B · Concurrency gate
+
+The TypeScript AST gate caught 25 real unguarded sites in 0.54 s. File checks found nine in 0.04 s. Synthetic probes exercise ORM read/update and async effect races, transaction exclusions and lock ownership. No ORM is present. Reviewed the gate against production sources, Knip, lint, Ruff and the prior error gate.
