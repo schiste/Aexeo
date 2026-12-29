@@ -1,10 +1,9 @@
 import * as React from "react";
 import { useRef, useState } from "react";
-import { readData } from "./api.js";
 import {
-  isAuditResponse, isReviewDecision, isReviewResponse, isHistoryResponse,
-  type Audit, type AuditResponse, type HistoryEvent,
-} from "./payloads.js";
+  loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
+} from "./review-api.js";
+import { isReviewDecision, type Audit, type AuditResponse, type HistoryEvent } from "./payloads.js";
 import type { ReviewDecision } from "../review-dispositions.js";
 
 export function ReviewHistory({ events }: { events: HistoryEvent[] }): React.JSX.Element {
@@ -14,13 +13,6 @@ export function ReviewHistory({ events }: { events: HistoryEvent[] }): React.JSX
       <p>{event.explanation}</p>
     </li>)}</ol>}
   </div>;
-}
-
-async function call<T>(route: string, input: unknown, guard: (value: unknown) => value is T): Promise<T> {
-  const response = await fetch(`/_emdash/api/plugins/aexeo-emdash/${route}`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(input),
-  });
-  return readData(response, guard);
 }
 
 export function RevisionReviewInstructions(): React.JSX.Element {
@@ -51,15 +43,15 @@ export function RevisionReviews(): React.JSX.Element {
     if (result.status === "evaluated") { setAudit(result); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
-  const run = async () => { try { show(await call("audit-revision", { collection, id, revision }, isAuditResponse)); } catch (error) { setAudit(null); setMessage(String(error)); } };
-  const load = async () => { try { show(await call("get-revision-audit", { audit_id: auditId }, isAuditResponse)); } catch (error) { setAudit(null); setMessage(String(error)); } };
+  const run = async () => { try { show(await runRevisionAudit({ collection, id, revision })); } catch (error) { setAudit(null); setMessage(String(error)); } };
+  const load = async () => { try { show(await loadRevisionAudit(auditId)); } catch (error) { setAudit(null); setMessage(String(error)); } };
   const review = async (save: boolean) => {
     if (!audit || !choice) return;
-    const input = { audit_id: audit.audit_id, gate_id: choice.gate, finding_index: choice.index };
     const version = selectionVersion.current;
     try {
-      const result = await call(save ? "set-revision-review" : "get-revision-review",
-        save ? { ...input, decision, explanation } : input, isReviewResponse);
+      const result = save
+        ? await saveReview(audit.audit_id, choice, { decision, explanation })
+        : await loadReview(audit.audit_id, choice);
       if (version !== selectionVersion.current) return;
       if (save && result.status === "recorded") clearHistory();
       if (result.status === "recorded") { setDecision(result.review.decision); setExplanation(result.review.explanation); }
@@ -71,7 +63,7 @@ export function RevisionReviews(): React.JSX.Element {
     const version = ++historyVersion.current;
     setHistory(null); setHistoryMessage("Loading history…");
     try {
-      const result = await call("get-revision-review-history", { audit_id: audit.audit_id, gate_id: choice.gate, finding_index: choice.index }, isHistoryResponse);
+      const result = await loadReviewHistory(audit.audit_id, choice);
       if (version !== historyVersion.current) return;
       if (result.status === "available") { setHistory(result.events); setHistoryMessage(""); }
       else setHistoryMessage(`History unavailable: ${result.reason}`);
