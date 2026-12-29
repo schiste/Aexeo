@@ -19,9 +19,8 @@
 
 import { loadFindings, refreshFindings } from "./api.js";
 import * as React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useResource } from "./use-resource.js";
 import type {
-  FindingsPayload,
   RouteSummary,
 } from "../data-route.js";
 import {
@@ -31,10 +30,9 @@ import {
   type Layer,
 } from "../types.js";
 
-interface FetchState {
-  loading: boolean;
-  error: string | null;
-  payload: FindingsPayload | null;
+async function refreshPage(signal: AbortSignal) {
+  const { payload } = await refreshFindings(signal);
+  return { data: payload, notice: `Refreshed ${payload.totals.routes} routes` };
 }
 
 export function PillarView({
@@ -46,52 +44,11 @@ export function PillarView({
   // EntityLegitimacy pillar to surface the truth-manifest authoring UI.
   extraSlot?: React.ReactNode;
 }): React.JSX.Element {
-  const [state, setState] = useState<FetchState>({
-    loading: true,
-    error: null,
-    payload: null,
-  });
-  const [refreshing, setRefreshing] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    try {
-      const payload = await loadFindings();
-      setState({ loading: false, error: null, payload });
-    } catch (err) {
-      setState({
-        loading: false,
-        error: err instanceof Error ? err.message : String(err),
-        payload: null,
-      });
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    setToast(null);
-    try {
-      const data = await refreshFindings();
-      setState({ loading: false, error: null, payload: data.payload });
-      setToast(`Refreshed ${data.payload.totals.routes} routes`);
-    } catch (err) {
-      setToast(
-        `Refresh failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (state.loading && state.payload === null) {
+  const { state, retry, refresh } = useResource(loadFindings, refreshPage);
+  if (state.status === "loading") {
     return <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>;
   }
-  if (state.error !== null) {
+  if (state.status === "failed") {
     return (
       <div className="p-4">
         <h1 className="text-xl font-semibold">{layerHumanLabel(layer)}</h1>
@@ -100,7 +57,7 @@ export function PillarView({
         </p>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={retry}
           className="mt-3 rounded border border-kumo-line px-3 py-1.5 text-sm hover:bg-kumo-tint"
         >
           Retry
@@ -108,10 +65,9 @@ export function PillarView({
       </div>
     );
   }
-  const payload = state.payload;
-  if (payload === null) {
-    return <div className="p-4 text-sm text-kumo-subtle">No data.</div>;
-  }
+  const payload = state.data;
+  const refreshing = state.status === "refreshing";
+  const toast = state.status === "ready" ? state.notice : null;
 
   const breakdown = payload.layerBreakdown.find((b) => b.layer === layer);
   // Filter findings to those whose PRIMARY layer matches. Secondary
@@ -151,7 +107,7 @@ export function PillarView({
         </div>
         <button
           type="button"
-          onClick={() => void refresh()}
+          onClick={refresh}
           disabled={refreshing}
           className="rounded bg-kumo-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-kumo-brand/90 disabled:opacity-50"
         >
