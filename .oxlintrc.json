@@ -4,6 +4,7 @@
     {
       "files": ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx"],
       "rules": {
+        "react/set-state-in-effect": "error",
         "react/exhaustive-deps": "error",
         "typescript/no-explicit-any": "error",
         "typescript/no-non-null-assertion": "error",
