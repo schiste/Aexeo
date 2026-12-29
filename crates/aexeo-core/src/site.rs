@@ -2,9 +2,13 @@
 pub(crate) mod markup;
 #[path = "site/parser.rs"]
 mod parser;
-pub(crate) use parser::style_hides_content;
+#[path = "site/route.rs"]
+pub(crate) mod route;
 #[path = "site/sitemap.rs"]
 mod sitemap;
+
+pub(crate) use markup::style_hides_content;
+pub use route::{normalize_internal_href, route_from_urlish};
 
 use crate::error::UserContext;
 use aexeo_contracts::{AuditCrawlMeta, AuditPageSnapshot, AuditSiteSnapshot};
@@ -342,24 +346,6 @@ pub(crate) fn classify_page_kind_for_test(route: &str) -> String {
     format!("{:?}", classify_page_kind(route, route))
 }
 
-pub fn normalize_internal_href(href: &str) -> Option<String> {
-    if !href.starts_with('/') || href.starts_with("//") {
-        return None;
-    }
-    let cleaned = href
-        .split('#')
-        .next()
-        .unwrap_or(href)
-        .split('?')
-        .next()
-        .unwrap_or(href);
-    if cleaned == "/" {
-        return Some(String::new());
-    }
-    let trimmed = cleaned.trim_start_matches('/').trim_end_matches('/');
-    Some(trimmed.to_string())
-}
-
 pub(crate) fn decode_url_path(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -400,21 +386,6 @@ pub(crate) fn sitemap_image_urls(
 
 pub(crate) fn sitemap_image_urls_from_text(text: &str) -> Option<BTreeSet<String>> {
     sitemap::read_sitemap_image_urls_from_text(text)
-}
-
-pub fn route_from_urlish(value: &str) -> Option<String> {
-    if let Some(route) = normalize_internal_href(value) {
-        return Some(route);
-    }
-    let after_scheme = value
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(value);
-    let path = after_scheme
-        .find('/')
-        .map(|index| &after_scheme[index..])
-        .unwrap_or("/");
-    normalize_internal_href(path)
 }
 
 pub(crate) fn collapse_whitespace(text: &str) -> String {
