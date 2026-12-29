@@ -139,6 +139,72 @@ assert.equal(await navigationRedirectChain(response, current), null);
 }
 
 #[test]
+fn event_artifacts_preserve_bytes_and_propagate_write_failures() -> Result<()> {
+    let runner = MaterializedRunner::write(&[
+        PLAYWRIGHT_RUNNER_HELPERS,
+        r#"
+import assert from 'node:assert/strict';
+const dir = path.join(process.argv[2], 'artifacts');
+const url = 'https://example.com/';
+const spec = { artifactDir: dir, captureConsole: true, captureNetwork: true };
+const messages = [{ type: 'log', text: '📷漢字\n"\\'.repeat(20000) }];
+const requests = Array.from({ length: 3000 }, (_, i) => ({
+  url: url + i, status: 200, resourceType: 'image'
+}));
+const bytes = events => Buffer.from(JSON.stringify(events, null, 2));
+for (const events of [[], messages, requests]) {
+  const chunks = [...eventChunks(events)];
+  assert.ok(chunks.every(chunk => chunk.length > 0 && chunk.length <= 64 * 1024));
+  assert.ok(Buffer.concat(chunks).equals(bytes(events)));
+}
+
+const empty = await writeArtifacts({}, {}, spec, url, [], []);
+assert.deepEqual(empty, { screenshotPath: null, tracePath: null, consolePath: null, networkPath: null });
+assert.deepEqual(await fs.readdir(dir), []);
+
+const expected = bytes(requests);
+const steps = [];
+const page = { async screenshot() {
+  steps.push('screenshot');
+  messages.push({ type: 'info', text: 'during screenshot' });
+} };
+const context = { tracing: { async stop() {
+  assert.ok((await fs.readFile(path.join(dir, 'index.console.json'))).equals(bytes(messages)));
+  assert.ok((await fs.readFile(path.join(dir, 'index.network.json'))).equals(expected));
+  steps.push('trace');
+} } };
+const capture = { ...spec, captureScreenshot: true, captureTrace: true };
+const result = await writeArtifacts(context, page, capture, url, messages, requests);
+assert.deepEqual(steps, ['screenshot', 'trace']);
+assert.equal(result.tracePath, path.join(dir, 'index.trace.zip'));
+
+// Neither file should include events received while waiting for the filesystem.
+const expectedMessages = bytes(messages);
+const writing = writeArtifacts({}, {}, spec, url, messages, requests);
+messages.push({ type: 'info', text: 'late' });
+requests.push({ url: url + 'late' });
+await writing;
+assert.ok((await fs.readFile(result.consolePath)).equals(expectedMessages));
+assert.ok((await fs.readFile(result.networkPath)).equals(expected));
+
+await fs.mkdir(path.join(dir, 'fail.console.json'));
+await assert.rejects(writeArtifacts({}, {}, spec, url + 'fail', messages, requests), { code: 'EISDIR' });
+await assert.rejects(fs.access(path.join(dir, 'fail.network.json')), { code: 'ENOENT' });
+"#,
+    ])?;
+    let output = Command::new("node")
+        .arg(&runner.script)
+        .arg(&runner.dir)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn rejected_trace_starts_leave_no_listeners_for_the_next_request() -> Result<()> {
     let (stdout, stderr) = mock_run(PLAYWRIGHT_SESSION_RUNNER, "")?;
     let payloads: Vec<serde_json::Value> = stdout
