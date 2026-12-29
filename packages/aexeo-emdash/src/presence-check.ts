@@ -35,6 +35,7 @@
 
 import { webUrl } from "./presence-schema.js";
 import { isObject, parseJson, readJson } from "./json.js";
+import { cancelUnusedBody } from "./response-body.js";
 
 const FETCH_TIMEOUT_MS = 5_000;
 
@@ -133,10 +134,10 @@ async function checkWikipedia(
   url.searchParams.set("namespace", "0");
   url.searchParams.set("format", "json");
   try {
-    const res = await timedFetch(fetcher, url.toString());
+    const res = await timedFetch(fetcher, url.toString(), readJson);
     if (!res.ok) return unreachable("wikipedia", `HTTP ${res.status}`);
     // OpenSearch shape: [query, [titles], [descriptions], [urls]]
-    const body = await readJson(res);
+    const { body } = res;
     if (!Array.isArray(body) || body.length < 4) {
       return unreachable("wikipedia", "unexpected response shape");
     }
@@ -179,9 +180,9 @@ async function checkWikidata(
   url.searchParams.set("format", "json");
   url.searchParams.set("limit", "1");
   try {
-    const res = await timedFetch(fetcher, url.toString());
+    const res = await timedFetch(fetcher, url.toString(), readJson);
     if (!res.ok) return unreachable("wikidata", `HTTP ${res.status}`);
-    const body = await readJson(res);
+    const { body } = res;
     if (!isObject(body) || !Array.isArray(body.search)) return unreachable("wikidata", "unexpected response shape");
     if (body.search.length === 0) return notFound("wikidata");
     const top: unknown = body.search[0];
@@ -221,7 +222,7 @@ async function checkGitHub(
   }
   const url = `https://api.github.com/users/${encodeURIComponent(handle)}`;
   try {
-    const res = await timedFetch(fetcher, url, {
+    const res = await timedFetch(fetcher, url, readJson, {
       // GitHub recommends Accept header for stable shape; without
       // it the API can return either v3 or experimental shapes.
       headers: { Accept: "application/vnd.github+json" },
@@ -231,7 +232,7 @@ async function checkGitHub(
       return unreachable("github", "rate-limited (try Refresh later)");
     }
     if (!res.ok) return unreachable("github", `HTTP ${res.status}`);
-    const body = await readJson(res);
+    const { body } = res;
     if (!isObject(body) || typeof body.login !== "string" ||
         (body.name != null && typeof body.name !== "string") ||
         (body.html_url != null && !webUrl(body.html_url))) {
@@ -269,10 +270,10 @@ async function checkRdap(
   // WHOIS replacement.
   const url = `https://rdap.org/domain/${encodeURIComponent(host)}`;
   try {
-    const res = await timedFetch(fetcher, url);
+    const res = await timedFetch(fetcher, url, readJson);
     if (res.status === 404) return notFound("rdap");
     if (!res.ok) return unreachable("rdap", `HTTP ${res.status}`);
-    const body = await readJson(res);
+    const { body } = res;
     if (!isObject(body) || (body.events !== undefined &&
         (!Array.isArray(body.events) || !body.events.every(isObject)))) {
       return unreachable("rdap", "unexpected response shape");
@@ -317,9 +318,10 @@ async function checkCommonCrawl(
     const res = await timedFetch(
       fetcher,
       "https://index.commoncrawl.org/collinfo.json",
+      readJson,
     );
     if (!res.ok) return unreachable("common_crawl", `HTTP ${res.status}`);
-    const newest = newestCrawlId(await readJson(res));
+    const newest = newestCrawlId(res.body);
     if (newest === null) {
       return unreachable(
         "common_crawl",
@@ -338,12 +340,12 @@ async function checkCommonCrawl(
   url.searchParams.set("output", "json");
   url.searchParams.set("limit", "1");
   try {
-    const res = await timedFetch(fetcher, url.toString());
+    const res = await timedFetch(fetcher, url.toString(), response => response.text());
     if (res.status === 404) return notFound("common_crawl");
     if (!res.ok) return unreachable("common_crawl", `HTTP ${res.status}`);
     // CDX returns NDJSON (one JSON object per line). For limit=1
     // there's at most one line, possibly with a trailing newline.
-    const text = (await res.text()).trim();
+    const text = res.body.trim();
     if (text.length === 0) return notFound("common_crawl");
     const firstLine = text.split("\n")[0];
     if (firstLine === undefined || firstLine.length === 0) {
@@ -384,23 +386,30 @@ function newestCrawlId(collinfo: unknown): string | null {
 
 // --- Helpers ---------------------------------------------------------
 
-async function timedFetch(
+async function timedFetch<T>(
   fetcher: typeof fetch,
   url: string,
+  read: (response: Response) => Promise<T>,
   init?: RequestInit,
-): Promise<Response> {
+): Promise<{ ok: true; status: number; body: T } | { ok: false; status: number }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  let response: Response | undefined;
   try {
     const headers = new Headers(init?.headers);
     if (!headers.has("User-Agent")) headers.set("User-Agent", USER_AGENT);
-    return await fetcher(url, {
+    response = await fetcher(url, {
       ...init,
       headers,
       signal: controller.signal,
     });
+    const { ok, status } = response;
+    if (!ok) return { ok, status };
+    // fetch resolves at headers. Keep the same deadline through the body.
+    return { ok, status, body: await read(response) };
   } finally {
     clearTimeout(timer);
+    if (response !== undefined) void cancelUnusedBody(response);
   }
 }
 

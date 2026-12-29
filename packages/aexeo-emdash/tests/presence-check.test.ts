@@ -1,8 +1,81 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { checkAllSources, type SourceResult } from "../src/presence-check.js";
 
 const COLLINFO_URL = "https://index.commoncrawl.org/collinfo.json";
+
+describe("presence response lifetimes", () => {
+  const entity = { name: "Aeptus", website: "https://www.aeptus.com" };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(["listing", "CDX"])("bounds stalled JSON and Common Crawl %s reads from request start", async stage => {
+    vi.useFakeTimers();
+    const stalled: Response[] = [];
+    const aborted = vi.fn();
+    const fetcher: typeof fetch = async (input, init) => {
+      const signal = init?.signal;
+      if (!signal) throw new Error("Missing request signal");
+      await new Promise(resolve => setTimeout(resolve, 1_000));
+      if (String(input) === COLLINFO_URL && stage === "CDX") {
+        return Response.json([{ id: "CC-MAIN-2099-01" }]);
+      }
+      const response = new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+          signal.addEventListener("abort", () => {
+            aborted();
+            controller.error(signal.reason);
+          });
+        },
+      }));
+      stalled.push(response);
+      return response;
+    };
+
+    const pending = checkAllSources(entity, fetcher);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(stalled).toHaveLength(5);
+    expect(stalled.every(response => response.bodyUsed)).toBe(true);
+    expect(aborted).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    if (stage === "CDX") {
+      // The index lookup starts after the listing finishes at t=1s.
+      expect(aborted).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(aborted).toHaveBeenCalledTimes(5);
+    const results = await pending;
+    for (const result of results) {
+      expect(result).toMatchObject({ status: "unreachable", error: "timeout (>5s)" });
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([403, 404, 429, 503])("cancels HTTP %i bodies without reading them or losing status", async status => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(async () => { throw new Error("private cancellation detail"); });
+    const fetcher: typeof fetch = async input => {
+      if (String(input) === COLLINFO_URL && status === 404) {
+        return Response.json([{ id: "CC-MAIN-2099-01" }]);
+      }
+      return new Response(new ReadableStream({ cancel }), { status });
+    };
+    const results = await checkAllSources(entity, fetcher);
+    expect(cancel).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(0);
+    for (const result of results) {
+      if (status === 404 && ["github", "rdap", "common_crawl"].includes(result.source)) {
+        expect(result.status).toBe("not_found");
+      } else {
+        const limited = result.source === "github" && (status === 403 || status === 429);
+        expect(result).toMatchObject({
+          status: "unreachable",
+          error: limited ? "rate-limited (try Refresh later)" : `HTTP ${status}`,
+        });
+      }
+    }
+  });
+});
 
 async function commonCrawlResult(
   collinfo: () => Response,
