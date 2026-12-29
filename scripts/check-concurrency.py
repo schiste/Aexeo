@@ -19,6 +19,10 @@ def check():
             body = re.sub(r"//[^\n]*", "", source[start:source.index("\n}", start)])
             if not re.search(r"\b(?:FileLock::\w+|(?:\w+_)?lock_\w+|with_\w+_lock)\s*\(", body):
                 yield f"{path}:{source.count(chr(10), 0, start)+1}: {name} needs a file lock"
+    path = core / "fix.rs"
+    source = path.read_text().split("#[cfg(test)]", 1)[0]
+    if "fs::hard_link(" not in source or "original.as_bytes()" not in source:
+        yield f"{path}: compare original bytes and create missing targets without clobbering"
     path = core / "integrations/publish_hook.rs"
     if re.search(r"export_search_console_rows\(\s*&audit_path", path.read_text()):
         yield f"{path}: project the current artifact without reopening shared latest"

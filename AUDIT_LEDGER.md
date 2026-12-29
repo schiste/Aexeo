@@ -742,3 +742,7 @@ Lock the resolved ledger across attempt allocation, POST and atomic publication.
 ### Phase C · Bing and Search Console
 
 Serialize trend appends. Publish Search Console rows from the exact in-memory artifact, retaining the existing public file adapter. Atomic CSV replacement preserves the previous complete file on write failure. Seven tests passed, including ten concurrent Bing writers, malformed history preservation and replacement of shared latest. Reviewed row ordering, formats and CLI behavior.
+
+### Phase C · Safe staged fixes
+
+An added gate caught the old clobbering writer. Three tests reproduced ten writers creating the same file, a changed source and a symlink swap. All 26 focused cases passed. Reviewed atomic no-clobber creation, mode preservation and cleanup. Hard-link support is required for new files. On Linux and macOS, cooperating writers lock the source. A non-cooperating editor can still race the final check and rename. Core Clippy, no-default-features and formatting passed.
