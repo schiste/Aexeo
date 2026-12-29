@@ -44,7 +44,7 @@ export function cmsBodyCoverageNotice(coverage: CmsBodyCoverage | undefined, pro
     ? "Body coverage is unknown for this evaluation; save or refresh to reassess it."
     : `Body coverage is ${coverage}; content checks depending on missing capabilities cannot be evaluated reliably.`;
   // A count describes the projection only, not completeness or original CMS blocks.
-  return Number.isSafeInteger(projectedBlocks) && projectedBlocks! > 0
+  return projectedBlocks !== undefined && Number.isSafeInteger(projectedBlocks) && projectedBlocks > 0
     ? `${notice} ${projectedBlocks} projected content block(s) were retained; this does not establish complete coverage.`
     : notice;
 }
