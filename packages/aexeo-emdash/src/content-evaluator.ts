@@ -250,7 +250,7 @@ export function withContentPreset(
             if (!fragmentLinkProvider || field === undefined || !fragmentReport.gates.some((gate) => gate.required_capability === "link_reachability")) return fragmentReport;
             const started = onLinkProviderTelemetry ? performance.now() : 0;
             let status: LinkProviderTelemetry["status"] = "error";
-            let reason = "fragment link observation failed";
+            let reason: string;
             try {
               const projection = projectLinks ? await projectLinks(fragment) : null;
               if (projection === null) {
@@ -261,13 +261,15 @@ export function withContentPreset(
                 if (!validLinkObservations(observations, projection.destinations.length)) throw new Error("invalid link observations");
                 fragmentReport = await evaluate(fragment, fragmentPreset, sources, undefined, onContentEvaluationTelemetry, undefined, { ...projection, observations });
                 status = "success";
+                return fragmentReport;
               }
             } catch {
               // Keep local findings and avoid exposing private provider errors.
+              reason = "fragment link observation failed";
             } finally {
               if (onLinkProviderTelemetry) emitTelemetry(onLinkProviderTelemetry, { duration_ms: performance.now() - started, status });
             }
-            return status === "success" ? fragmentReport : { ...fragmentReport, gates: fragmentReport.gates.map((gate) =>
+            return { ...fragmentReport, gates: fragmentReport.gates.map((gate) =>
               gate.required_capability === "link_reachability" && gate.status === "not_checked" ? { ...gate, reason } : gate) };
           };
           fragments[document.route] = await evaluateFragments(document, collection, sourceSnapshots?.[index], preset, evaluateFragment, fragmentBlockMappings);

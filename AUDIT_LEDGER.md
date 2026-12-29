@@ -647,3 +647,7 @@ Missing inputs stay optional. Both loaders now return I/O errors, sitemap checks
 ### Phase C · Integration reads
 
 Missing ledger and key behavior is unchanged. Read failures and truncated key or snippet bodies retain causes without key paths or request URLs. Ignored optional submit-body diagnostics cannot trigger retries on confirmed HTTP acceptance. Four regressions reproduced. Loopback, 100 combined focused tests, Clippy and diff review passed.
+
+### Phase C · Evaluation fallbacks
+
+Fragment and provider failures retain explicit unchecked outcomes. Dual WASM failures retain both causes and allow retry. Verified a lost cause with fault injection, real WASM retry and 111 focused tests. Reviewed success telemetry, fallback and data privacy. Lint and typechecks passed.

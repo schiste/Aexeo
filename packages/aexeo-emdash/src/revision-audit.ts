@@ -215,7 +215,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
   const external = selectProvider(candidate, options.revisionExternalGates, options.candidateExternalGates);
   if (external.invoke && report.gates.some((gate) => gate.required_capability === "extension")) {
     const started = options.onExternalGateTelemetry ? performance.now() : 0;
-    let status: ExternalGateTelemetry["status"] = "error";
+    let status: ExternalGateTelemetry["status"] = "success";
     try {
       if (!options.projectContent) throw new Error("content projection unavailable");
       const projected = await options.projectContent(adapted.document, evidence);
@@ -234,9 +234,9 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
         options.onContentEvaluationTelemetry, results);
       externalResults = results;
       report = evaluated;
-      status = "success";
     } catch {
-      // Keep the local report; provider diagnostics may contain private content.
+      // Keep the unchecked local gates. Provider diagnostics may contain private content.
+      status = "error";
     } finally {
       if (options.onExternalGateTelemetry) emitTelemetry(options.onExternalGateTelemetry, { duration_ms: performance.now() - started, status });
     }
