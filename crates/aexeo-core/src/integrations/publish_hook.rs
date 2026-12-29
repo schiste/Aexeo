@@ -4,18 +4,17 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::indexnow::indexnow_ledger_path;
 use super::indexnow::{IndexNowSubmission, IndexNowValidation};
 use super::indexnow::{submit_indexnow_with_ledger, validate_indexnow};
 use super::search_console::{
-    SearchConsoleExportRow, export_search_console_rows, render_search_console_rows_csv,
+    SearchConsoleExportRow, project_search_console_rows, render_search_console_rows_csv,
 };
 use super::{ensure_reports_dir, normalize_audit_path_to_route};
 use crate::config::{Config, load_config};
-use crate::reporting::reports_dir;
+use crate::reporting::{reports_dir, write_private_file};
 use crate::site::route_from_urlish;
 use crate::static_check::run_native_static_audit_with_config;
 
@@ -95,13 +94,14 @@ pub fn build_publish_hook_report_with_config(
         "publish-hook",
         config.output().audit_log_limit,
     )?;
-    let search_console_rows = export_search_console_rows(&audit_path, config.site().site_url)?
-        .into_iter()
-        .filter(|row| changed_routes.iter().any(|route| route == &row.route))
-        .collect::<Vec<_>>();
+    let search_console_rows =
+        project_search_console_rows(&publish_artifact, config.site().site_url)
+            .into_iter()
+            .filter(|row| changed_routes.iter().any(|route| route == &row.route))
+            .collect::<Vec<_>>();
     let search_console_csv = render_search_console_rows_csv(&search_console_rows)?;
     let search_console_export_path = publish_hook_search_console_path(root);
-    fs::write(&search_console_export_path, search_console_csv)?;
+    write_private_file(&search_console_export_path, search_console_csv.as_bytes())?;
     let indexnow_validation = match (config.site().site_url, indexnow_key) {
         (Some(site_url), Some(key)) => Some(validate_indexnow(site_url, key, Some(root))?),
         _ => None,
