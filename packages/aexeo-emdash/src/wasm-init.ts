@@ -37,6 +37,7 @@
 // Subsequent calls hit the cached Module.
 
 import * as glue from "../wasm/aexeo_emdash_bridge_bg.js";
+import { fetchAndCompileWasm } from "./wasm-stream.js";
 
 const WASM_SPECIFIER = "../wasm/aexeo_emdash_bridge_bg.wasm";
 
@@ -91,8 +92,7 @@ async function compileBridgeModule(): Promise<WebAssembly.Module> {
   // Path C: HTTP fetch — generic last resort for browser-like
   // runtimes that aren't Workers and aren't Node. Rare in our
   // deployment matrix.
-  const response = await fetch(wasmUrl);
-  return WebAssembly.compileStreaming(response);
+  return fetchAndCompileWasm(wasmUrl);
 }
 
 async function ensureInitialized(): Promise<void> {
