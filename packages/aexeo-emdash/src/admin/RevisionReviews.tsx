@@ -3,10 +3,16 @@ import { useReducer, useRef, useState } from "react";
 import {
   loadRevisionAudit, loadReview, loadReviewHistory, runRevisionAudit, saveReview,
 } from "./review-api.js";
-import { isReviewDecision, type Audit, type AuditResponse, type HistoryEvent } from "./payloads.js";
+import type { Audit, AuditResponse, HistoryEvent } from "./payloads.js";
 import { assertNever, initialHistory, reviewHistory, type HistoryState } from "./review-history.js";
 import { cancelRequest, readLatest, runExclusive, useRequestSlot } from "./requests.js";
-import type { ReviewDecision } from "../review-dispositions.js";
+import { EXPLANATION_LIMIT, REVIEW_DECISIONS, isReviewDecision, type ReviewDecision } from "../review-policy.js";
+
+const decisionLabels: Record<ReviewDecision, string> = {
+  retain_with_explanation: "Retain with explanation",
+  needs_revision: "Needs revision",
+  not_applicable: "Not applicable",
+};
 
 export function ReviewHistory({ events }: { events: readonly HistoryEvent[] }): React.JSX.Element {
   return <div><p>History may be incomplete. Entries are advisory submissions, not publication approvals; a saved submission may not have updated the current review.</p>
@@ -160,8 +166,15 @@ export function RevisionReviews(): React.JSX.Element {
       {choices.length > 0 && <div>
         <label>Finding <select value={selected} onChange={e => { invalidateAudit(); clearHistory(); setMessage(""); setSelected(e.target.value); setExplanation(""); }}><option value="">Select a finding</option>{choices.map((item, index) => <option key={`${item.gate}:${item.index}`} value={index}>{item.gate}: {item.text}</option>)}</select></label>
         {choice && <div>
-          <label>Decision <select value={decision} onChange={e => { if (isReviewDecision(e.target.value)) { editReview(); setDecision(e.target.value); } }}><option value="retain_with_explanation">Retain with explanation</option><option value="needs_revision">Needs revision</option><option value="not_applicable">Not applicable</option></select></label>
-          <label>Explanation <textarea value={explanation} maxLength={2000} onChange={e => { editReview(); setExplanation(e.target.value); }} /></label>
+          <label>Decision <select value={decision} onChange={e => {
+            if (isReviewDecision(e.target.value)) {
+              editReview();
+              setDecision(e.target.value);
+            }
+          }}>
+            {REVIEW_DECISIONS.map(value => <option key={value} value={value}>{decisionLabels[value]}</option>)}
+          </select></label>
+          <label>Explanation <textarea value={explanation} maxLength={EXPLANATION_LIMIT} onChange={e => { editReview(); setExplanation(e.target.value); }} /></label>
           <button type="button" disabled={pending !== null} onClick={readReview}>Load review</button>
           <button type="button" disabled={pending !== null || !explanation.trim()} onClick={() => void submitReview()}>{pending === "save" ? "Saving…" : "Save review"}</button>
           <button type="button" onClick={loadHistory}>Load review history</button>
