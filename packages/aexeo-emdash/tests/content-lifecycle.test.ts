@@ -122,6 +122,32 @@ function gated(...rules: string[]): { evaluator: EvaluatorFn; release: () => voi
   };
 }
 
+describe("ownership of overlapping refreshes", () => {
+  it.each(["success", "failure"])("keeps the newest identical snapshot after late %s", async outcome => {
+    const { ctx, store } = host([item("a", OLD)]);
+    let release = (): void => {};
+    let start = (): void => {};
+    const stalled = new Promise<void>(resolve => { release = resolve; });
+    const running = new Promise<void>(resolve => { start = resolve; });
+    const earlier = evaluateAndPersistAll(ctx, {
+      collections: ["pages"],
+      evaluator: async (documents, context) => {
+        start();
+        await stalled;
+        if (outcome === "failure") return { ok: false, reason: "unavailable", detail: "STALE" };
+        return returning("STALE")(documents, context);
+      },
+    });
+    await running;
+    await evaluateAndPersistAll(ctx, { collections: ["pages"], evaluator: returning("NEW") });
+    release();
+    const outdated = await earlier;
+    expect(rulesAt(store, "/a")).toEqual(["NEW"]);
+    expect(outdated.routesUpdated).toBe(0);
+    expect(outdated.errors.join(" ")).toContain("superseded");
+  });
+});
+
 describe("ownership of overlapping commits", () => {
   it("does not resurrect a record deleted while its initial read is pending", async () => {
     const { ctx, store } = host();

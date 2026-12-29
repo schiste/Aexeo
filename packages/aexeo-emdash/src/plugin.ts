@@ -876,6 +876,10 @@ async function evaluateSafely(
   }
 }
 
+// A complete refresh also replaces the sitewide bucket. Even two identical
+// snapshots can yield different findings, so the latest invocation owns it.
+const latestRefresh = new WeakMap<KvNamespace, symbol>();
+
 // Walks the content collections, evaluates the full set via the
 // supplied evaluator, and writes findings per-route into KV. This
 // runs from the admin route handler — which has a live request
@@ -911,8 +915,16 @@ export async function evaluateAndPersistAll(
 
   // Taken before listing content, so anything stored after this point is
   // recognizably newer than the sweep. See removeStaleDocuments.
-  const storedAtStart = await readAllStoredDocuments(kv);
-  const collisionsAtStart = collisionIndex(await kv.list<unknown>("findings:"));
+  const attempt = Symbol();
+  latestRefresh.set(kv, attempt);
+  const superseded = () => {
+    summary.errors.push("Refresh superseded by a newer request.");
+    return summary;
+  };
+  const [storedAtStart, collisionsAtStart] = await withKvWrite(kv, () =>
+    Promise.all([readAllStoredDocuments(kv), kv.list<unknown>("findings:").then(collisionIndex)]),
+  );
+  if (latestRefresh.get(kv) !== attempt) return superseded();
   const initialByRoute = new Map(storedAtStart.map((stored) => [stored.document.route, stored]));
   // A move changes the route, but the revision still belongs to the CMS identity.
   const storedByCollection = new Map<string, Map<string, StoredDocument[]>>();
@@ -1026,103 +1038,107 @@ export async function evaluateAndPersistAll(
     recordRouteCollisions(ctx, duplicateRoutes.size, "refresh");
   }
   const withheldRoutes = new Set(duplicateRoutes);
-  for (const [route, collision] of collisionsAtStart) {
-    if (!documentRoutes.has(route) && !coversOwners(collision, scannedCollections)) {
+  await withKvWrite(kv, async () => {
+    if (latestRefresh.get(kv) !== attempt) return;
+    for (const [route, collision] of collisionsAtStart) {
+      if (!documentRoutes.has(route) && !coversOwners(collision, scannedCollections)) {
+        summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
+        break;
+      }
+    }
+    const routesToCheck = [...documentRoutes];
+    for (let offset = 0; offset < routesToCheck.length; offset += 16) {
+      const batch = routesToCheck.slice(offset, offset + 16);
+      const collisions = await Promise.all(batch.map(async route => ({ route, collision: await readRouteCollision(kv, route) })));
+      for (const { route, collision } of collisions) {
+        if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
+            (collision !== null && (summary.errors.length > 0 || !coversOwners(collision, scannedCollections)))) {
+          withheldRoutes.add(route);
+        }
+      }
+    }
+    if (withheldRoutes.size > 0 && summary.errors.length === 0) {
       summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
-      break;
     }
-  }
-  const routesToCheck = [...documentRoutes];
-  for (let offset = 0; offset < routesToCheck.length; offset += 16) {
-    const batch = routesToCheck.slice(offset, offset + 16);
-    const collisions = await Promise.all(batch.map(async route => ({ route, collision: await readRouteCollision(kv, route) })));
-    for (const { route, collision } of collisions) {
-      if (collision?.snapshot !== collisionsAtStart.get(route)?.snapshot ||
-          (collision !== null && (summary.errors.length > 0 || !coversOwners(collision, scannedCollections)))) {
-        withheldRoutes.add(route);
+    function collectionAt(index: number): string {
+      const collection = documentCollections[index];
+      if (collection === undefined) throw new Error("Refresh lost the document's collection");
+      return collection;
+    }
+    const dropDocuments = (routes: ReadonlySet<string>) => {
+      let kept = 0;
+      for (const [index, document] of documents.entries()) {
+        if (routes.has(document.route)) continue;
+        documents[kept] = document;
+        documentCollections[kept] = collectionAt(index);
+        sourceItems[kept] = sourceItems[index];
+        kept++;
       }
-    }
-  }
-  if (withheldRoutes.size > 0 && summary.errors.length === 0) {
-    summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
-  }
-  function collectionAt(index: number): string {
-    const collection = documentCollections[index];
-    if (collection === undefined) throw new Error("Refresh lost the document's collection");
-    return collection;
-  }
-  const dropDocuments = (routes: ReadonlySet<string>) => {
-    let kept = 0;
-    for (const [index, document] of documents.entries()) {
-      if (routes.has(document.route)) continue;
-      documents[kept] = document;
-      documentCollections[kept] = collectionAt(index);
-      sourceItems[kept] = sourceItems[index];
-      kept++;
-    }
-    documents.length = kept;
-    documentCollections.length = kept;
-    sourceItems.length = kept;
-  };
-  if (withheldRoutes.size > 0) {
-    // A route-keyed report cannot safely associate findings with either record.
-    const documentsForCollision = new Map<string, string[]>();
-    for (const [index, { route }] of documents.entries()) {
-      if (duplicateRoutes.has(route)) {
+      documents.length = kept;
+      documentCollections.length = kept;
+      sourceItems.length = kept;
+    };
+    if (withheldRoutes.size > 0) {
+      // A route-keyed report cannot safely associate findings with either record.
+      const documentsForCollision = new Map<string, string[]>();
+      for (const [index, { route }] of documents.entries()) {
+        if (duplicateRoutes.has(route)) {
+          const owners = documentsForCollision.get(route) ?? [];
+          owners.push(collectionAt(index));
+          documentsForCollision.set(route, owners);
+        }
+      }
+      dropDocuments(withheldRoutes);
+      for (const route of withheldRoutes) {
+        adaptedByRoute.delete(route);
+        documentRoutes.delete(route);
+        if (!duplicateRoutes.has(route)) continue;
+        const prior = initialByRoute.get(route) ?? null;
         const owners = documentsForCollision.get(route) ?? [];
-        owners.push(collectionAt(index));
-        documentsForCollision.set(route, owners);
+        if (prior) owners.push(prior.meta.collection);
+        await markRouteCollisionLocked(ctx, route, prior, owners);
       }
     }
-    dropDocuments(withheldRoutes);
-    for (const route of withheldRoutes) {
-      adaptedByRoute.delete(route);
-      documentRoutes.delete(route);
-      if (!duplicateRoutes.has(route)) continue;
-      const prior = initialByRoute.get(route) ?? null;
-      const owners = documentsForCollision.get(route) ?? [];
-      if (prior) owners.push(prior.meta.collection);
-      await markRouteCollisionLocked(ctx, route, prior, owners);
-    }
-  }
-  if (adaptationFailures.length > 0) {
-    hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length });
-    for (const { item, collection } of adaptationFailures) {
-      for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
-        if (documentRoutes.has(stored.document.route)) continue;
-        await markAdaptationUnavailableLocked(ctx, item, stored);
+    if (adaptationFailures.length > 0) {
+      hostLog(ctx.log, "info", "aexeo.adaptation_coverage", { failed: adaptationFailures.length });
+      for (const { item, collection } of adaptationFailures) {
+        for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
+          if (documentRoutes.has(stored.document.route)) continue;
+          await markAdaptationUnavailableLocked(ctx, item, stored);
+        }
       }
     }
-  }
 
-  // 2. Persist documents (with metadata) in KV — the score widget
-  //    and admin findings page both read these. Metadata carries the
-  //    editor identity and EmDash-resolved public URL.
-  const changedRoutes = new Set<string>();
-  for (const stored of adaptedByRoute.values()) {
-    const route = stored.document.route;
-    const initial = initialByRoute.get(route) ?? null;
-    const current = await readStoredDocument(kv, route);
-    // A save or delete may land while listing or adapting, including at the
-    // same timestamp. Keep that newer state and do not evaluate the stale
-    // snapshot. The host KV has no atomic compare-and-set, so a race between
-    // this read and the following write remains possible.
-    if (initial === null ? current !== null : !sameStoredDocument(initial, current)) {
-      changedRoutes.add(route);
-      continue;
+    // 2. Persist documents (with metadata) in KV — the score widget
+    //    and admin findings page both read these. Metadata carries the
+    //    editor identity and EmDash-resolved public URL.
+    const changedRoutes = new Set<string>();
+    for (const stored of adaptedByRoute.values()) {
+      const route = stored.document.route;
+      const initial = initialByRoute.get(route) ?? null;
+      const current = await readStoredDocument(kv, route);
+      // A save or delete may land while listing or adapting, including at the
+      // same timestamp. Keep that newer state and do not evaluate the stale
+      // snapshot. The queue is local to this client. Other clients still lack
+      // an atomic compare-and-set between this read and the following write.
+      if (initial === null ? current !== null : !sameStoredDocument(initial, current)) {
+        changedRoutes.add(route);
+        continue;
+      }
+      await kv.set(documentKey(route), stored);
     }
-    await kv.set(documentKey(route), stored);
-  }
-  if (changedRoutes.size) {
-    hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size });
-    summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
-    for (const route of changedRoutes) {
-      withheldRoutes.add(route);
-      adaptedByRoute.delete(route);
-      documentRoutes.delete(route);
+    if (changedRoutes.size) {
+      hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size });
+      summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
+      for (const route of changedRoutes) {
+        withheldRoutes.add(route);
+        adaptedByRoute.delete(route);
+        documentRoutes.delete(route);
+      }
+      dropDocuments(changedRoutes);
     }
-    dropDocuments(changedRoutes);
-  }
+  });
+  if (latestRefresh.get(kv) !== attempt) return superseded();
   const inventoryComplete = summary.errors.length === 0;
 
   // 3. Evaluate via the supplied evaluator and group findings by
@@ -1130,124 +1146,127 @@ export async function evaluateAndPersistAll(
   //    fetch) is the only configured-vs-sandboxed difference.
   const result = await evaluateSafely(options.evaluator, documents, { collections: documentCollections, sourceItems });
   recordAssessmentCoverage(ctx, result, documents);
-  if (!result.ok) {
-    hostLog(log, "error", "Aexeo refresh evaluator failure", { reason: result.reason });
-    summary.errors.push(`${result.reason}: ${result.detail}`);
-    hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: "evaluation_error" });
-    await kv.set(findingsKey("*"), {
-      route: "*", findings: [],
-      assessment: { status: "error", reason: result.reason, detail: result.detail },
-    });
-    for (const [route, stored] of adaptedByRoute) {
-      if (!collisionsAtStart.has(route) && !(await isSuperseded(kv, stored))) {
-        await kv.set(findingsKey(route), {
-          route, findings: [],
-          assessment: { status: "error", reason: result.reason, detail: result.detail },
-        });
+  return withKvWrite(kv, async () => {
+    if (latestRefresh.get(kv) !== attempt) return superseded();
+    if (!result.ok) {
+      hostLog(log, "error", "Aexeo refresh evaluator failure", { reason: result.reason });
+      summary.errors.push(`${result.reason}: ${result.detail}`);
+      hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: "evaluation_error" });
+      await kv.set(findingsKey("*"), {
+        route: "*", findings: [],
+        assessment: { status: "error", reason: result.reason, detail: result.detail },
+      });
+      for (const [route, stored] of adaptedByRoute) {
+        if (!collisionsAtStart.has(route) && !(await isSuperseded(kv, stored))) {
+          await kv.set(findingsKey(route), {
+            route, findings: [],
+            assessment: { status: "error", reason: result.reason, detail: result.detail },
+          });
+        }
+      }
+      return summary;
+    }
+
+    const findingsByRoute = new Map<string, Finding[]>();
+    findingsByRoute.set("*", []); // Replace stale sitewide findings even when the new set is empty.
+    for (const route of documentRoutes) {
+      findingsByRoute.set(route, []);
+    }
+    const completeByRoute = new Map(documents.map((document) => [document.route, hasCompleteBody(document)]));
+    const allBodiesComplete = documents.every(hasCompleteBody);
+    // Compare after evaluation: saves, deletions, and creations can invalidate
+    // every cross-document conclusion, even if their own page writes are guarded.
+    const changed = await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
+    const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
+    const globalCoverageComplete = coverageStatus === "complete";
+    hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus });
+    const globalAssessment: DocumentAssessment | undefined = globalCoverageComplete ? undefined : {
+      status: "error",
+      reason: coverageStatus,
+      detail: coverageStatus === "changed_during_refresh" ? "Sitewide and cross-document checks are unavailable because content changed during refresh." : "Sitewide and cross-document checks are unavailable because the CMS input is incomplete.",
+    };
+    if (changed && inventoryComplete) {
+      summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
+    } else if (!allBodiesComplete && inventoryComplete) {
+      summary.errors.push("Sitewide checks unavailable: one or more document bodies are incomplete.");
+    }
+    for (const finding of result.findings) {
+      if (finding.scope === "page" && withheldRoutes.has(finding.path)) continue;
+      if (!globalCoverageComplete && (finding.scope !== "page" || isSiteGraphFinding(finding))) continue;
+      const complete = finding.scope === "page" ? completeByRoute.get(finding.path) ?? false : allBodiesComplete;
+      if (!isCmsObservableFinding(finding, complete)) continue;
+      // The bridge tags page-scope findings with a path that maps to
+      // our document route; sitewide and template-scope findings get
+      // bucketed under "*" so the findings page can list them under a
+      // dedicated row.
+      const bucket = finding.scope === "page" ? finding.path : "*";
+      const list = findingsByRoute.get(bucket) ?? [];
+      list.push(withCmsSourceLocation(finding, adaptedByRoute.get(bucket)));
+      findingsByRoute.set(bucket, list);
+    }
+
+    // 4. Write findings per route. This both creates new entries and
+    //    overwrites cleared routes (a route with zero findings stores
+    //    an empty array — the findings page treats that as "clean").
+    //    Suppressions are applied here, before the KV write, so
+    //    suppressed findings never make it into the editor surface.
+    //    For per-document routes we look up the stored meta so
+    //    collection/status selectors have the data they need; sitewide
+    //    findings (bucket "*") get a context with route "*" only —
+    //    collection/status selectors on those rules are no-ops, by
+    //    design (sitewide findings are inherently cross-document).
+    let totalAfterSuppression = 0;
+    const cmsLocationCounts = { eligible: 0, mapped: 0 };
+    const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
+    for (const [route, findings] of findingsByRoute) {
+      const stored = adaptedByRoute.get(route);
+      // A save or delete that landed during the sweep owns this route now.
+      const expected = collisionsAtStart.get(route);
+      if (expected && (!inventoryComplete || changed)) continue;
+      if (stored && await isSuperseded(kv, stored, expected)) continue;
+      const context = {
+        route,
+        ...(stored?.meta.collection === undefined
+          ? {}
+          : { collection: stored.meta.collection }),
+        ...(stored?.meta.status === undefined
+          ? {}
+          : { status: stored.meta.status }),
+      };
+      const filtered =
+        suppressionFilter === undefined
+          ? findings
+          : suppressionFilter.apply(context, findings);
+      countCmsLocations(cmsLocationCounts, filtered);
+      if (stored) countCmsProjection(projectionCounts, stored.document);
+      await kv.set(findingsKey(route), {
+        route, findings: filtered,
+        ...(stored === undefined ? {} : { body_coverage: cmsBodyCoverage(stored.document), metadata_coverage: cmsMetadataCoverage(stored.document) }),
+        ...(stored?.document.body === undefined ? {} : { body_projected_blocks: stored.document.body.length }),
+        ...(stored?.meta.unmappedComponents === undefined ? {} : { body_unmapped_components: stored.meta.unmappedComponents }),
+        ...(result.fragments?.[route] === undefined ? {} : { fragments: result.fragments[route] }),
+        ...(route === "*" && globalAssessment !== undefined ? { assessment: globalAssessment } :
+          result.assessments?.[route] === undefined ? {} : { assessment: result.assessments[route] }),
+      });
+      summary.routesUpdated += 1;
+      totalAfterSuppression += filtered.length;
+    }
+    recordCmsLocationCoverage(ctx, cmsLocationCounts);
+    recordCmsProjectionCoverage(ctx, projectionCounts);
+    summary.totalFindings = totalAfterSuppression;
+    if (inventoryComplete && !changed) {
+      await removeStaleDocumentsLocked(ctx, scannedCollections, documentRoutes, initialByRoute, collisionsAtStart);
+      // Clear orphaned collision markers only when the same marker existed at
+      // the start and every known owner collection was fully scanned.
+      for (const [route, previous] of collisionsAtStart) {
+        if (route === "*" || documentRoutes.has(route) || !coversOwners(previous, scannedCollections)) continue;
+        if (await readStoredDocument(kv, route) !== null) continue;
+        const current = await readRouteCollision(kv, route);
+        if (current?.snapshot === previous.snapshot) await kv.delete(findingsKey(route));
       }
     }
     return summary;
-  }
-
-  const findingsByRoute = new Map<string, Finding[]>();
-  findingsByRoute.set("*", []); // Replace stale sitewide findings even when the new set is empty.
-  for (const route of documentRoutes) {
-    findingsByRoute.set(route, []);
-  }
-  const completeByRoute = new Map(documents.map((document) => [document.route, hasCompleteBody(document)]));
-  const allBodiesComplete = documents.every(hasCompleteBody);
-  // Compare after evaluation: saves, deletions, and creations can invalidate
-  // every cross-document conclusion, even if their own page writes are guarded.
-  const changed = await refreshInputChanged(kv, scannedCollections, adaptedByRoute, initialByRoute, collisionsAtStart);
-  const coverageStatus = !inventoryComplete ? "inventory_incomplete" : changed ? "changed_during_refresh" : !allBodiesComplete ? "body_incomplete" : "complete";
-  const globalCoverageComplete = coverageStatus === "complete";
-  hostLog(ctx.log, "info", "aexeo.sitewide_coverage", { status: coverageStatus });
-  const globalAssessment: DocumentAssessment | undefined = globalCoverageComplete ? undefined : {
-    status: "error",
-    reason: coverageStatus,
-    detail: coverageStatus === "changed_during_refresh" ? "Sitewide and cross-document checks are unavailable because content changed during refresh." : "Sitewide and cross-document checks are unavailable because the CMS input is incomplete.",
-  };
-  if (changed && inventoryComplete) {
-    summary.errors.push("Sitewide checks unavailable: content changed during refresh.");
-  } else if (!allBodiesComplete && inventoryComplete) {
-    summary.errors.push("Sitewide checks unavailable: one or more document bodies are incomplete.");
-  }
-  for (const finding of result.findings) {
-    if (finding.scope === "page" && withheldRoutes.has(finding.path)) continue;
-    if (!globalCoverageComplete && (finding.scope !== "page" || isSiteGraphFinding(finding))) continue;
-    const complete = finding.scope === "page" ? completeByRoute.get(finding.path) ?? false : allBodiesComplete;
-    if (!isCmsObservableFinding(finding, complete)) continue;
-    // The bridge tags page-scope findings with a path that maps to
-    // our document route; sitewide and template-scope findings get
-    // bucketed under "*" so the findings page can list them under a
-    // dedicated row.
-    const bucket = finding.scope === "page" ? finding.path : "*";
-    const list = findingsByRoute.get(bucket) ?? [];
-    list.push(withCmsSourceLocation(finding, adaptedByRoute.get(bucket)));
-    findingsByRoute.set(bucket, list);
-  }
-
-  // 4. Write findings per route. This both creates new entries and
-  //    overwrites cleared routes (a route with zero findings stores
-  //    an empty array — the findings page treats that as "clean").
-  //    Suppressions are applied here, before the KV write, so
-  //    suppressed findings never make it into the editor surface.
-  //    For per-document routes we look up the stored meta so
-  //    collection/status selectors have the data they need; sitewide
-  //    findings (bucket "*") get a context with route "*" only —
-  //    collection/status selectors on those rules are no-ops, by
-  //    design (sitewide findings are inherently cross-document).
-  let totalAfterSuppression = 0;
-  const cmsLocationCounts = { eligible: 0, mapped: 0 };
-  const projectionCounts: ProjectionCoverageCounts = { documents: 0, incomplete_with_blocks: 0, projected_blocks_in_incomplete: 0 };
-  for (const [route, findings] of findingsByRoute) {
-    const stored = adaptedByRoute.get(route);
-    // A save or delete that landed during the sweep owns this route now.
-    const expected = collisionsAtStart.get(route);
-    if (expected && (!inventoryComplete || changed)) continue;
-    if (stored && await isSuperseded(kv, stored, expected)) continue;
-    const context = {
-      route,
-      ...(stored?.meta.collection === undefined
-        ? {}
-        : { collection: stored.meta.collection }),
-      ...(stored?.meta.status === undefined
-        ? {}
-        : { status: stored.meta.status }),
-    };
-    const filtered =
-      suppressionFilter === undefined
-        ? findings
-        : suppressionFilter.apply(context, findings);
-    countCmsLocations(cmsLocationCounts, filtered);
-    if (stored) countCmsProjection(projectionCounts, stored.document);
-    await kv.set(findingsKey(route), {
-      route, findings: filtered,
-      ...(stored === undefined ? {} : { body_coverage: cmsBodyCoverage(stored.document), metadata_coverage: cmsMetadataCoverage(stored.document) }),
-      ...(stored?.document.body === undefined ? {} : { body_projected_blocks: stored.document.body.length }),
-      ...(stored?.meta.unmappedComponents === undefined ? {} : { body_unmapped_components: stored.meta.unmappedComponents }),
-      ...(result.fragments?.[route] === undefined ? {} : { fragments: result.fragments[route] }),
-      ...(route === "*" && globalAssessment !== undefined ? { assessment: globalAssessment } :
-        result.assessments?.[route] === undefined ? {} : { assessment: result.assessments[route] }),
-    });
-    summary.routesUpdated += 1;
-    totalAfterSuppression += filtered.length;
-  }
-  recordCmsLocationCoverage(ctx, cmsLocationCounts);
-  recordCmsProjectionCoverage(ctx, projectionCounts);
-  summary.totalFindings = totalAfterSuppression;
-  if (inventoryComplete && !changed) {
-    await removeStaleDocuments(ctx, scannedCollections, documentRoutes, initialByRoute, collisionsAtStart);
-    // Clear orphaned collision markers only when the same marker existed at
-    // the start and every known owner collection was fully scanned.
-    for (const [route, previous] of collisionsAtStart) {
-      if (route === "*" || documentRoutes.has(route) || !coversOwners(previous, scannedCollections)) continue;
-      if (await readStoredDocument(kv, route) !== null) continue;
-      const current = await readRouteCollision(kv, route);
-      if (current?.snapshot === previous.snapshot) await kv.delete(findingsKey(route));
-    }
-  }
-  return summary;
+  });
 }
 
 // Compare the evaluated records with the currently stored snapshot. Existing
@@ -1372,7 +1391,7 @@ async function markRouteCollisionLocked(ctx: SandboxCtx, route: string, expected
 // written since: anything else was saved during the sweep, possibly after its
 // collection was listed. Legacy entries record no collection, so any sweep
 // that does not see their route removes them.
-async function removeStaleDocuments(
+async function removeStaleDocumentsLocked(
   ctx: SandboxCtx,
   scannedCollections: ReadonlySet<string>,
   currentRoutes: ReadonlySet<string>,
