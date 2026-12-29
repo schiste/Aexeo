@@ -154,6 +154,20 @@ describe("failure states", () => {
     expect(results.map((result) => result.status)).toEqual(
       Array(5).fill("unreachable"),
     );
+    expect(JSON.stringify(results)).not.toContain("connection refused");
+    expect(results.every(result => result.error === "source request failed")).toBe(true);
+  });
+
+  it("keeps timeout diagnostics while shielding unexpected rejections", async () => {
+    const input = {
+      get name(): string { throw new Error("private query"); },
+      website: "https://acme.example",
+    };
+    const timeout = () => { throw new DOMException("private URL", "AbortError"); };
+    const results = await checkAllSources(input, fetcher({ "rdap.org": timeout }).fetch);
+    expect(JSON.stringify(results)).not.toContain("private");
+    expect(results.find(result => result.source === "wikipedia")?.error).toBe("source request failed");
+    expect(results.find(result => result.source === "rdap")?.error).toMatch(/timeout/);
   });
 
   it("reports a GitHub rate limit as unreachable", async () => {

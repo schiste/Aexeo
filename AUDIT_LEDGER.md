@@ -631,3 +631,7 @@ All seven registry routes now have a retryable React error boundary. Diagnostic 
 ### Phase C · Independent panels
 
 Isolated manifest, presence and reviews from sibling panels. A failing isolation case now passes along with 30 other checks. Both typechecks, budgets and declarations passed. Reviewed component boundaries in tests without browser rendering.
+
+### Phase C · Refresh and provider failures
+
+Separated failed refresh from failed display and kept raw provider errors out of persisted diagnostics. Four failing cases now pass. Reviewed timeout, invalid response and partial-result handling. All 47 targeted tests, typechecks and lint passed.
