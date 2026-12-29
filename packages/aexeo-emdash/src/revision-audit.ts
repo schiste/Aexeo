@@ -1,3 +1,5 @@
+import { isObject, parseJson } from "./json.js";
+import { isContentReport } from "./content-schema.js";
 import { adaptContentItem, revisionListCoverage, type CustomBlockMappings, type DescriptionField, type MetadataFields, type EmdashContentItem } from "./adapter.js";
 import { validLinkObservations } from "./content-evaluator.js";
 import type { ContentPresetOptions, ExternalGateTelemetry, LinkProviderTelemetry } from "./content-evaluator.js";
@@ -88,14 +90,15 @@ const reportKey = (id: string) => `revision-audit:${id}`;
 
 /** Audit a proposed fragment against a historical revision without writing content. */
 export async function auditCandidate(ctx: RevisionContext, input: CandidateAuditRequest, options: RevisionAuditOptions) {
-  if (typeof input.field !== "string" || input.field.trim().length === 0) return { status: "not_checked", reason: "candidate_field_invalid" } as const;
+  const { field, collection, id, revision } = input;
+  if (typeof field !== "string" || field.trim().length === 0) return { status: "not_checked", reason: "candidate_field_invalid" } as const;
   let encoded: Uint8Array<ArrayBuffer>;
   let value: unknown;
   try {
     const serialized = JSON.stringify(input.candidate);
     if (serialized === undefined) return { status: "not_checked", reason: "candidate_invalid" } as const;
     encoded = new TextEncoder().encode(serialized);
-    value = JSON.parse(serialized) as unknown;
+    value = parseJson(serialized);
   } catch {
     return { status: "not_checked", reason: "candidate_invalid" } as const;
   }
@@ -107,7 +110,7 @@ export async function auditCandidate(ctx: RevisionContext, input: CandidateAudit
     return { status: "not_checked", reason: "candidate_digest_unavailable" } as const;
   }
   const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return auditRevisionInternal(ctx, input, options, { value, digest });
+  return auditRevisionInternal(ctx, { collection, id, revision, field }, options, { field, value, digest });
 }
 
 /** Audit the exact host-provided historical data; never read or write article content. */
@@ -115,8 +118,17 @@ export async function auditRevision(ctx: RevisionContext, input: RevisionAuditRe
   return auditRevisionInternal(ctx, input, options);
 }
 
-async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditRequest, options: RevisionAuditOptions, candidate?: { value: unknown; digest: string }) {
-  const { collection, id, revision } = input;
+interface Candidate { field: string; value: unknown; digest: string }
+
+// Historical and candidate providers have different binding requirements.
+function selectProvider<R, C>(candidate: Candidate | undefined, revision: R, proposed: C) {
+  return candidate === undefined
+    ? { kind: "revision" as const, invoke: revision }
+    : { kind: "candidate" as const, invoke: proposed, field: candidate.field, digest: candidate.digest };
+}
+
+async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditRequest, options: RevisionAuditOptions, candidate?: Candidate) {
+  const { collection, id, revision, field } = input;
   if (!ctx.content.get || !ctx.content.getRevision) return { status: "not_checked", reason: "revision_access_unavailable" } as const;
   let current: Current | null;
   let snapshot: Revision | null;
@@ -155,19 +167,18 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
       if (options.onRevisionLocaleTelemetry) emitTelemetry(options.onRevisionLocaleTelemetry, { duration_ms: performance.now() - started, status });
     }
   }
-  const field = input.field;
   const fragmentPreset = field === undefined ? undefined : selectFragmentPreset(options.preset, collection, field);
   if (field !== undefined && !fragmentPreset) return { status: "not_checked", reason: "fragment_preset_not_configured", revision, field } as const;
   if (field !== undefined && !Object.hasOwn(snapshot.data, field)) return { status: "not_checked", reason: "fragment_field_unavailable", revision, field } as const;
   const selected = field === undefined
     ? options.preset && (!options.preset.collections || options.preset.collections.includes(collection))
       ? selectContentPreset(options.preset, collection, localeAtAudit ?? undefined) : undefined
-    : { name: fragmentPreset!, source: "fragment_field" as const };
+    : { name: fragmentPreset, source: "fragment_field" as const };
   if (!selected?.name) return { status: "not_checked", reason: "preset_not_configured", revision } as const;
   const contentFields = field === undefined ? options.contentFieldsByCollection?.[collection] : [field];
   // A revision stores field data, not the historical SEO panel or rendered HTML.
   const item: EmdashContentItem = { id, type: collection, slug: null, status: "draft", locale: localeAtAudit,
-    data: candidate === undefined ? snapshot.data : { ...snapshot.data, [field!]: candidate.value } };
+    data: candidate === undefined ? snapshot.data : { ...snapshot.data, [candidate.field]: candidate.value } };
   let adapted: ReturnType<typeof adaptContentItem>;
   try {
     adapted = adaptContentItem(item, { route: `/revision/${encodeURIComponent(id)}`, blockMappings: options.blockMappings,
@@ -200,8 +211,8 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
   }
   let externalResults: ExternalGateResult[] | undefined;
   let externalInvoked = false;
-  const externalProviderAvailable = candidate === undefined ? options.revisionExternalGates !== undefined : options.candidateExternalGates !== undefined;
-  if (externalProviderAvailable && report.gates.some((gate) => gate.required_capability === "extension")) {
+  const external = selectProvider(candidate, options.revisionExternalGates, options.candidateExternalGates);
+  if (external.invoke && report.gates.some((gate) => gate.required_capability === "extension")) {
     const started = options.onExternalGateTelemetry ? performance.now() : 0;
     let status: ExternalGateTelemetry["status"] = "error";
     try {
@@ -210,11 +221,11 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
       externalInvoked = true;
       const common = { collection, id, revision, locale: localeAtAudit ?? undefined, preset: selected.name, input: projected };
       let results: ExternalGateResult[];
-      if (candidate === undefined) {
-        results = await options.revisionExternalGates!({ ...common, ...(field === undefined ? {} : { field }) });
+      if (external.kind === "revision") {
+        results = await external.invoke({ ...common, ...(field === undefined ? {} : { field }) });
       } else {
-        const response = await options.candidateExternalGates!({ ...common, field: field!, candidate_sha256_json: candidate.digest });
-        if (!response || response.candidate_sha256_json !== candidate.digest) throw new Error("candidate extension mismatch");
+        const response = await external.invoke({ ...common, field: external.field, candidate_sha256_json: external.digest });
+        if (!response || response.candidate_sha256_json !== external.digest) throw new Error("candidate extension mismatch");
         results = response.results;
       }
       if (!Array.isArray(results)) throw new Error("invalid extension results");
@@ -230,8 +241,8 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
     }
   }
   let linkObserverInvoked = false;
-  const observerAvailable = candidate === undefined ? options.revisionLinkObservations !== undefined : options.candidateLinkObservations !== undefined;
-  if (observerAvailable && report.gates.some((gate) => gate.required_capability === "link_reachability")) {
+  const observer = selectProvider(candidate, options.revisionLinkObservations, options.candidateLinkObservations);
+  if (observer.invoke && report.gates.some((gate) => gate.required_capability === "link_reachability")) {
     const started = options.onLinkProviderTelemetry ? performance.now() : 0;
     let status: LinkProviderTelemetry["status"] = "error";
     let reason: string | undefined;
@@ -245,11 +256,11 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
         const common = { collection, id, revision, locale: localeAtAudit ?? undefined,
           preset: selected.name, destinations: [...projection.destinations] };
         let observations: BoundLinkObservations["observations"];
-        if (candidate === undefined) {
-          observations = await options.revisionLinkObservations!({ ...common, ...(field === undefined ? {} : { field }) });
+        if (observer.kind === "revision") {
+          observations = await observer.invoke({ ...common, ...(field === undefined ? {} : { field }) });
         } else {
-          const result = await options.candidateLinkObservations!({ ...common, field: field!, candidate_sha256_json: candidate.digest });
-          if (!result || result.candidate_sha256_json !== candidate.digest) throw new Error("candidate observation mismatch");
+          const result = await observer.invoke({ ...common, field: observer.field, candidate_sha256_json: observer.digest });
+          if (!result || result.candidate_sha256_json !== observer.digest) throw new Error("candidate observation mismatch");
           observations = result.observations;
         }
         if (!validLinkObservations(observations, projection.destinations.length)) throw new Error("invalid link observations");
@@ -292,7 +303,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
     : providerLimitation;
   const limitation = `${candidate === undefined ? "" : "This is an unsaved proposed fragment, not the contents of the base revision; revision-specific link observations and list-structure attestations were not used. "}${finalProviderLimitation} Rendered page metadata and source freshness are not verified; ${localeLimitation}; passing does not establish factual accuracy or currentness and does not authorize publication.`;
   const result = { status: "evaluated" as const, audit_id: auditId, collection, id, revision,
-    ...(candidate === undefined ? {} : { candidate: { status: "unsaved" as const, field: field!, sha256_json: candidate.digest } }),
+    ...(candidate === undefined ? {} : { candidate: { status: "unsaved" as const, field: candidate.field, sha256_json: candidate.digest } }),
     preset: selected.name, selection_source: selected.source, locale_at_audit: localeAtAudit, scope: field === undefined ? "content" as const : "fragment" as const, ...(field === undefined ? {} : { field }), limitation,
     assurance: {
       purpose: "editorial_review" as const,
@@ -344,9 +355,7 @@ async function auditRevisionInternal(ctx: RevisionContext, input: RevisionAuditR
 }
 
 function matchesCurrentIdentity(value: unknown, collection: string, id: string): value is Current {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const record = value as { id?: unknown; type?: unknown };
-  return record.id === id && record.type === collection;
+  return isObject(value) && value.id === id && value.type === collection;
 }
 
 async function currentOrUnknown(ctx: RevisionContext, collection: string, id: string): Promise<Current | null> {
@@ -378,16 +387,36 @@ function localeStatus(audited: unknown, current: Current | null): "unchanged" | 
   return prior === null || now === null ? "unknown" : prior === now ? "unchanged" : "changed";
 }
 
+interface AuditIdentity { collection: string; id: string; revision: string; locale_at_audit?: string | null }
+
+export function hasAuditIdentity(value: unknown): value is AuditIdentity {
+  return isObject(value)
+    && typeof value.collection === "string" && value.collection.trim() !== ""
+    && typeof value.id === "string" && value.id.trim() !== ""
+    && typeof value.revision === "string" && value.revision.trim() !== ""
+    && (value.locale_at_audit == null || typeof value.locale_at_audit === "string");
+}
+
+function matchesStoredAudit(value: unknown, auditId: string): value is AuditIdentity {
+  if (!isObject(value) || !hasAuditIdentity(value)) return false;
+  // Early snapshots stored identity only. Do not treat a partial modern
+  // record as a legacy snapshot or let a different audit select the host row.
+  if (!("audit_id" in value)) {
+    return Object.keys(value).every(key => ["collection", "id", "revision", "locale_at_audit"].includes(key));
+  }
+  return value.audit_id === auditId && value.status === "evaluated" && isContentReport(value.report);
+}
+
 /** Re-check status at read time; a stored report does not prove currentness. */
 export async function getRevisionAudit(ctx: RevisionContext, auditId: string) {
-  let stored: { collection: string; id: string; revision: string; locale_at_audit?: string | null } | null | undefined;
+  let stored: unknown;
   try {
-    stored = await ctx.kv.get<{ collection: string; id: string; revision: string; locale_at_audit?: string | null }>(reportKey(auditId));
+    stored = await ctx.kv.get(reportKey(auditId));
   } catch {
     // Storage diagnostics may contain private identifiers or content.
     return { status: "not_checked", reason: "revision_audit_read_failed" } as const;
   }
-  if (!stored) return { status: "not_checked", reason: "audit_unavailable" } as const;
+  if (!matchesStoredAudit(stored, auditId)) return { status: "not_checked", reason: "audit_unavailable" } as const;
   const current = await currentOrUnknown(ctx, stored.collection, stored.id);
   return { ...stored, revision_status: revisionStatus(current, stored.revision), locale_status: localeStatus(stored.locale_at_audit, current) };
 }
