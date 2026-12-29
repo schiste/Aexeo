@@ -12,7 +12,7 @@ pub use route::{normalize_internal_href, route_from_urlish};
 
 use crate::error::UserContext;
 use aexeo_contracts::{AuditCrawlMeta, AuditPageSnapshot, AuditSiteSnapshot};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -482,10 +482,10 @@ fn build_inbound_link_map(pages: &[Page]) -> BTreeMap<String, BTreeSet<String>> 
     inbound
 }
 
-fn read_optional_text(path: &Path) -> Option<String> {
-    fs::read(path)
-        .ok()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+fn read_optional_text(path: &Path) -> Result<Option<String>> {
+    let bytes = crate::error::missing_as_none(fs::read(path))
+        .with_context(|| format!("cannot read site input {}", path.display()))?;
+    Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn detect_deployment_model(root: &Path) -> (DeploymentModel, Vec<String>) {
@@ -766,9 +766,9 @@ pub fn load_static_link_graph_snapshot(root: &Path, site_url: &str) -> Result<Au
             deployment_model: deployment_model_label(&deployment_model).to_string(),
             deployment_markers,
             crawl_meta: None,
-            llms_text: read_optional_text(&root.join("llms.txt")),
-            robots_text: read_optional_text(&root.join("robots.txt")),
-            sitemap_text: read_optional_text(&root.join("sitemap.xml")),
+            llms_text: read_optional_text(&root.join("llms.txt"))?,
+            robots_text: read_optional_text(&root.join("robots.txt"))?,
+            sitemap_text: read_optional_text(&root.join("sitemap.xml"))?,
             pages,
         })
     }
@@ -862,9 +862,9 @@ fn read_site(root: &Path, site_url: Option<&str>) -> Result<Site> {
         root: root.to_path_buf(),
         pages,
         artifacts: SiteArtifacts {
-            llms_text: read_optional_text(&root.join("llms.txt")),
-            robots_text: read_optional_text(&root.join("robots.txt")),
-            sitemap_text: read_optional_text(&root.join("sitemap.xml")),
+            llms_text: read_optional_text(&root.join("llms.txt"))?,
+            robots_text: read_optional_text(&root.join("robots.txt"))?,
+            sitemap_text: read_optional_text(&root.join("sitemap.xml"))?,
         },
         deployment_model,
         deployment_markers,
@@ -889,6 +889,23 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn optional_site_inputs_distinguish_missing_and_unreadable_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(&root.join("index.html"), "<h1>Home</h1>");
+        assert!(load_site(root).unwrap().robots_text.is_none());
+        for name in ["robots.txt", "llms.txt", "sitemap.xml"] {
+            let path = root.join(name);
+            fs::create_dir(&path).unwrap();
+            let error = load_site(root).unwrap_err();
+            assert!(crate::error::is_user_error(&error));
+            assert!(format!("{error:#}").contains(name));
+            assert!(super::load_static_link_graph_snapshot(root, "https://example.com").is_err());
+            fs::remove_dir(path).unwrap();
+        }
     }
 
     #[test]
