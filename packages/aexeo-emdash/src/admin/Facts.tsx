@@ -16,14 +16,8 @@
 
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { readData } from "./api.js";
-import {
-  isManifestData, isManifestPrompt, isManifestSaved, isValidationResult,
-  type ManifestData, type ValidationResult,
-} from "./payloads.js";
-
-const PLUGIN_ID = "aexeo-emdash";
-const API_BASE = "/_emdash/api";
+import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from "./manifest-api.js";
+import type { ManifestData, ValidationResult } from "./payloads.js";
 
 export function Facts(): React.JSX.Element {
   const [data, setData] = useState<ManifestData | null>(null);
@@ -36,7 +30,7 @@ export function Facts(): React.JSX.Element {
   const loadCurrent = useCallback(async () => {
     setLoadError(null);
     try {
-      const res = await callRoute("data", {}, isManifestData);
+      const res = await loadManifest();
       setData(res);
       // Pre-populate the textarea with the stored manifest so editing
       // an existing manifest is a one-click flow, not a re-paste.
@@ -57,7 +51,7 @@ export function Facts(): React.JSX.Element {
     setBusy("prompt");
     setToast(null);
     try {
-      const res = await callRoute("prompt", {}, isManifestPrompt);
+      const res = await loadManifestPrompt();
       await navigator.clipboard.writeText(res.prompt);
       setToast(
         "Prompt copied to clipboard — paste it into Claude/GPT, answer the LLM's questions, then come back and paste the resulting JSON below.",
@@ -76,7 +70,7 @@ export function Facts(): React.JSX.Element {
     setToast(null);
     setValidation(null);
     try {
-      const res = await callRoute("validate", { manifest_json: draft }, isValidationResult);
+      const res = await validateManifest(draft);
       setValidation(res);
     } catch (err) {
       setToast(
@@ -91,7 +85,7 @@ export function Facts(): React.JSX.Element {
     setBusy("save");
     setToast(null);
     try {
-      await callRoute("save", { manifest_json: draft }, isManifestSaved);
+      await saveManifest(draft);
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
       await loadCurrent();
     } catch (err) {
@@ -304,20 +298,4 @@ function MismatchList({
       ))}
     </ul>
   );
-}
-
-async function callRoute<T>(
-  kind: "data" | "validate" | "prompt" | "save",
-  extra: Record<string, unknown>,
-  guard: (value: unknown) => value is T,
-): Promise<T> {
-  const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/facts`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-EmDash-Request": "1",
-    },
-    body: JSON.stringify({ kind, ...extra }),
-  });
-  return readData(res, guard);
 }
