@@ -188,7 +188,12 @@ async function handleBlockAction(
 async function handleRefresh(ctx: DispatchCtx): Promise<BlockResponse> {
   // The route handler runs in a live request context. Refresh remains
   // the full-site evaluation path; afterSave updates the changed entry.
-  const metadata = await readSandboxMetadataFields(ctx.ctx);
+  const [metadata, contentFields, blockMappings, descriptionFieldsByCollection] = await Promise.all([
+    readSandboxMetadataFields(ctx.ctx),
+    readSandboxContentFieldState(ctx.ctx),
+    readSandboxBlockMappings(ctx.ctx),
+    readSandboxDescriptionFields(ctx.ctx),
+  ]);
   const sandboxEvaluator: EvaluatorFn = async (documents, context) => {
     if (metadata.unavailable) return { ok: false, reason: "metadata_config_unavailable", detail: "metadata field settings are unavailable or invalid" };
     const runtime = await readSidecarConfig(ctx.ctx);
@@ -207,7 +212,6 @@ async function handleRefresh(ctx: DispatchCtx): Promise<BlockResponse> {
       context?.collections,
     );
   };
-  const contentFields = await readSandboxContentFieldState(ctx.ctx);
   return refreshSweep({
     ctx: ctx.ctx,
     // The sandboxed descriptor takes no collection knobs, so the sweep
@@ -215,10 +219,10 @@ async function handleRefresh(ctx: DispatchCtx): Promise<BlockResponse> {
     collections: DEFAULT_COLLECTIONS,
     evaluator: sandboxEvaluator,
     suppressionFilter: sandboxSuppressionFilter,
-    blockMappings: await readSandboxBlockMappings(ctx.ctx),
+    blockMappings,
     contentFieldsByCollection: contentFields.fields,
     contentFieldsUnavailable: contentFields.unavailable,
-    descriptionFieldsByCollection: await readSandboxDescriptionFields(ctx.ctx),
+    descriptionFieldsByCollection,
     metadataFieldsByCollection: metadata.fields,
     tuning: adminViewTuning,
   });
