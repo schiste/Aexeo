@@ -1219,3 +1219,7 @@ Immediately recheck stored ownership before clearing a listed document. After de
 ### Phase C · Presence identity and freshness
 
 Version the private single-slot record and require the complete projected entity. Unverifiable legacy records and future dates miss safely. Freshness ends at 24 hours or 15 minutes for unreachable sources. Only manual refresh contacts third parties. Ten simultaneous callers share one attempt within the same namespace and input. Distinct scopes and newer generations cannot share it. Six tests reproduced stale or duplicated work. All 43 focused checks, both typechecks, lint, five budgets and declaration comparisons passed. Reviewed retry, wrapper isolation and stale commit rejection.
+
+### Phase C · Admin access loss
+
+An active denied response discards the affected mounted subtree, its drafts and pending reads. Reject the error body without exposing its contents. A 403 on a protected facts or presence panel clears management data without hiding readable findings. Pages restored from browser history also require a fresh read. Four old cases reproduced retention or error leakage. All 20 focused cases, both typechecks, static checks and diff review passed. Checked aborted responses, transient errors, listener cleanup and a fresh second user. An unannounced account change with neither unmount nor denial remains a host integration concern.
