@@ -22,7 +22,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 - [x] **#1** Implicit state machines and lifecycle flags · RED
 - [x] **#7** Error swallowing and silent failures · GREEN
-- [ ] **#8** Race conditions and concurrency hazards · RED
+- [x] **#8** Race conditions and concurrency hazards · RED
 - [ ] **#9** Duplicate business logic and semantic drift · RED
 
 ### Wave 4 · Latency, CPU and memory
@@ -750,3 +750,7 @@ An added gate caught the old clobbering writer. Three tests reproduced ten write
 ### Phase C · Checkpoint cleanup correction
 
 The full CLI suite exposed a regression in #1277 after its merge. A finished crawl left a lock sibling. Nonblocking checkpoint leases now unlink only a marker they created, before closing on Unix. Reject retired descriptors by device and inode. Windows uses exclusive creation with delete-on-close. The existing zero-leftovers test and failure-release test now pass, followed by all 2,012 Rust tests, both Clippy runs, the Rust public interface probe and formatting. Reviewed contention, path reuse and cleanup. Persistent locks for queued report writers are unchanged.
+
+### Phase D · Verification and review
+
+The gate reports zero sites after 25 TypeScript and ten file findings. One saturated run took 2.23 s. Filtering before ancestor walks retained identical results on all 25 original TS sites and brought a clean install to 0.86 s under load and 0.42 s locally. CI runs both checks and the concurrency tests. Reviewed public paths and stored keys, lock scope, finally cleanup and failures. Local passes include 2,012 Rust tests, 565 plugin tests, 38 workerd tests, 47 Jev tests, WASM scripts, all three typechecks, strict and all-target Clippy, release checks, Gitleaks, quality, budgets, Rust API probe and byte-identical declarations. The KV, remote acceptance, file system and platform limits recorded above remain. No claims of distributed exactly-once execution. The queued GitHub checks are separate from these local results.
