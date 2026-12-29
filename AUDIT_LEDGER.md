@@ -353,3 +353,7 @@ Malformed validation, save and presence payloads were accepted by the prior help
 ### Phase C · Admin views
 
 Findings, pillars and presence now use the same checked host reader. Reviewed endpoints, POST bodies, CSRF headers, legacy optional fields and failure feedback. All 61 combined cases passed, both typechecks and WASM smoke tests passed, and the admin bundle measured 53.45 kB against the 70 kB budget.
+
+### Phase C · Admin revision responses
+
+The previous reader accepted a missing review, a null actor and malformed gate lists. Verified the new audit, review and history variants against the backend and preserved unavailable results and legacy actor behavior. Review checked event IDs, status values, error feedback and CSRF. Both typechecks, 134 combined admin and revision tests, static gates, all WASM scripts and entry declarations passed.

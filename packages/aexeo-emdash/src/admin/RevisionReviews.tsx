@@ -1,12 +1,11 @@
 import * as React from "react";
 import { useRef, useState } from "react";
-import type { ContentReport } from "../content.js";
+import { readData } from "./api.js";
+import {
+  isAuditResponse, isReviewDecision, isReviewResponse, isHistoryResponse,
+  type Audit, type AuditResponse, type HistoryEvent,
+} from "./payloads.js";
 import type { ReviewDecision } from "../review-dispositions.js";
-
-interface Audit { status: "evaluated"; audit_id: string; revision: string; revision_status: string; preset: string; limitation: string; report: ContentReport }
-type Response = Audit | { status: "not_checked"; reason: string };
-interface HistoryEvent { event_id: string; recorded_at: string; decision: ReviewDecision; explanation: string; actor: { kind: "authenticated_account"; id: string } | { kind: "unattributed" } }
-type HistoryResponse = { status: "available"; completeness: "not_guaranteed"; events: HistoryEvent[] } | { status: "not_available"; reason: string };
 
 export function ReviewHistory({ events }: { events: HistoryEvent[] }): React.JSX.Element {
   return <div><p>History may be incomplete. Entries are advisory submissions, not publication approvals; a saved submission may not have updated the current review.</p>
@@ -17,13 +16,11 @@ export function ReviewHistory({ events }: { events: HistoryEvent[] }): React.JSX
   </div>;
 }
 
-async function call<T>(route: string, input: unknown): Promise<T> {
+async function call<T>(route: string, input: unknown, guard: (value: unknown) => value is T): Promise<T> {
   const response = await fetch(`/_emdash/api/plugins/aexeo-emdash/${route}`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(input),
   });
-  const envelope = await response.json() as { data?: T; error?: { message: string } };
-  if (!response.ok || envelope.error || envelope.data === undefined) throw new Error(envelope.error?.message ?? `HTTP ${response.status}`);
-  return envelope.data;
+  return readData(response, guard);
 }
 
 export function RevisionReviewInstructions(): React.JSX.Element {
@@ -49,22 +46,23 @@ export function RevisionReviews(): React.JSX.Element {
   const clearHistory = () => { selectionVersion.current++; historyVersion.current++; setHistory(null); setHistoryMessage(""); };
   const choices = audit?.report.gates.flatMap(g => g.findings.map((f, index) => ({ gate: g.gate_id, index, text: f.message }))) ?? [];
   const choice = selected === "" ? undefined : choices[Number(selected)];
-  const show = (result: Response) => {
+  const show = (result: AuditResponse) => {
     clearHistory(); setSelected(""); setExplanation("");
     if (result.status === "evaluated") { setAudit(result); setAuditId(result.audit_id); setMessage(""); }
     else { setAudit(null); setMessage(`Not checked: ${result.reason}`); }
   };
-  const run = async () => { try { show(await call<Response>("audit-revision", { collection, id, revision })); } catch (error) { setAudit(null); setMessage(String(error)); } };
-  const load = async () => { try { show(await call<Response>("get-revision-audit", { audit_id: auditId })); } catch (error) { setAudit(null); setMessage(String(error)); } };
+  const run = async () => { try { show(await call("audit-revision", { collection, id, revision }, isAuditResponse)); } catch (error) { setAudit(null); setMessage(String(error)); } };
+  const load = async () => { try { show(await call("get-revision-audit", { audit_id: auditId }, isAuditResponse)); } catch (error) { setAudit(null); setMessage(String(error)); } };
   const review = async (save: boolean) => {
     if (!audit || !choice) return;
     const input = { audit_id: audit.audit_id, gate_id: choice.gate, finding_index: choice.index };
     const version = selectionVersion.current;
     try {
-      const result = await call<{ status: string; reason?: string; review?: { decision: ReviewDecision; explanation: string } }>(save ? "set-revision-review" : "get-revision-review", save ? { ...input, decision, explanation } : input);
+      const result = await call(save ? "set-revision-review" : "get-revision-review",
+        save ? { ...input, decision, explanation } : input, isReviewResponse);
       if (version !== selectionVersion.current) return;
       if (save && result.status === "recorded") clearHistory();
-      if (result.review) { setDecision(result.review.decision); setExplanation(result.review.explanation); }
+      if (result.status === "recorded") { setDecision(result.review.decision); setExplanation(result.review.explanation); }
       setMessage(result.status === "recorded" ? (save ? "Review saved for this audit only." : "Review loaded for this audit.") : `Review not recorded${result.reason ? `: ${result.reason}` : "."}`);
     } catch (error) { if (version === selectionVersion.current) setMessage(String(error)); }
   };
@@ -73,7 +71,7 @@ export function RevisionReviews(): React.JSX.Element {
     const version = ++historyVersion.current;
     setHistory(null); setHistoryMessage("Loading history…");
     try {
-      const result = await call<HistoryResponse>("get-revision-review-history", { audit_id: audit.audit_id, gate_id: choice.gate, finding_index: choice.index });
+      const result = await call("get-revision-review-history", { audit_id: audit.audit_id, gate_id: choice.gate, finding_index: choice.index }, isHistoryResponse);
       if (version !== historyVersion.current) return;
       if (result.status === "available") { setHistory(result.events); setHistoryMessage(""); }
       else setHistoryMessage(`History unavailable: ${result.reason}`);
@@ -96,7 +94,7 @@ export function RevisionReviews(): React.JSX.Element {
       {choices.length > 0 && <div>
         <label>Finding <select value={selected} onChange={e => { clearHistory(); setMessage(""); setSelected(e.target.value); setExplanation(""); }}><option value="">Select a finding</option>{choices.map((item, index) => <option key={`${item.gate}:${item.index}`} value={index}>{item.gate}: {item.text}</option>)}</select></label>
         {choice && <div>
-          <label>Decision <select value={decision} onChange={e => setDecision(e.target.value as ReviewDecision)}><option value="retain_with_explanation">Retain with explanation</option><option value="needs_revision">Needs revision</option><option value="not_applicable">Not applicable</option></select></label>
+          <label>Decision <select value={decision} onChange={e => { if (isReviewDecision(e.target.value)) setDecision(e.target.value); }}><option value="retain_with_explanation">Retain with explanation</option><option value="needs_revision">Needs revision</option><option value="not_applicable">Not applicable</option></select></label>
           <label>Explanation <textarea value={explanation} maxLength={2000} onChange={e => setExplanation(e.target.value)} /></label>
           <button type="button" onClick={() => void review(false)}>Load review</button>
           <button type="button" disabled={!explanation.trim()} onClick={() => void review(true)}>Save review</button>
