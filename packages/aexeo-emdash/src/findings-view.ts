@@ -208,7 +208,8 @@ export interface RefreshOptions {
 export async function handleRefresh(
   options: RefreshOptions,
 ): Promise<BlockResponse> {
-  let summary: RefreshSummary;
+  let summary: RefreshSummary | undefined;
+  let refreshed: BlockResponse;
   try {
     summary = await evaluateAndPersistAll(options.ctx, {
       collections: options.collections,
@@ -222,9 +223,12 @@ export async function handleRefresh(
       // Always forwarded. See RefreshOptions.suppressionFilter.
       suppressionFilter: options.suppressionFilter,
     });
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    const message = `Refresh failed: ${detail}`;
+    refreshed = await renderFindingsPage(options.ctx.kv, options.tuning);
+  } catch {
+    // Host exceptions can contain unpublished content or storage details.
+    const message = summary === undefined
+      ? "Refresh failed. Check the CMS connection and try again."
+      : "Could not display the refreshed findings. Reload the page to try again.";
     return {
       blocks: [
         { type: "header", text: "SEO findings" },
@@ -237,7 +241,6 @@ export async function handleRefresh(
       toast: { message, type: "error" },
     };
   }
-  const refreshed = await renderFindingsPage(options.ctx.kv, options.tuning);
   const toastMessage =
     summary.errors.length === 0
       ? `Refreshed ${summary.routesUpdated} routes (${summary.totalFindings} findings across ${summary.documentsScanned} documents)`

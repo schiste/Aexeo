@@ -116,12 +116,7 @@ export async function checkAllSources(
     if (result.status === "fulfilled") return result.value;
     // Promise rejection bubbled past the per-source try/catch; treat
     // as unreachable rather than crashing the whole page.
-    return unreachable(
-      SOURCE_NAMES[idx] ?? "unknown",
-      result.reason instanceof Error
-        ? result.reason.message
-        : String(result.reason),
-    );
+    return unreachable(SOURCE_NAMES[idx] ?? "unknown", errMsg(result.reason));
   });
 }
 
@@ -442,11 +437,11 @@ function nowIso(): string {
 }
 
 function errMsg(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.name === "AbortError") return "timeout (>5s)";
-    return error.message;
-  }
-  return String(error);
+  // These messages are persisted and displayed. Fetch and parser errors can
+  // contain full request URLs, response snippets or private host details.
+  if (isObject(error) && error.name === "AbortError") return "timeout (>5s)";
+  if (error instanceof SyntaxError) return "invalid source response";
+  return "source request failed";
 }
 
 // Whether a source's record names this entity. Substring matching called

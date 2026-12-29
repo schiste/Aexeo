@@ -1,7 +1,35 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 
-import { normalizeInteraction } from "../src/findings-view.js";
+import { handleRefresh, normalizeInteraction } from "../src/findings-view.js";
+import { compileSuppressions } from "../src/suppressions.js";
+
+describe("refresh errors", () => {
+  it.each(["sweep", "display"])("shows a safe banner when storage fails during %s", async (stage) => {
+    let written = false;
+    const failure = async (): Promise<never> => { throw new Error("private storage details"); };
+    const response = await handleRefresh({
+      ctx: {
+        kv: {
+          get: async () => null,
+          set: async () => { written = true; },
+          delete: async () => false,
+          list: async prefix => stage === "sweep" || (written && prefix === "findings:") ? failure() : [],
+        },
+        http: { fetch: failure },
+        content: { list: async () => ({ items: [], hasMore: false }), getPublicUrl: failure, getTranslations: failure },
+      },
+      collections: ["pages"],
+      evaluator: async () => ({ ok: true, findings: [] }),
+      suppressionFilter: compileSuppressions(undefined),
+      tuning: { emptyFindingsText: "", emptyScoreText: "", refreshFailureVariant: "alert", score: async () => null, truthLabel: () => "" },
+    });
+    expect(response.toast?.type).toBe("error");
+    expect(response.toast?.message).toMatch(stage === "sweep" ? /Refresh failed/ : /display/i);
+    expect(response.blocks[1]).toMatchObject({ type: "banner", variant: "alert", title: response.toast?.message });
+    expect(JSON.stringify(response)).not.toContain("private storage details");
+  });
+});
 
 /**
  * Regression suite for the 0.8.17 production hotfix (commit 8825bd4,
