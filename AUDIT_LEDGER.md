@@ -29,7 +29,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 - [x] **#2** Memory leaks and resource cleanup · YELLOW
 - [x] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
-- [ ] **#6** Over-fetching and payload bloat · GREEN
+- [x] **#6** Over-fetching and payload bloat · GREEN
 - [ ] **#10** CPU hotspots and render thrashing · YELLOW
 - [ ] **#15** Cache invalidation, stampedes and memory bounds · YELLOW
 
@@ -1071,3 +1071,7 @@ All-current extension results move directly into validation. Mixed coverage copi
 ### Phase C · CLI comparison reads
 
 Verify loads the projected baseline, including findings and partial status. Perf diff and baseline use metrics projections. Reviewed late corruption, legacy inputs, guarded baseline promotion and sanitized errors. All 32 CLI runtime integration tests passed including an exit-code test for invalid unused rows. Formatting, quality, I/O and payload checks passed.
+
+### Phase D · Verification and CI
+
+Enabled `npm run check:payloads` in CI. Twenty sites cleared. It finished in 0.55 s on a clean install and rejected seeded SQL wildcard, missing projection, missing page bound and direct ORM return. Full local checks passed with 2,043 Rust, 617 plugin, 48 Worker and 60 Jev tests, WASM suites, five unchanged public declaration hashes, five bundle budgets, 24 release checks, both Clippy checks, formatting, all typechecks, duplication at 1.492%, Gitleaks and quality. Diff review covered replay and wire parity, actor fields, failure handling and read freshness. Retained-size tests measure selected fixtures, not a global memory limit. GitHub CI is still processing the queue.
