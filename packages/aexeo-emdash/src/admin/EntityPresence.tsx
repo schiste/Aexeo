@@ -25,11 +25,8 @@
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { SourceResult, SourceStatus } from "../presence-check.js";
-import { readData } from "./api.js";
-import { isPresenceData, type PresenceData } from "./payloads.js";
-
-const PLUGIN_ID = "aexeo-emdash";
-const API_BASE = "/_emdash/api";
+import { loadPresence } from "./manifest-api.js";
+import type { PresenceData } from "./payloads.js";
 
 const SOURCE_LABELS: Record<string, string> = {
   wikipedia: "Wikipedia",
@@ -55,7 +52,7 @@ export function EntityPresence(): React.JSX.Element {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const res = await callPresenceRoute("data");
+      const res = await loadPresence("data");
       setData(res);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
@@ -66,7 +63,7 @@ export function EntityPresence(): React.JSX.Element {
     setBusy("refresh");
     setLoadError(null);
     try {
-      const res = await callPresenceRoute("refresh");
+      const res = await loadPresence("refresh");
       setData(res);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
@@ -292,23 +289,4 @@ function formatAge(minutes: number): string {
   }
   const days = Math.floor(hours / 24);
   return `${days}d`;
-}
-
-async function callPresenceRoute(
-  kind: "data" | "refresh",
-): Promise<PresenceData> {
-  const res = await fetch(`${API_BASE}/plugins/${PLUGIN_ID}/presence`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      // Required by emdash's catch-all plugin-route handler for any
-      // POST/PUT/PATCH/DELETE on a private (default) plugin route.
-      // Without it the host returns 403 CSRF_REJECTED before the
-      // plugin handler even runs. Same convention as the /facts and
-      // /data routes the other admin components use.
-      "X-EmDash-Request": "1",
-    },
-    body: JSON.stringify({ kind }),
-  });
-  return readData(res, isPresenceData);
 }

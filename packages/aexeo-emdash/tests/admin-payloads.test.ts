@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readData } from "../src/admin/api.js";
+import { loadManifest, loadManifestPrompt, loadPresence, saveManifest, validateManifest } from "../src/admin/manifest-api.js";
 import {
   isManifestData, isManifestPrompt, isManifestSaved, isPresenceData, isValidationResult,
   isAuditResponse, isReviewResponse, isHistoryResponse,
@@ -10,6 +11,40 @@ function read<T>(guard: (value: unknown) => value is T, data: unknown): Promise<
 }
 
 describe("facts and presence responses", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("preserves manifest commands and the exact draft string", async () => {
+    const draft = '{  "name": "Example" }';
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: { present: false, manifest: null } }))
+      .mockResolvedValueOnce(Response.json({ data: { prompt: "Describe" } }))
+      .mockResolvedValueOnce(Response.json({ data: { saved: true } }))
+      .mockResolvedValueOnce(Response.json({ data: { saved: true } }));
+    vi.stubGlobal("fetch", request);
+    await expect(loadManifest()).resolves.toEqual({ present: false, manifest: null });
+    await expect(loadManifestPrompt()).resolves.toEqual({ prompt: "Describe" });
+    await expect(validateManifest(draft)).rejects.toThrow("Invalid response data");
+    await expect(saveManifest(draft)).resolves.toEqual({ saved: true });
+    const url = "/_emdash/api/plugins/aexeo-emdash/facts";
+    expect(request.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([
+      [url, '{"kind":"data"}'],
+      [url, '{"kind":"prompt"}'],
+      [url, JSON.stringify({ kind: "validate", manifest_json: draft })],
+      [url, JSON.stringify({ kind: "save", manifest_json: draft })],
+    ]);
+  });
+
+  it("distinguishes cached presence from an explicit refresh", async () => {
+    const data = { state: "empty", generatedAt: null, results: [], entityName: null, ageMinutes: null };
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data }));
+    vi.stubGlobal("fetch", request);
+    for (const kind of ["data", "refresh"] as const) {
+      await expect(loadPresence(kind)).resolves.toEqual(data);
+      expect(request).toHaveBeenLastCalledWith("/_emdash/api/plugins/aexeo-emdash/presence",
+        expect.objectContaining({ body: JSON.stringify({ kind }) }));
+    }
+  });
+
   it("distinguishes empty state, authoring, validation and confirmed saves", async () => {
     await expect(read(isManifestData, { manifest: null, present: false })).resolves.toMatchObject({ present: false });
     await expect(read(isManifestData, { present: true })).rejects.toThrow(/Invalid response data/);

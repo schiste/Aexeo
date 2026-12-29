@@ -478,3 +478,7 @@ The data and facts routes now share manifest operations through a KV interface. 
 ### Phase C · Source locations
 
 Shared mapping now takes adapted content directly. Removed the fragment dependency on plugin orchestration. Reviewed UTF-16 boundaries, span and block identity, stale location clearing and missing-source behavior. 121 tests and all compiler and lint checks passed.
+
+### Phase C · Facts and presence clients
+
+Bound four manifest operations and two presence requests to their response guards. Reviewed exact kind, manifest_json, validation-before-save behavior, clipboard sequencing and error propagation. Both typechecks, 46 focused tests, Knip, lint, declaration build and bundle budgets passed.
