@@ -27,7 +27,7 @@ A checked box means discovery (A), a tested fast gate (B), remediation (C) and v
 
 ### Wave 4 · Latency, CPU and memory
 
-- [ ] **#2** Memory leaks and resource cleanup · YELLOW
+- [x] **#2** Memory leaks and resource cleanup · YELLOW
 - [ ] **#3** Data fetching, I/O cascades and sequential async work · YELLOW
 - [ ] **#6** Over-fetching and payload bloat · GREEN
 - [ ] **#10** CPU hotspots and render thrashing · YELLOW
@@ -933,3 +933,7 @@ The repository quality scan flagged unwrap in the Unix evaluator test after the 
 ### Phase C · Browser and child lifetimes
 
 Guarded acquisition, tracing, listener removal and nested page-context and browser shutdown. The child is owned at spawn, stderr drains into a 64 KiB tail and closing stdin starts bounded session shutdown. Test servers stop and join. A one-shot input pipe worker is cancellable on Linux and macOS. Elsewhere an inherited open pipe can outlive the 100 ms join wait. Existing custom commands can still hold stdout or stderr via descendants. Normal teardown does not cover forced process termination. Tested three failed trace starts, setup and close failures, stderr pressure, unread input, child reaping and reuse. 31 focused cases passed with installed Chromium. After moving mock failure selection to an argument and propagating fixture errors, 30 Playwright tests passed again. Reviewed timing, diagnostics, RAII and session replacement. Clippy, quality and gate checks passed.
+
+### Phase D · Verification and review
+
+Enabled fast resource checks and a test-process warning handler. An eleven-listener EventEmitter failed the synthetic probe. Clean-install gate time was 0.66 s with zero findings. Reviewed cancellation races, secondary errors, one-time cleanup, credential handling and original responses. Passed 2,030 Rust tests, 599 plugin and 48 worker tests, WASM suites, 54 Jev and 30 semantic cases. The package suites passed with the warning handler preloaded. Three typechecks, both Clippy passes, Knip, lint, dependency audit including pinned nightly cargo-udeps, Gitleaks, five bundle budgets and public declaration comparisons passed. Generated docs and quality are clean. Non-Unix pipe and termination limitations remain as recorded above.

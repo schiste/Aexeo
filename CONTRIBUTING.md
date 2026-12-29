@@ -56,7 +56,13 @@ npm run check:lifecycle
 npm run check:errors
 npm run check:concurrency
 npm run check:duplication -- --list
+npm run check:resources
 ```
+
+To reproduce CI listener warnings locally, run the package tests with
+`NODE_OPTIONS="--import=$PWD/scripts/fail-listener-leaks.js"` from the
+repository root. This turns Node's `MaxListenersExceededWarning` into a
+test failure, including in child processes.
 
 The duplication check compares Rust, TypeScript, JavaScript and Python
 production sources at 60 tokens with a 2% ceiling. Use the paired locations

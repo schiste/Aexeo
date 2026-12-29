@@ -49,6 +49,7 @@ jobs:
       - run: npm run check:errors
       - run: npm run check:concurrency
       - run: npm run check:duplication
+      - run: npm run check:resources
       - run: python3 scripts/test-module-cycles.py
       - run: python3 scripts/check-module-cycles.py
       - run: pipx run --spec ruff==0.14.10 ruff check --select F401 adapters scripts docs
@@ -95,6 +96,8 @@ jobs:
       - name: Typecheck EmDash plugin
         run: npm run typecheck --prefix packages/aexeo-emdash
       - name: Run EmDash plugin tests
+        env:
+          NODE_OPTIONS: --import=${{ github.workspace }}/scripts/fail-listener-leaks.js
         run: npm test --prefix packages/aexeo-emdash
       # `npm run build` is deliberately NOT in this job. It expands to
       # `sync-version && build:wasm && build:ts && build:bundle`, and
@@ -200,6 +203,8 @@ jobs:
       - name: Check public bundles for private configuration
         run: python3 scripts/check-secret-boundaries.py --dist packages/aexeo-emdash/dist
       - name: Test the plugin against the real WASM
+        env:
+          NODE_OPTIONS: --import=${{ github.workspace }}/scripts/fail-listener-leaks.js
         run: npm run test:wasm --prefix packages/aexeo-emdash
       - name: Measure fresh-process plugin startup
         run: node packages/aexeo-emdash/scripts/test-benchmark-wasm-startup.mjs
@@ -208,8 +213,12 @@ jobs:
       - name: Check both TypeScript projects with type information
         run: npm run check:typed
       - name: Test the worker in workerd with the real WASM
+        env:
+          NODE_OPTIONS: --import=${{ github.workspace }}/scripts/fail-listener-leaks.js
         run: npm test --prefix packages/aexeo-crawl-worker
       - name: Test the configured plugin revision audit in workerd
+        env:
+          NODE_OPTIONS: --import=${{ github.workspace }}/scripts/fail-listener-leaks.js
         run: npm run test:configured-plugin --prefix packages/aexeo-crawl-worker
 
   jev-adapter:
