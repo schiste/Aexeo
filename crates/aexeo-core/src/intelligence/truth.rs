@@ -1,3 +1,5 @@
+mod inference;
+
 use crate::time_shim::Instant;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -235,17 +237,18 @@ pub fn generate_truth_manifest_with_options(site: &Site, curate: bool) -> TruthM
         "preferred and forbidden terminology are not inferred automatically".to_string(),
     ];
 
-    let organization_name = detect_organization_name(site);
-    let organization_website = detect_site_url(site);
-    let organization_category = detect_category(site);
+    let evidence = inference::Evidence::collect(site);
+    let organization_name = evidence.organization_name();
+    let organization_website = evidence.site_url();
+    let organization_category = evidence.category();
     let organization_descriptors = detect_descriptors(site, organization_name.as_deref());
     let product_features = detect_feature_names(site);
-    let product_name = detect_product_name(site, organization_name.as_deref());
+    let product_name = evidence.product_name(organization_name.as_deref());
 
     if let Some(name) = &organization_name {
         provenance.insert(
             "organization.name".to_string(),
-            organization_name_sources(site),
+            evidence.organization_name_sources(),
         );
         if organization_descriptors.is_empty() {
             warnings.push(format!(
@@ -296,7 +299,7 @@ pub fn generate_truth_manifest_with_options(site: &Site, curate: bool) -> TruthM
             if is_org_fallback {
                 vec!["organization_name_fallback".to_string()]
             } else {
-                product_name_sources(site)
+                evidence.product_name_sources()
             },
         );
         // Per-field confidence warnings — surfaced so downstream
@@ -676,226 +679,6 @@ fn validate_entity(
     }
 }
 
-fn detect_organization_name(site: &Site) -> Option<String> {
-    let mut counts = BTreeMap::<String, usize>::new();
-    for page in site.route_pages() {
-        // Skip 404/error pages entirely. Their titles ("Page not
-        // found") and h1s ("Oops") otherwise leak in as candidate
-        // organization names.
-        if looks_like_error_page(page.title.as_deref(), &page.h1_texts) {
-            continue;
-        }
-        if let Some(title) = &page.title {
-            for candidate in title_segments(title) {
-                if is_viable_name(&candidate) && !is_generic_site_label(&candidate) {
-                    *counts.entry(candidate).or_default() +=
-                        if page.route.is_empty() { 5 } else { 3 };
-                }
-            }
-        }
-        for h1 in &page.h1_texts {
-            if is_viable_name(h1) && !is_generic_site_label(h1) {
-                *counts.entry(h1.clone()).or_default() += if page.route.is_empty() { 4 } else { 2 };
-            }
-        }
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            for value in iter_schema_field_values(&payload, "name") {
-                if is_viable_name(&value) && !is_generic_site_label(&value) {
-                    *counts.entry(value).or_default() += 4;
-                }
-            }
-        }
-    }
-    // Strong homepage preference: if any homepage signal exists in
-    // the corpus, prefer the highest-scoring homepage candidate over
-    // any subpage signal regardless of count. The previous "max by
-    // count then quality" let high-frequency listing labels (Blog,
-    // Posts) outvote a single-occurrence homepage signal.
-    if let Some(homepage_winner) = pick_homepage_winner(site, &counts) {
-        return Some(homepage_winner);
-    }
-    counts
-        .into_iter()
-        .max_by(|(left_name, left_count), (right_name, right_count)| {
-            left_count
-                .cmp(right_count)
-                .then_with(|| score_name_quality(right_name).cmp(&score_name_quality(left_name)))
-                .then_with(|| right_name.len().cmp(&left_name.len()))
-        })
-        .map(|(name, _)| name)
-}
-
-/// Restrict to candidates that came from the homepage (route ""):
-/// title segments, h1s, and JSON-LD `name` values. Returns the
-/// highest-scoring one, or None when the homepage produced none.
-fn pick_homepage_winner(site: &Site, overall_counts: &BTreeMap<String, usize>) -> Option<String> {
-    let mut homepage = BTreeMap::<String, usize>::new();
-    for page in site.route_pages() {
-        if !page.route.is_empty() {
-            continue;
-        }
-        if looks_like_error_page(page.title.as_deref(), &page.h1_texts) {
-            continue;
-        }
-        if let Some(title) = &page.title {
-            for candidate in title_segments(title) {
-                if is_viable_name(&candidate) && !is_generic_site_label(&candidate) {
-                    *homepage.entry(candidate).or_default() += 5;
-                }
-            }
-        }
-        for h1 in &page.h1_texts {
-            if is_viable_name(h1) && !is_generic_site_label(h1) {
-                *homepage.entry(h1.clone()).or_default() += 4;
-            }
-        }
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            for value in iter_schema_field_values(&payload, "name") {
-                if is_viable_name(&value) && !is_generic_site_label(&value) {
-                    *homepage.entry(value).or_default() += 4;
-                }
-            }
-        }
-    }
-    homepage
-        .into_iter()
-        .max_by(|(left_name, left_count), (right_name, right_count)| {
-            left_count
-                .cmp(right_count)
-                .then_with(|| score_name_quality(right_name).cmp(&score_name_quality(left_name)))
-                .then_with(|| {
-                    overall_counts
-                        .get(right_name)
-                        .unwrap_or(&0)
-                        .cmp(overall_counts.get(left_name).unwrap_or(&0))
-                })
-        })
-        .map(|(name, _)| name)
-}
-
-fn detect_site_url(site: &Site) -> Option<String> {
-    let mut counts = BTreeMap::<String, usize>::new();
-    for page in site.route_pages() {
-        if page.route.is_empty()
-            && let Some(canonical) = &page.canonical
-            && Url::parse(canonical).is_ok()
-        {
-            *counts.entry(trimmed_root_url(canonical)).or_default() += 5;
-        }
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            for value in iter_schema_field_values(&payload, "url") {
-                if Url::parse(&value).is_ok() {
-                    *counts.entry(trimmed_root_url(&value)).or_default() += 3;
-                }
-            }
-        }
-    }
-    counts
-        .into_iter()
-        .max_by_key(|(_, count)| *count)
-        .map(|(value, _)| value)
-}
-
-fn detect_category(site: &Site) -> Option<String> {
-    let mut software_application = 0;
-    let mut product = 0;
-    let mut website = 0;
-    for page in site.route_pages() {
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            for schema_type in iter_schema_types(&payload) {
-                match schema_type.as_str() {
-                    "SoftwareApplication" => software_application += 1,
-                    "Product" => product += 1,
-                    "WebSite" | "Organization" => website += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
-    if software_application > 0 {
-        Some("software_application".to_string())
-    } else if product > 0 {
-        Some("product".to_string())
-    } else if website > 0 {
-        Some("website".to_string())
-    } else {
-        None
-    }
-}
-
-fn detect_product_name(site: &Site, organization_name: Option<&str>) -> Option<String> {
-    // Inference is now strictly two-tier:
-    //
-    //   1. Strong: a JSON-LD block with @type SoftwareApplication or
-    //      Product declares a `name`. We trust that.
-    //   2. Weak: no schema-typed match exists. Fall back to the
-    //      organization name. We do NOT try to infer the product
-    //      from title segments — that's how Aeptus ended up with
-    //      `products[0].name = "ISO 27001"` (the most-frequent
-    //      title segment across content pages, but not the product).
-    //
-    // Title segments are too noisy to drive product inference on
-    // content sites. The previous algorithm summed +2 per
-    // occurrence regardless of whether the segment had any
-    // semantic relationship to the org or product, so any
-    // sufficiently-repeated content keyword (compliance standard,
-    // technology name, blog topic) outscored the truth.
-    let mut schema_counts = BTreeMap::<String, usize>::new();
-    for page in site.route_pages() {
-        if looks_like_error_page(page.title.as_deref(), &page.h1_texts) {
-            continue;
-        }
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            let types = iter_schema_types(&payload);
-            if !types
-                .iter()
-                .any(|value| matches!(value.as_str(), "SoftwareApplication" | "Product"))
-            {
-                continue;
-            }
-            for value in iter_schema_field_values(&payload, "name") {
-                if is_viable_name(&value) && !is_generic_site_label(&value) {
-                    *schema_counts.entry(value).or_default() += 1;
-                }
-            }
-        }
-    }
-    if !schema_counts.is_empty() {
-        return schema_counts
-            .into_iter()
-            .max_by(|(left_name, left_count), (right_name, right_count)| {
-                left_count
-                    .cmp(right_count)
-                    .then_with(|| {
-                        score_name_quality(right_name).cmp(&score_name_quality(left_name))
-                    })
-                    .then_with(|| right_name.len().cmp(&left_name.len()))
-            })
-            .map(|(value, _)| value);
-    }
-    // Conservative fallback: assume the product name equals the
-    // organization name when there's no schema-typed product on
-    // the site. Editors can correct manually; the manifest will
-    // also carry a low-confidence warning (see
-    // generate_truth_manifest_with_options).
-    organization_name.map(ToString::to_string)
-}
-
 fn detect_feature_names(site: &Site) -> Vec<String> {
     let mut features = site
         .route_pages()
@@ -1020,58 +803,6 @@ fn organization_aliases(site: &Site) -> Vec<String> {
     aliases.into_iter().collect()
 }
 
-fn organization_name_sources(site: &Site) -> Vec<String> {
-    let mut sources = Vec::new();
-    for page in site.route_pages() {
-        if page.route.is_empty()
-            && let Some(title) = &page.title
-            && title_segments(title)
-                .into_iter()
-                .any(|segment| !is_generic_site_label(&segment))
-        {
-            sources.push("homepage:title".to_string());
-        }
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            if iter_schema_field_values(&payload, "name")
-                .into_iter()
-                .any(|value| !is_generic_site_label(&value))
-            {
-                sources.push("schema:name".to_string());
-                break;
-            }
-        }
-    }
-    sources.sort();
-    sources.dedup();
-    sources
-}
-
-fn product_name_sources(site: &Site) -> Vec<String> {
-    let mut sources = Vec::new();
-    for page in site.route_pages() {
-        for block in &page.json_ld_blocks {
-            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
-                continue;
-            };
-            let types = iter_schema_types(&payload);
-            if types
-                .iter()
-                .any(|value| matches!(value.as_str(), "SoftwareApplication" | "Product"))
-            {
-                sources.push("schema:software_or_product".to_string());
-                break;
-            }
-        }
-    }
-    if sources.is_empty() {
-        sources.push("organization_name_fallback".to_string());
-    }
-    sources
-}
-
 fn leading_title_segment(title: &str) -> Option<String> {
     title_segments(title)
         .into_iter()
@@ -1092,16 +823,6 @@ fn title_segments(title: &str) -> Vec<String> {
         .filter(|segment| is_viable_name(segment))
         .map(ToString::to_string)
         .collect()
-}
-
-fn trimmed_root_url(value: &str) -> String {
-    if let Ok(url) = Url::parse(value)
-        && let Some(host) = url.host_str()
-    {
-        let scheme = url.scheme();
-        return format!("{scheme}://{host}");
-    }
-    value.to_string()
 }
 
 fn normalized_words(value: &str) -> BTreeSet<String> {
@@ -1838,6 +1559,82 @@ mod tests {
     }
 
     #[test]
+    fn inference_preserves_nested_duplicates_and_error_page_provenance() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        fs::write(
+            root.join("index.html"),
+            r#"
+            <title>Northwind</title>
+            <link rel="canonical" href="https://home.example/">
+            <script type="application/ld+json">{bad}</script>
+            <script type="application/ld+json">{"@type":"Organization","name":["Orbit","Orbit"]}</script>"#,
+        )?;
+        // A type anywhere in a block qualifies all its names, even in another node.
+        let block = r#"<script type="application/ld+json">{"@graph":[
+            {"@type":["Product","Thing"],"name":"Arc"},
+            {"name":["LongerName","LongerName"]}]}</script>"#;
+        fs::write(root.join("products.html"), block.repeat(256))?;
+        let error = r#"<script type="application/ld+json">{
+            "@type":"SoftwareApplication","name":"Ignored","url":"https://schema.example/path"
+        }</script>"#;
+        fs::write(
+            root.join("missing.html"),
+            format!("<title>404</title>{}", error.repeat(513)),
+        )?;
+
+        let draft = generate_truth_manifest(&load_site(root)?);
+        let org = draft
+            .manifest
+            .organization
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("organization missing"))?;
+        assert_eq!(org.name, "Orbit");
+        assert_eq!(org.website.as_deref(), Some("https://schema.example"));
+        assert_eq!(org.category.as_deref(), Some("software_application"));
+        assert_eq!(draft.manifest.products[0].name, "LongerName");
+        assert_eq!(
+            draft.provenance["organization.name"],
+            ["homepage:title", "schema:name"]
+        );
+        assert_eq!(
+            draft.provenance["products[0].name"],
+            ["schema:software_or_product"; 2]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inference_keeps_homepage_weights_and_overall_tie_break() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        fs::write(
+            root.join("index.html"),
+            r#"
+            <title>Alpha | Beta</title><h1>Gamma</h1>
+            <link rel="canonical" href="https://home.example/path">
+            <script type="application/ld+json">
+                {"@type":"WebSite","name":"Delta","url":"https://other.example"}
+            </script>"#,
+        )?;
+        fs::write(root.join("other.html"), "<title>Beta</title><h1>Beta</h1>")?;
+        let draft = generate_truth_manifest(&load_site(root)?);
+        let org = draft
+            .manifest
+            .organization
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("organization missing"))?;
+        assert_eq!(org.name, "Alpha");
+        assert_eq!(org.website.as_deref(), Some("https://home.example"));
+        assert_eq!(draft.manifest.products[0].name, org.name);
+        assert_eq!(
+            draft.provenance["products[0].name"],
+            ["organization_name_fallback"]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn error_page_heuristic_keeps_pages_that_only_mention_404() {
         for kept in [
             "Top 404 errors guide",
@@ -1879,7 +1676,9 @@ mod tests {
         .unwrap();
         let site = load_site(temp.path()).unwrap();
         assert_eq!(
-            detect_organization_name(&site).as_deref(),
+            inference::Evidence::collect(&site)
+                .organization_name()
+                .as_deref(),
             Some("Top 404 errors guide")
         );
     }
