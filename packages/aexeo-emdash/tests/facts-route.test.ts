@@ -164,3 +164,57 @@ describe("runtime validation at administrative boundaries", () => {
     expect(JSON.stringify(await renderDocumentPanel(ctx.kv, "/a"))).toContain("Evaluation failed");
   });
 });
+
+describe("manifest evaluation failures", () => {
+  const evaluation = { collections: ["pages"], evaluator: async () => ({ ok: true as const, findings: [] }) };
+
+  it.each(["bridge", "decoder"])("records an unavailable check after a %s failure and recovers", async (failure) => {
+    const { ctx } = ctxWith({ [FACTS_KEY]: { organization: { name: "Acme" } } });
+    ctx.content = {
+      list: async () => ({ items: [{ id: "a", type: "pages", status: "published", slug: "a", locale: "en", data: { title: "A", content: [] } }], hasMore: false }),
+      getPublicUrl: async () => "https://example.com/a",
+      getTranslations: async () => ({ translationGroup: "a", translations: [] }),
+    };
+    if (failure === "bridge") bridge.validateFactsManifest.mockRejectedValueOnce(new Error("private diagnostic"));
+    else bridge.validateFactsManifest.mockResolvedValueOnce('{"private diagnostic":true}');
+    const refresh = await handleDataRoute(ctx, { refresh: true, ...evaluation });
+    expect(refresh.summary?.errors).toContainEqual(expect.stringMatching(/manifest.*unavailable/i));
+    const read = await handleDataRoute(ctx, { refresh: false, ...evaluation });
+    expect(read.payload.sitewideFindings).toMatchObject([
+      { rule_id: "FACTS001", severity: "warning", message: expect.stringMatching(/manifest.*unavailable/i) },
+    ]);
+    expect(JSON.stringify([refresh, read])).not.toContain("private diagnostic");
+    const recovered = await handleDataRoute(ctx, { refresh: true, ...evaluation });
+    expect(recovered.payload.sitewideFindings).toEqual([]);
+  });
+
+  it("reports invalid cached checks instead of an empty result", async () => {
+    const { ctx } = ctxWith({ "meta:facts-findings": { findings: [null] } });
+    const read = await handleDataRoute(ctx, { refresh: false, ...evaluation });
+    expect(read.payload.sitewideFindings[0]?.message).toMatch(/manifest.*unavailable/i);
+  });
+
+  it.each(["validate", "save"])("keeps bridge errors out of %s responses", async (kind) => {
+    const { ctx, store } = ctxWith();
+    bridge.validateFactsManifest.mockRejectedValue(new Error("private diagnostic"));
+    await expect(call(ctx, { kind, manifest_json: "{}" })).rejects.toMatchObject({
+      status: 400, message: expect.stringMatching(/^Invalid manifest validation response/),
+    });
+    expect(store.has(FACTS_KEY)).toBe(false);
+  });
+
+  it("keeps JSON parser input snippets out of a save error", async () => {
+    const { ctx, store } = ctxWith();
+    await expect(call(ctx, { kind: "save", manifest_json: "private diagnostic" })).rejects.toMatchObject({
+      status: 400, message: expect.stringMatching(/not json/),
+    });
+    expect(store.has(FACTS_KEY)).toBe(false);
+  });
+
+  it("reports a prompt failure without exposing the bridge exception", async () => {
+    bridge.generateFactsPrompt.mockRejectedValue(new Error("private diagnostic"));
+    await expect(call(ctxWith(DOCUMENT).ctx, { kind: "prompt" })).rejects.toMatchObject({
+      status: 500, message: expect.stringMatching(/prompt.*unavailable/i),
+    });
+  });
+});

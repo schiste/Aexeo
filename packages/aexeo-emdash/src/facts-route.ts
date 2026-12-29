@@ -52,9 +52,15 @@ export async function handleFactsRoute(ctx: RouteContext): Promise<unknown> {
       if (typeof body.manifest_json !== "string" || body.manifest_json.length === 0) {
         throw PluginRouteError.badRequest("manifest_json field is required");
       }
+      let parsed: unknown;
+      try {
+        parsed = parseJson(body.manifest_json);
+      } catch (cause) {
+        throw withCause(PluginRouteError.badRequest("manifest_json is not json. Check the syntax and try again."), cause);
+      }
       return body.kind === "validate"
         ? await handleValidate(ctx, body.manifest_json)
-        : await handleSave(ctx, body.manifest_json);
+        : await handleSave(ctx, body.manifest_json, parsed);
     }
     default:
       throw PluginRouteError.badRequest(
@@ -63,8 +69,22 @@ export async function handleFactsRoute(ctx: RouteContext): Promise<unknown> {
   }
 }
 
+// PluginRouteError serializes details to clients. Retain the cause only on
+// the server error, using the same non-enumerable property as ErrorOptions.
+function withCause(error: PluginRouteError, cause: unknown): PluginRouteError {
+  return Object.defineProperty(error, "cause", { value: cause, writable: true, configurable: true });
+}
+
+async function requireOperation<T>(operation: () => Promise<T>, message: string): Promise<T> {
+  try {
+    return await operation();
+  } catch (cause) {
+    throw withCause(PluginRouteError.internal(message), cause);
+  }
+}
+
 async function handleData(ctx: SandboxCtx): Promise<unknown> {
-  const manifest = await readStoredFacts(ctx.kv);
+  const manifest = await requireOperation(() => readStoredFacts(ctx.kv), "Stored manifest is unavailable.");
   return {
     manifest,
     // The presence flag lets the React component branch on
@@ -75,29 +95,27 @@ async function handleData(ctx: SandboxCtx): Promise<unknown> {
 }
 
 async function handlePrompt(ctx: SandboxCtx): Promise<unknown> {
-  const documents = await readAllDocuments(ctx.kv);
+  const documents = await requireOperation(() => readAllDocuments(ctx.kv), "Indexed documents are unavailable.");
   if (documents.length === 0) {
     throw PluginRouteError.badRequest(
       "no documents indexed yet — click Refresh on the Findings page first, then come back to author the manifest",
     );
   }
-  const prompt = await generateFactsPrompt(JSON.stringify(documents));
+  const prompt = await requireOperation(() => generateFactsPrompt(JSON.stringify(documents)), "Manifest prompt is unavailable.");
   return { prompt };
 }
 
 async function handleValidate(ctx: SandboxCtx, manifest: string) {
-  const documents = await readAllDocuments(ctx.kv);
+  const documents = await requireOperation(() => readAllDocuments(ctx.kv), "Indexed documents are unavailable.");
   try {
     const raw = await validateFactsManifest(manifest, JSON.stringify(documents));
     return parseFactValidationResult(raw);
-  } catch (error) {
-    throw PluginRouteError.badRequest(
-      error instanceof Error ? error.message : String(error),
-    );
+  } catch (cause) {
+    throw withCause(PluginRouteError.badRequest("Invalid manifest validation response. Check the manifest and try again."), cause);
   }
 }
 
-async function handleSave(ctx: SandboxCtx, manifest: string): Promise<unknown> {
+async function handleSave(ctx: SandboxCtx, manifest: string, parsed: unknown): Promise<unknown> {
   // Always validate the exact string being saved, even after a successful preview.
   const { validation } = await handleValidate(ctx, manifest);
   if (!validation.valid || validation.errors.length > 0) {
@@ -105,15 +123,7 @@ async function handleSave(ctx: SandboxCtx, manifest: string): Promise<unknown> {
       `manifest does not pass shape validation: ${validation.errors.slice(0, 3).join("; ")}`,
     );
   }
-  let parsed: unknown;
-  try {
-    parsed = parseJson(manifest);
-  } catch (error) {
-    throw PluginRouteError.badRequest(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
   if (!isObject(parsed)) throw PluginRouteError.badRequest("manifest must be an object");
-  await saveManifest(ctx.kv, parsed);
+  await requireOperation(() => saveManifest(ctx.kv, parsed), "Manifest storage is unavailable. Reload to check the saved version.");
   return { saved: true };
 }

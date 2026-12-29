@@ -615,3 +615,7 @@ All three commands now handle malformed status lines and truncated responses thr
 ### Phase C · Local history
 
 Missing files remain optional. Invalid trend JSON, read errors, failed retention and checkpoint cleanup now surface. Numeric history retention preserves named progress reports. Three failing scenarios reproduced and 162 Rust tests passed. Python gate fell to seven. Reviewed NotFound handling and file naming.
+
+### Phase C · Manifest failures
+
+Bridge exceptions, malformed results and inaccessible cached checks now produce an unavailable FACTS001 warning. The refresh reports incomplete work. Route failures keep a server cause and safe client text. Seven failures reproduced. Both typechecks, 23 focused tests and combined route and admin checks passed. Reviewed field names and state writes.
