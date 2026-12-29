@@ -257,4 +257,35 @@ A new setup test reproduced plaintext storage. URL input with credentials, queri
 
 ### Phase D · Configuration verification
 
-CI runs the source gate and a TypeScript process.env lint rule. Both rejected a synthetic read and the source gate caught import.meta.env as well. The source and bundle scans passed in 0.17 s and 0.03 s respectively. The 9.18 MB Gitleaks snapshot was clean in 1.46 s standalone and 3.45 s under concurrent compilation. Timings exclude installation. No hard wall-clock guarantee under load.\n\nRechecked 37 workerd tests after both WASM builds. Knip, Oxlint, Ruff and repository quality passed with two existing nonblocking array-construction warnings. Reviewed all batches for unchanged routes, response and entry types, auth ordering and propagated failures. Github validation on the dependency fix in #1177 now passes all nine jobs. Newer runs are still pending.
+CI runs the source gate and a TypeScript process.env lint rule. Both rejected a synthetic read and the source gate caught import.meta.env as well. The source and bundle scans passed in 0.17 s and 0.03 s respectively. The 9.18 MB Gitleaks snapshot was clean in 1.46 s standalone and 3.45 s under concurrent compilation. Timings exclude installation. No hard wall-clock guarantee under load.
+
+Rechecked 37 workerd tests after both WASM builds. Knip, Oxlint, Ruff and repository quality passed with two existing nonblocking array-construction warnings. Reviewed all batches for unchanged routes, response and entry types, auth ordering and propagated failures. GitHub validation on the dependency fix in #1177 now passes all nine jobs. Newer runs are still pending.
+
+## #5 · Type safety and boundary validation
+
+### Phase A · Discovery at b04cab9
+
+Both TypeScript projects already require strict mode and checked indices. No Python type ignores, SQL row adapters, money amounts or user/organization ID pair surfaced. Keep published string IDs and distinguish internal audit and gate identities at the review boundary. Generated WASM glue stays behind its hand-written adapter. Line references below use E/ and W/ as above.
+
+| Location | Defect or exclusion | Risk and proposed action |
+| --- | --- | --- |
+| L/commands/content.rs:211,238 and crates/aexeo-emdash-bridge/src/wasm.rs:158,183,245,410,423,462 | Typed map and value reads accept duplicate object keys before checking coverage. | Reuse the contracts unique-key decoder at bounded inputs. Preserve permissive v1 and open CMS extras. Validate present capability flags and arrays at :249–263. |
+| W/src/worker.ts:150–161, W/src/content-presets.ts:46,57,93–126 | Seven raw parses, unchecked request and report assertions. | Narrow config, collections, findings, projections and reports. Keep malformed request 400, invalid bridge document 500 and provider failure semantics for both response versions. |
+| E/src/evaluator.ts:22, E/src/configured.ts:147,624, E/src/content.ts:88,129,204,227,286 | Bridge casts let malformed scores, projections and gates reach callers. | Use checked adapters before returning typed values. Retain extension fields and all declaration shapes. |
+| E/src/sidecar.ts:118–155, E/src/plugin.ts:1397–1425,1481–1491, E/src/data-route.ts:177,246, E/src/findings-view.ts:295,491 | Items of findings arrays are trusted, gate values are coerced and KV shapes assumed. | Check legacy and current envelopes, document metadata and assessment fields before rendering or persistence. |
+| E/src/facts-route.ts:47,99,124–140, E/src/data-route.ts:375 | Validation arrays and booleans are asserted. | Verify validation results before write or display. Retain Rust manifest checks and bad request handling. |
+| E/src/presence-route.ts:75,89,98, E/src/presence-check.ts:119,190,242,287,366 | Unchecked cached and remote results. | Narrow provider responses and cached values. Keep missing and unavailable separate. |
+| E/src/admin/Findings.tsx:89,110, PillarView.tsx:66,87, Facts.tsx:67,87,108,355, EntityPresence.tsx:338, RevisionReviews.tsx:24 | Seven JSON response casts hand unverified data to the UI. | Decode the shared success/error envelope and route-specific payloads. |
+| E/src/review-dispositions.ts:38–44,78–110, E/src/revision-audit.ts:165,216,251,295,385–391 | KV history and review identity assumed, nullable field and callback assertions. | Check revision identity, history and event shape. Carry correlated fields together and narrow active callbacks. |
+| E/src/adapter.ts:181,359,436,450,628,692, E/src/inventory.ts:148–201, E/src/plugin.ts:608,1010–1037, E/src/cms-coverage.ts:47, E/src/data-route.ts:312 | Non-null assertions and a portable block double cast obscure actual bounds. | Narrow elements and iterate paired values. Preserve item order, coverage and bounded concurrency. |
+| E/src/plugin.ts:479,497,526, E/src/sandbox-list-coverage.ts:17, E/src/revision-audit.ts:98 | Parsed values already checked or cloned for an exact digest. | Use the common unknown-returning parser without changing existing validation or digest inputs. |
+| E/src/wasm-init.ts:102–104, E/src/configured.ts:301–342,433–445 | Generated WebAssembly bindings and host registration types. | Isolate generated ABI casts. Check whether host adapters can replace registration casts without changing host signatures. |
+| adapters/jev/evaluate.py:14,38–46,58–62,72–78 | A probe accepted True as ID 1, empty IDs, null claims and array sources. | Require nonblank strings before indexing or binding snapshots. Retain unsourced claims where permitted. Python adapter parsers already reject duplicate keys and nonfinite numbers. |
+
+### Phase B · Typed ingress gates
+
+The Oxlint fixture on the real sources found 26 raw parses, 12 direct HTTP JSON reads and 29 non-null assertions in 0.11 s. A second 0.09 s check found the double cast at adapter.ts:692 and verified strict Python adapter parsers. Keep the two generated ABI conversions in wasm-init.ts. The new rules will enter CI after these findings are fixed. Regression fixtures cover runtime data that lint cannot distinguish.
+
+### Phase C · Jev record binding
+
+Synthetic explicit any, suppression comments and raw Python JSON reads were rejected by the new gates. Thirteen malformed record cases failed before remediation. The saved and live evaluators now index nonblank string IDs, refuse duplicates and compare validated claim and source strings. Reviewed partial inventory behavior, including unreviewed claims without sources. All 43 Jev tests passed with the real CLI.
