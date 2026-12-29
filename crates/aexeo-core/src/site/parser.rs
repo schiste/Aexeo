@@ -17,7 +17,7 @@ use super::markup::{
 use super::{
     AlternateLink, Block, DetailsBlock, ImageReference, JsonLdBlock, Link, Page, PreBlock,
     capture_route_for_relative_path, classify_page_kind, decode_url_path, normalize_internal_href,
-    strip_tags,
+    strip_tags, style_hides_content,
 };
 
 pub(super) fn read_page_source(path: &Path, root: &Path) -> Result<(String, String)> {
@@ -331,86 +331,6 @@ fn has_hidden_inline_style(snippet: &str) -> bool {
         return false;
     };
     style_hides_content(&style)
-}
-
-pub(crate) fn style_hides_content(style: &str) -> bool {
-    // This recognizes only a small literal subset of CSS. Track the last
-    // recognized declaration for each property, respecting !important; an
-    // unknown value cannot safely cancel an earlier hiding declaration.
-    let mut display = None;
-    let mut visibility = None;
-    let mut content_visibility = None;
-    for declaration in style.split(';') {
-        let Some((property, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let (value, important) = match value.split_once('!') {
-            Some((value, priority)) if priority.trim().eq_ignore_ascii_case("important") => {
-                (value.trim(), true)
-            }
-            Some(_) => continue,
-            None => (value.trim(), false),
-        };
-        let property = property.trim();
-        let (slot, hidden) = if property.eq_ignore_ascii_case("display") {
-            let hidden = if value.eq_ignore_ascii_case("none") {
-                Some(true)
-            } else if [
-                "block",
-                "inline",
-                "inline-block",
-                "flex",
-                "inline-flex",
-                "grid",
-                "inline-grid",
-                "flow-root",
-                "contents",
-                "table",
-                "list-item",
-            ]
-            .iter()
-            .any(|candidate| value.eq_ignore_ascii_case(candidate))
-            {
-                Some(false)
-            } else {
-                None
-            };
-            (&mut display, hidden)
-        } else if property.eq_ignore_ascii_case("visibility") {
-            let hidden =
-                if value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("collapse") {
-                    Some(true)
-                } else if value.eq_ignore_ascii_case("visible") {
-                    Some(false)
-                } else {
-                    None
-                };
-            (&mut visibility, hidden)
-        } else if property.eq_ignore_ascii_case("content-visibility") {
-            let hidden = if value.eq_ignore_ascii_case("hidden") {
-                Some(true)
-            } else if value.eq_ignore_ascii_case("visible") || value.eq_ignore_ascii_case("auto") {
-                Some(false)
-            } else {
-                None
-            };
-            (&mut content_visibility, hidden)
-        } else {
-            continue;
-        };
-        if !matches!(*slot, Some((_, true))) || important {
-            if let Some(hidden) = hidden {
-                *slot = Some((hidden, important));
-            } else if matches!(*slot, Some((true, _))) {
-                // An unknown value might be a valid higher-priority hiding
-                // declaration, so a later lower-priority value cannot clear it.
-                *slot = Some((true, important));
-            }
-        }
-    }
-    [display, visibility, content_visibility]
-        .into_iter()
-        .any(|state| matches!(state, Some((true, _))))
 }
 
 /// Text of a fragment without the elements marked hidden. A hidden element with

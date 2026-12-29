@@ -510,3 +510,7 @@ Moved redirect consistency into the link graph module. Reviewed the unchanged pr
 ### Phase C · Crawler runtime
 
 After moving origin handling and fetch outcomes, the graph still found two paths through retry_backoff and is_retryable_response in runtime/http.rs:258,265,269. Extracted the unchanged backoff and status classification into transport policy. Verified retries, timing, URL handling, credential boundaries and ordering with the runtime suite. No runtime source cycle remains.
+
+### Phase C · Site primitives
+
+Route normalization and hidden-style recognition now live in dedicated helpers below the site parser. Verified original function text, crate exports, DOM order and fallback handling. 36 site tests, formatting and diff checks passed.
