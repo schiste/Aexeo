@@ -734,3 +734,7 @@ Two late completions replaced current results when documents were identical. A n
 ### Phase C · File and checkpoint ownership
 
 Stable sibling locks cover command artifacts, retention and trends. Checkpoint paths are leased before resume through cleanup. Reused the private atomic writer with existing modes and synced replacement. Reviewed lock order, missing inputs and cleanup on error. Ten-way writes, lease release and 32 focused tests passed. Linux and macOS use flock, Windows exclusive open, other platforms exclusive creation with stale markers possible after crashes. Only Linux was executed. Same-second snapshots keep the existing shared filename. Each trend append survives.
+
+### Phase C · IndexNow submissions
+
+Lock the resolved ledger across attempt allocation, POST and atomic publication. Compare the observed retry generation under lock. Ten explicit callers retained ten attempts. Ten waiters on one retryable attempt made one 429 request. Ten subsequent concurrent retry callers made one successful POST. All 17 tests passed. Reviewed URL identity, rejected responses and no replay after recorded acceptance. The remote crash window remains.
