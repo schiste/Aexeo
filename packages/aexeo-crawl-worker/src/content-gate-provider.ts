@@ -14,22 +14,30 @@ export async function providerResults(provider: ContentGateProvider, input: unkn
     body: JSON.stringify({ input, preset, collection: collection ?? null }),
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`content gate provider returned HTTP ${response.status}`);
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_PROVIDER_BYTES) throw new Error("content gate provider response too large");
+  if (!response.ok || Number(response.headers.get("content-length") ?? 0) > MAX_PROVIDER_BYTES) {
+    // A provider can reject or stall cancellation. Preserve the original error.
+    void response.body?.cancel().catch(() => console.warn("Could not cancel provider response stream"));
+    if (!response.ok) throw new Error(`content gate provider returned HTTP ${response.status}`);
+    throw new Error("content gate provider response too large");
+  }
   if (!response.body) throw new Error("content gate provider returned an empty response");
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let size = 0;
   let text = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_PROVIDER_BYTES) {
-      await reader.cancel();
-      throw new Error("content gate provider response too large");
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_PROVIDER_BYTES) {
+        void reader.cancel().catch(() => console.warn("Could not cancel provider response stream"));
+        throw new Error("content gate provider response too large");
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+  } finally {
+    reader.releaseLock();
   }
   text += decoder.decode();
   let parsed: unknown;
