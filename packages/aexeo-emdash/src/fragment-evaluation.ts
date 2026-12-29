@@ -1,3 +1,4 @@
+import { isObject } from "./json.js";
 import { adaptContentItem, type CustomBlockMappings, type EmdashContentItem } from "./adapter.js";
 import type { ContentPresetOptions } from "./content-evaluator.js";
 import type { ContentReport } from "./content.js";
@@ -20,7 +21,8 @@ export async function evaluateFragments(
   const configured = preset.fragmentFieldsByCollection;
   if (!configured || !Object.hasOwn(configured, collection) || (preset.collections && !preset.collections.includes(collection))) return [];
   const fields = configured[collection];
-  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return [{ field: "*", preset: "", status: "not_checked", reason: "fragment_configuration_invalid" }];
+  if (!isObject(fields)) return [{ field: "*", preset: "", status: "not_checked", reason: "fragment_configuration_invalid" }];
+  const source = item?.type === collection && isObject(item.data) ? item : undefined;
   const assessments: FragmentAssessment[] = [];
   for (const field of Object.keys(fields)) {
     const name = selectFragmentPreset(preset, collection, field);
@@ -28,16 +30,16 @@ export async function evaluateFragments(
       assessments.push({ field, preset: "", status: "not_checked", reason: "fragment_preset_invalid" });
       continue;
     }
-    if (!item || item.type !== collection || !item.data || typeof item.data !== "object" || Array.isArray(item.data)) {
+    if (!source) {
       assessments.push({ field, preset: name, status: "not_checked", reason: "fragment_source_unavailable" });
       continue;
     }
-    if (!Object.hasOwn(item.data, field)) {
+    if (!Object.hasOwn(source.data, field)) {
       assessments.push({ field, preset: name, status: "not_checked", reason: "fragment_field_unavailable" });
       continue;
     }
     try {
-      const adapted = adaptContentItem(item, { route: document.route, contentFields: [field], ...(blockMappings ? { blockMappings } : {}) });
+      const adapted = adaptContentItem(source, { route: document.route, contentFields: [field], ...(blockMappings ? { blockMappings } : {}) });
       if (fragmentListStructureAttested(preset.fragmentListStructureCompleteByCollection, collection, field)) {
         adapted.document.list_structure_complete = true;
       }

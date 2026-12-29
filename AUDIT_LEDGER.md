@@ -402,3 +402,7 @@ Before the fix, the regression test failed on all four malformed checkpoint valu
 ### Phase C · Stored and remote inputs
 
 Narrow revision snapshots, provider responses, inventory pages and crawl IDs as objects. Treat candidate serialization as unknown because unsupported top-level values can produce no JSON. Reviewed the mismatch and invalid-page exits before storage or adaptation. Typed gate, lint, both compiler checks and the combined 146-case focused suite passed.
+
+### Phase C · Fragment inputs
+
+Resolve the source and verify the host data once before iterating fragment fields. Keep per-field status, missing-field handling and adaptation errors. Rechecked the projected source path and empty settings. Typed lint, both compiler checks and the 146 focused tests passed.

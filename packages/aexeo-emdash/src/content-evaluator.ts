@@ -1,3 +1,4 @@
+import { isObject } from "./json.js";
 import { collectionListStructureAttested } from "./list-structure-attestation.js";
 import { emptyPresetSelectionCounts, selectContentPreset, type PresetSelectionCounts } from "./preset-selection.js";
 import { emitTelemetry } from "./telemetry.js";
@@ -158,7 +159,7 @@ export function withContentPreset(
           let status: EvidenceSourceTelemetry["status"] = "error";
           try {
             const sources = await evidenceProvider({ route: document.route, preset: name, collection });
-            if (!sources || typeof sources !== "object" || Array.isArray(sources) ||
+            if (!isObject(sources) ||
                 Object.entries(sources).some(([key, value]) => !key || typeof value !== "string")) {
               throw new Error("invalid evidence sources");
             }
