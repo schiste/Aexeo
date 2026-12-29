@@ -1,24 +1,10 @@
 import { withKvWrite } from "./kv-write.js";
 import { parseFactValidationResult, passesManifestShape } from "./facts-schema.js";
+import { invalidateManifestFindings, MANIFEST_FINDINGS_KEY, MISSING, UNAVAILABLE, unavailable } from "./manifest-cache.js";
 import { FACTS_KEY, readAllDocuments, readStoredFacts, type KvNamespace } from "./plugin.js";
 import { readStoredFindings } from "./stored-records.js";
 import type { Finding } from "./types.js";
 import { validateFactsManifest } from "./wasm-init.js";
-
-// KV slot for cached manifest-state findings. Populated on refresh,
-// consumed on data-path reads. Outside the `findings:` prefix so the
-// engine's per-route persist loop never overwrites it.
-const MANIFEST_FINDINGS_KEY = "meta:facts-findings";
-
-const UNAVAILABLE = "Truth manifest validation is unavailable. Refresh the findings to try again.";
-
-function unavailable(): Finding {
-  return {
-    rule_id: "FACTS001", message: UNAVAILABLE, severity: "warning", path: "",
-    line: 0, column: 0, scope: "sitewide", suggestion: null,
-    layers: { primary: "entity_legitimacy", secondaries: [] },
-  };
-}
 
 export async function readManifestStateFindings(kv: KvNamespace): Promise<Finding[]> {
   try {
@@ -31,13 +17,12 @@ export async function readManifestStateFindings(kv: KvNamespace): Promise<Findin
   }
 }
 
-// Save first. Both the save and refresh paths derive findings from the
-// stored manifest and the current set of documents.
+// Withdraw validation before the write, even if the host writes the new
+// manifest and then reports a failure.
 export async function saveManifest(kv: KvNamespace, manifest: Record<string, unknown>): Promise<void> {
   await withKvWrite(kv, async () => {
+    await invalidateManifestFindings(kv);
     await kv.set(FACTS_KEY, manifest);
-    // Previous findings cannot describe the newly saved manifest.
-    await kv.set(MANIFEST_FINDINGS_KEY, { findings: [unavailable()] });
   });
   await persistManifestStateFindings(kv);
 }
@@ -87,8 +72,7 @@ async function deriveManifestStateFindings(
     return [
       {
         rule_id: "FACTS001",
-        message:
-          "No truth manifest authored yet. Open the Truth manifest page to generate an LLM authoring prompt and save your facts.json.",
+        message: MISSING,
         severity: "warning",
         path: "",
         line: 0,

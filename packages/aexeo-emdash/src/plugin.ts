@@ -1,4 +1,5 @@
 import { withKvWrite } from "./kv-write.js";
+import { documentWrites, type DocumentWrites } from "./manifest-cache.js";
 import { cancelSave, withSaveTurn, collisionIndex, coversOwners, isOlderRevision, parseRouteCollision, type RouteCollision } from "./route-lifecycle.js";
 import { withCmsSourceLocation } from "./cms-source-location.js";
 import { hostLog } from "./host-log.js";
@@ -497,9 +498,10 @@ export async function handleAfterDelete(
   const { id, collection } = event;
   cancelSave(ctx.kv, collection, id);
   return withKvWrite(ctx.kv, async () => {
+    const writes = documentWrites(ctx.kv);
     for (const { key, value } of await listOwnedDocuments(ctx.kv, collection, id)) {
       // oxlint-disable-next-line no-await-in-loop -- Finish each guarded deletion before mutating another record for this identity.
-      await deleteOwnedDocumentLocked(ctx.kv, key, value);
+      await deleteOwnedDocumentLocked(writes, key, value);
     }
   });
 }
@@ -708,7 +710,7 @@ export async function handleAfterSaveConfigured(
       hostLog(ctx.log, "error", "Aexeo afterSave adaptation failed");
       const previous = prior.length === 1 ? prior[0]?.value : undefined;
       if (previous !== undefined) await withKvWrite(ctx.kv, async () => {
-        if (current()) await markAdaptationUnavailableLocked(ctx, content, previous);
+        if (current()) await markAdaptationUnavailableLocked(ctx, documentWrites(ctx.kv), content, previous);
       });
       return;
     }
@@ -722,7 +724,7 @@ export async function handleAfterSaveConfigured(
     const stored: StoredDocument = { document, meta: adapted.meta };
     const saved = await withKvWrite(kv, async () => {
       if (!current()) return false;
-      const persisted = await persistDocumentLocked(ctx, stored);
+      const persisted = await persistDocumentLocked(documentWrites(kv), stored);
       switch (persisted.status) {
         case "changed":
           hostLog(log, "info", "Aexeo afterSave discarded: document changed while saving");
@@ -851,7 +853,7 @@ export type EvaluatorFn = ((
 // Invalidate the evaluated snapshot as well as its findings, so an older
 // in-flight evaluation cannot subsequently restore results for that snapshot.
 async function markAdaptationUnavailableLocked(
-  ctx: SandboxCtx, item: EmdashContentItem, previous: StoredDocument,
+  ctx: SandboxCtx, writes: DocumentWrites, item: EmdashContentItem, previous: StoredDocument,
 ): Promise<void> {
   if (isOlderRevision(item.updatedAt, previous.meta.updatedAt) || await isSuperseded(ctx.kv, previous)) return;
   const unavailable: StoredDocument = {
@@ -863,7 +865,7 @@ async function markAdaptationUnavailableLocked(
       ...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
     },
   };
-  if ((await persistDocumentLocked(ctx, unavailable)).status !== "saved" || await isSuperseded(ctx.kv, unavailable)) return;
+  if ((await persistDocumentLocked(writes, unavailable)).status !== "saved" || await isSuperseded(ctx.kv, unavailable)) return;
   recordContentCoverage(ctx, [unavailable.document]);
   await ctx.kv.set(findingsKey(unavailable.document.route), {
     route: unavailable.document.route, findings: [],
@@ -1063,6 +1065,7 @@ export async function evaluateAndPersistAll(
   const withheldRoutes = new Set(duplicateRoutes);
   await withKvWrite(kv, async () => {
     if (latestRefresh.get(kv) !== attempt) return;
+    const writes = documentWrites(kv);
     for (const [route, collision] of collisionsAtStart) {
       if (!documentRoutes.has(route) && !coversOwners(collision, scannedCollections)) {
         summary.errors.push("A previous route collision requires a complete refresh of all affected collections.");
@@ -1129,7 +1132,7 @@ export async function evaluateAndPersistAll(
         for (const stored of storedByCollection.get(collection)?.get(item.id) ?? []) {
           if (documentRoutes.has(stored.document.route)) continue;
           // oxlint-disable-next-line no-await-in-loop -- Invalidating one revision can remove other routes for the same identity.
-          await markAdaptationUnavailableLocked(ctx, item, stored);
+          await markAdaptationUnavailableLocked(ctx, writes, item, stored);
         }
       }
     }
@@ -1141,9 +1144,12 @@ export async function evaluateAndPersistAll(
     for (const stored of adaptedByRoute.values()) {
       const route = stored.document.route;
       const initial = initialByRoute.get(route) ?? null;
+      // New routes always change validation inputs. Overlap the one cache
+      // read with the ownership check, then invalidate only if it passes.
       // oxlint-disable-next-line no-await-in-loop -- Read the current owner immediately before its write, after earlier mutations.
       const [current, cached] = await Promise.all([
         readStoredDocument(kv, route), preflight.has(route) ? kv.get(findingsKey(route)) : null,
+        initial === null ? writes.prepare() : undefined,
       ]);
       // A save or delete may land while listing or adapting, including at the
       // same timestamp. Keep that newer state and do not evaluate the stale
@@ -1155,7 +1161,7 @@ export async function evaluateAndPersistAll(
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- Complete the checked write before validating the next owner's snapshot.
-      if (!await replaceDocumentLocked(kv, current, stored, cached)) changedRoutes.add(route);
+      if (!await replaceDocumentLocked(writes, current, stored, cached)) changedRoutes.add(route);
     }
     if (changedRoutes.size) {
       hostLog(ctx.log, "info", "aexeo.refresh_concurrent_changes", { routes: changedRoutes.size });
@@ -1388,9 +1394,10 @@ type SaveOutcome =
   | { status: "collision"; existing: StoredDocument | null; owners: string[] };
 
 // Recheck revisions after adaptation, before evaluating any claim on a route.
-async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): Promise<SaveOutcome> {
+async function persistDocumentLocked(writes: DocumentWrites, stored: StoredDocument): Promise<SaveOutcome> {
+  const { kv } = writes;
   const route = stored.document.route;
-  const sameEntry = await listOwnedDocuments(ctx.kv, stored.meta.collection, stored.meta.id);
+  const sameEntry = await listOwnedDocuments(kv, stored.meta.collection, stored.meta.id);
   if (
     sameEntry.some(({ value: previous }) =>
       isOlderRevision(stored.meta.updatedAt, previous.meta.updatedAt),
@@ -1398,7 +1405,7 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
   ) {
     return { status: "older" };
   }
-  const [existing, cached] = await Promise.all([readStoredDocument(ctx.kv, route), ctx.kv.get(findingsKey(route))]);
+  const [existing, cached] = await Promise.all([readStoredDocument(kv, route), kv.get(findingsKey(route))]);
   const collision = parseRouteCollision(cached);
   if (collision || (existing && (existing.meta.id !== stored.meta.id || existing.meta.collection !== stored.meta.collection))) {
     const owners = existing ? [existing.meta.collection, stored.meta.collection] : [stored.meta.collection];
@@ -1408,26 +1415,34 @@ async function persistDocumentLocked(ctx: SandboxCtx, stored: StoredDocument): P
   for (const { key, value: previous } of sameEntry) {
     if (previous.document.route === route) continue;
     // oxlint-disable-next-line no-await-in-loop -- Finish each guarded removal of the old identity before claiming its new route.
-    if (!await deleteOwnedDocumentLocked(ctx.kv, key, previous)) return { status: "changed" };
+    if (!await deleteOwnedDocumentLocked(writes, key, previous)) return { status: "changed" };
     moved = true;
   }
-  if (moved) {
-    // Cleanup can yield to another client claiming the destination.
-    const [current, result] = await Promise.all([readStoredDocument(ctx.kv, route), ctx.kv.get(findingsKey(route))]);
-    if ((existing === null ? current !== null : !sameStoredDocument(existing, current)) ||
-        JSON.stringify(result) !== JSON.stringify(cached)) return { status: "changed" };
-  }
-  return await replaceDocumentLocked(ctx.kv, existing, stored, cached) ? { status: "saved" } : { status: "changed" };
+  // Cleanup can yield to another client claiming the destination.
+  if (moved && !await sameRouteSnapshot(kv, route, existing, cached)) return { status: "changed" };
+  return await replaceDocumentLocked(writes, existing, stored, cached) ? { status: "saved" } : { status: "changed" };
+}
+
+async function sameRouteSnapshot(kv: KvNamespace, route: string, previous: StoredDocument | null, cached: unknown) {
+  const [current, result] = await Promise.all([readStoredDocument(kv, route), kv.get(findingsKey(route))]);
+  return (previous === null ? current === null : sameStoredDocument(previous, current)) &&
+    (cached == null ? result == null : JSON.stringify(result) === JSON.stringify(cached));
 }
 
 // Findings and documents occupy separate slots. Withdraw revision-specific
 // evidence first, so a failed result write leaves no previous assessment.
 // Fragment inputs can change without changing the projected document.
 async function replaceDocumentLocked(
-  kv: KvNamespace, previous: StoredDocument | null, next: StoredDocument, cached: unknown,
+  writes: DocumentWrites, previous: StoredDocument | null, next: StoredDocument, cached: unknown,
 ): Promise<boolean> {
+  const { kv } = writes;
   const route = next.document.route;
   const changed = !sameStoredDocument(next, previous);
+  const pending = changed && writes.beforeChange(previous, next);
+  if (pending) {
+    await pending;
+    if (!await sameRouteSnapshot(kv, route, previous, cached)) return false;
+  }
   if (cached != null && !parseRouteCollision(cached) && (changed || (isObject(cached) && cached.fragments !== undefined))) {
     const sameOwner = previous?.meta.id === next.meta.id && previous.meta.collection === next.meta.collection;
     const graph = sameOwner && hasCompleteBody(next.document)
@@ -1435,9 +1450,7 @@ async function replaceDocumentLocked(
       : [];
     if (graph.length > 0) await kv.set(findingsKey(route), { route, findings: graph });
     else await kv.delete(findingsKey(route));
-    const [current, result] = await Promise.all([readStoredDocument(kv, route), kv.get(findingsKey(route))]);
-    if (previous === null ? current !== null : !sameStoredDocument(previous, current)) return false;
-    if (graph.length > 0 ? JSON.stringify(result) !== JSON.stringify({ route, findings: graph }) : result != null) return false;
+    if (!await sameRouteSnapshot(kv, route, previous, graph.length > 0 ? { route, findings: graph } : null)) return false;
   }
   if (changed) await kv.set(documentKey(route), next);
   return true;
@@ -1448,11 +1461,14 @@ async function readRouteCollision(kv: KvNamespace, route: string): Promise<Route
 }
 
 async function deleteOwnedDocumentLocked(
-  kv: KvNamespace, key: string, expected: StoredDocument, coveredCollision?: RouteCollision,
+  writes: DocumentWrites, key: string, expected: StoredDocument, coveredCollision?: RouteCollision,
 ): Promise<boolean> {
+  const { kv } = writes;
   const route = expected.document.route;
+  if (key !== documentKey(route)) return false;
+  await writes.beforeChange();
   // A prefix listing can go stale during cleanup of an earlier route.
-  if (key !== documentKey(route) || !sameStoredDocument(expected, await readStoredDocument(kv, route))) return false;
+  if (!sameStoredDocument(expected, await readStoredDocument(kv, route))) return false;
   if (!await kv.delete(key)) return false;
   return deleteOrphanedFindingsLocked(kv, route, coveredCollision);
 }
@@ -1499,6 +1515,7 @@ async function removeStaleDocumentsLocked(
   initialCollisions: ReadonlyMap<string, RouteCollision>,
 ): Promise<void> {
   const entries = await ctx.kv.list<unknown>("document:");
+  const writes = documentWrites(ctx.kv);
   for (const entry of entries) {
     const stored = toStoredDocument(entry.value);
     if (
@@ -1515,7 +1532,7 @@ async function removeStaleDocumentsLocked(
     if (collision?.snapshot !== initialCollisions.get(stored.document.route)?.snapshot ||
         (collision && !coversOwners(collision, scannedCollections))) continue;
     // oxlint-disable-next-line no-await-in-loop -- Finish this checked deletion before observing the next stale route.
-    await deleteOwnedDocumentLocked(ctx.kv, entry.key, stored, collision ?? undefined);
+    await deleteOwnedDocumentLocked(writes, entry.key, stored, collision ?? undefined);
   }
 }
 
