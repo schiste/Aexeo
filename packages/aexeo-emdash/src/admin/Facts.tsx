@@ -15,6 +15,7 @@
 // not generation.
 
 import * as React from "react";
+import { ManifestUpdates } from "./PillarView.js";
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { loadManifest, loadManifestPrompt, saveManifest, validateManifest } from "./manifest-api.js";
 import { canSave, initialEditor, manifestEditor } from "./manifest-editor.js";
@@ -47,6 +48,7 @@ export function ManifestStatus({ data, error, retry }: {
 }
 
 export function Facts(): React.JSX.Element {
+  const updates = React.useContext(ManifestUpdates);
   const [data, setData] = useState<ManifestData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editor, dispatch] = useReducer(manifestEditor, initialEditor);
@@ -129,6 +131,8 @@ export function Facts(): React.JSX.Element {
       if (signal.aborted) return;
       setToast("Manifest saved. Site truth score will reflect it on next refresh.");
       setLoadError(null);
+      setData(null);
+      updates?.saved();
       await loadCurrent(true);
     } catch (err) {
       if (signal.aborted) return;
@@ -137,7 +141,7 @@ export function Facts(): React.JSX.Element {
         `Save failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  }), [commands, draft, loadCurrent, validationOk]);
+  }), [commands, draft, loadCurrent, updates, validationOk]);
 
   return (
     <div className="space-y-6 p-4">

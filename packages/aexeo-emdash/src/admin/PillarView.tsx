@@ -49,6 +49,8 @@ export function pillarRequests(layer: Layer) {
   };
 }
 
+export const ManifestUpdates = React.createContext<{ revision: number; saved: () => void } | null>(null);
+
 type PillarProps = { layer: Layer; extraSlot?: React.ReactNode };
 
 export function PillarView(props: PillarProps): React.JSX.Element {
@@ -58,12 +60,19 @@ export function PillarView(props: PillarProps): React.JSX.Element {
 
 function PillarContent({ layer, extraSlot }: PillarProps): React.JSX.Element {
   const { load, update } = React.useMemo(() => pillarRequests(layer), [layer]);
-  const { state, retry, refresh } = useResource(load, update);
-  if (state.status === "loading") {
-    return <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>;
-  }
-  if (state.status === "failed") {
-    return <FindingsLoadError title={layerHumanLabel(layer)} error={state.error} retry={retry} />;
+  const { state, retry, refresh, invalidate } = useResource(load, update);
+  const [revision, bump] = React.useReducer((n: number) => n + 1, 0);
+  // Keep the editor mounted across invalidation, including a failed readback.
+  const panels = extraSlot === undefined ? null : (
+    <ManifestUpdates.Provider key="panels" value={{ revision, saved: () => { bump(); invalidate(); } }}>
+      {extraSlot}
+    </ManifestUpdates.Provider>
+  );
+  if (state.status === "loading" || state.status === "failed") {
+    const status = state.status === "loading"
+      ? <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>
+      : <FindingsLoadError title={layerHumanLabel(layer)} error={state.error} retry={retry} />;
+    return revision === 0 ? status : <div className="space-y-4 p-4">{status}{panels}</div>;
   }
   const payload = state.data;
   const refreshing = state.status === "refreshing";
@@ -108,7 +117,7 @@ function PillarContent({ layer, extraSlot }: PillarProps): React.JSX.Element {
         </div>
       )}
 
-      {extraSlot}
+      {panels}
 
       <MemoSitewideFindings view="pillar" findings={sitewide} />
 
