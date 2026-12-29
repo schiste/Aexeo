@@ -1,3 +1,4 @@
+import { hostLog } from "./host-log.js";
 // Configured (in-process) plugin entry. This is the recommended
 // path for first-party emdash deploys: the plugin runs in the host
 // Worker, owns no separate sidecar, and reads no runtime config.
@@ -374,7 +375,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
           const startedAt = Date.now();
           const { field, ...target } = input;
           const result = await auditRevision(ctx, field === undefined ? target : { ...target, field }, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, revisionExternalGates: runtime.revisionExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, revisionLinkObservations: runtime.revisionLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
-          try { ctx.log?.info("aexeo.revision_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : { revision_status: result.revision_status }), scope: input.field === undefined ? "content" : "fragment", duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.revision_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : { revision_status: result.revision_status }), scope: input.field === undefined ? "content" : "fragment", duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 });
           return result;
         }),
       },
@@ -384,7 +385,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         ...validatedRoute(candidateSchema, async (ctx, input) => {
           const startedAt = Date.now();
           const result = await auditCandidate(ctx, input, { preset: options.contentPreset, blockMappings: options.blockMappings, contentFieldsByCollection: options.contentFieldsByCollection, descriptionFieldsByCollection: options.descriptionFieldsByCollection, titleFieldsByCollection: options.titleFieldsByCollection, metadataFieldsByCollection: options.metadataFieldsByCollection, evidenceProviderConfigured: runtime.evidenceSources !== undefined, evaluate: evaluateContent, projectLinks: projectLinkDestinations, projectContent: projectContentInput, candidateExternalGates: runtime.candidateExternalGates, onExternalGateTelemetry: runtime.onExternalGateTelemetry, candidateLinkObservations: runtime.candidateLinkObservations, revisionLocale: runtime.revisionLocale, onRevisionLocaleTelemetry: runtime.onRevisionLocaleTelemetry, onLinkProviderTelemetry: runtime.onLinkProviderTelemetry, onContentEvaluationTelemetry: runtime.onContentEvaluationTelemetry });
-          try { ctx.log?.info("aexeo.candidate_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : {}), duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.candidate_audit", { status: result.status, ...(result.status === "not_checked" ? { reason: result.reason } : {}), duration_ms: Date.now() - startedAt, gates: result.status === "evaluated" ? result.report.gates.length : 0 });
           return result;
         }),
       },
@@ -394,7 +395,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         ...validatedRoute(getAuditSchema, async (ctx, input) => {
           const startedAt = Date.now();
           const result = await getRevisionAudit(ctx, input.audit_id);
-          try { ctx.log?.info("aexeo.revision_audit_read", { status: "revision_status" in result ? "retrieved" : "not_checked", duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.revision_audit_read", { status: "revision_status" in result ? "retrieved" : "not_checked", duration_ms: Date.now() - startedAt });
           return result;
         }),
       },
@@ -403,7 +404,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         request: { body: "json" },
         ...validatedRoute(reviewSchema, async (ctx, input) => {
           const result = await setReviewDisposition(ctx.kv, input, ctx.user);
-          try { ctx.log?.info("aexeo.review_disposition", { status: result.status }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.review_disposition", { status: result.status });
           return result;
         }),
       },
@@ -413,7 +414,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         ...validatedRoute(reviewKeySchema, async (ctx, input) => {
           const startedAt = Date.now();
           const result = await getReviewDisposition(ctx.kv, input);
-          try { ctx.log?.info("aexeo.review_read", { status: result.status, duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.review_read", { status: result.status, duration_ms: Date.now() - startedAt });
           return result;
         }),
       },
@@ -423,7 +424,7 @@ export function createPlugin(options: ConfiguredPluginOptions = {}, runtime: Con
         ...validatedRoute(reviewKeySchema, async (ctx, input) => {
           const startedAt = Date.now();
           const result = await getReviewHistory(ctx.kv, input);
-          try { ctx.log?.info("aexeo.review_history_read", { status: result.status, duration_ms: Date.now() - startedAt }); } catch { /* telemetry is advisory */ }
+          hostLog(ctx.log, "info", "aexeo.review_history_read", { status: result.status, duration_ms: Date.now() - startedAt });
           return result;
         }),
       },

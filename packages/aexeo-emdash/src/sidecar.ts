@@ -1,3 +1,4 @@
+import { hostLog } from "./host-log.js";
 import { isObject, parseJson } from "./json.js";
 import { isFinding } from "./finding-schema.js";
 import { isDocumentAssessment } from "./content-schema.js";
@@ -105,7 +106,7 @@ export async function evaluateViaSidecar(
   const header = response.headers?.get("x-aexeo-version");
   const workerVersion = header && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(header) ? header : "unknown";
   if (workerVersion !== PACKAGE_VERSION) {
-    config.log?.warn(
+    hostLog(config.log, "warn",
       `Aexeo sidecar is version ${workerVersion} but the plugin is ${PACKAGE_VERSION}; redeploy the Worker so both run the same rules`,
     );
   }

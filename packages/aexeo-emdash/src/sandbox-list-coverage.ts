@@ -23,7 +23,7 @@ export async function sandboxListCoverage(
       }
     } catch {
       status = "unavailable";
-      try { hostLog(ctx.log, "warn", "Aexeo list structure settings unavailable; list-dependent gates remain unverified"); } catch { /* advisory */ }
+      hostLog(ctx.log, "warn", "Aexeo list structure settings unavailable; list-dependent gates remain unverified");
     }
   }
   const attestedCollections = new Set(attested);
@@ -34,6 +34,6 @@ export async function sandboxListCoverage(
     count++;
     return { ...document, list_structure_complete: true };
   });
-  try { hostLog(ctx.log, "info", "aexeo.sandbox_list_coverage", { status, documents: documents.length, attested_documents: count }); } catch { /* advisory */ }
+  hostLog(ctx.log, "info", "aexeo.sandbox_list_coverage", { status, documents: documents.length, attested_documents: count });
   return projected;
 }
