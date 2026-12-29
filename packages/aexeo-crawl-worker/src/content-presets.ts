@@ -1,7 +1,10 @@
-import { isObject, parseJson } from "../../aexeo-emdash/src/json.js";
-import { isCount, isSourceLocation } from "../../aexeo-emdash/src/finding-schema.js";
-import { addProseRhythmMeasurements, addProseVarianceMeasurements } from "../../aexeo-emdash/src/telemetry.js";
-import { emptyPresetSelectionCounts, selectContentPreset } from "../../aexeo-emdash/src/preset-selection.js";
+import {
+  isObject, parseJson, isCount, isSourceLocation,
+  addProseRhythmMeasurements, addProseVarianceMeasurements,
+  emptyPresetSelectionCounts, selectContentPreset,
+} from "../../aexeo-emdash/src/worker-contract.js";
+import { providerResults, type ContentGateProvider } from "./content-gate-provider.js";
+
 /** Optional content evaluation for the sandbox sidecar. */
 export interface ContentPresetEnv {
   CONTENT_PRESET?: string;
@@ -11,44 +14,10 @@ export interface ContentPresetEnv {
   CONTENT_PRESET_SOURCES_JSON?: string;
   CONTENT_EVIDENCE_SOURCES_JSON?: string;
   /** Optional Cloudflare service binding, configured by the operator. */
-  CONTENT_GATE_PROVIDER?: { fetch(input: string, init: RequestInit): Promise<Response> };
+  CONTENT_GATE_PROVIDER?: ContentGateProvider;
   CONTENT_GATE_TELEMETRY?: string;
   CONTENT_PRESET_SELECTION_TELEMETRY?: string;
   CONTENT_PROSE_VARIANCE_TELEMETRY?: string;
-}
-
-const MAX_PROVIDER_BYTES = 2 * 1024 * 1024;
-const PROVIDER_TIMEOUT_MS = 5000;
-
-async function providerResults(provider: NonNullable<ContentPresetEnv["CONTENT_GATE_PROVIDER"]>, input: unknown, preset: string, collection: string | undefined): Promise<string> {
-  if (!isObject(input)) throw new Error("invalid content projection");
-  const response = await provider.fetch("https://content-gate.internal/evaluate", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ input, preset, collection: collection ?? null }),
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`content gate provider returned HTTP ${response.status}`);
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_PROVIDER_BYTES) throw new Error("content gate provider response too large");
-  if (!response.body) throw new Error("content gate provider returned an empty response");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_PROVIDER_BYTES) {
-      await reader.cancel();
-      throw new Error("content gate provider response too large");
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  text += decoder.decode();
-  let parsed: unknown;
-  try { parsed = parseJson(text); } catch (cause) { throw new Error("content gate provider returned invalid JSON", { cause }); }
-  if (!Array.isArray(parsed)) throw new Error("content gate provider must return an array");
-  return text;
 }
 
 // Only operator-facing messages built from known binding names and fixed text

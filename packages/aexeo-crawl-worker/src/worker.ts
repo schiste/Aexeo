@@ -24,8 +24,7 @@
 // different one. Every response carries Access-Control-Allow-Origin
 // matching the SITE_URL var so the browser admits the response.
 
-import { isObject, parseJson } from "../../aexeo-emdash/src/json.js";
-import { isFinding } from "../../aexeo-emdash/src/finding-schema.js";
+import { isFinding, isObject, parseJson } from "../../aexeo-emdash/src/worker-contract.js";
 import { ensureInitialized, evaluateContent, evaluateDocuments, projectContentInput } from "./wasm/init.js";
 import { contentPresetFindings, PresetConfigurationError, type ContentPresetEnv } from "./content-presets.js";
 import { WORKER_VERSION } from "./version.js";

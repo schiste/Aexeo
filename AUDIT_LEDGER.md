@@ -453,3 +453,8 @@ Additional Phase A trace at runtime/http.rs:16–17, runtime/egress.rs:24, runti
 ### Phase B · TypeScript import and transport gate
 
 Oxlint found 18 violations in 0.26 s. A synthetic pair of TypeScript modules referencing each other with .js specifiers triggered two import/no-cycle diagnostics. Verified erased type dependencies do not trigger the rule. Reviewed the exact worker contract exception, separate guard imports and JSX transport rules. Existing lint and Knip passed. Enable CI once clean.
+Additional Rust paths for the source dependency gate include link_rules.rs:7 → link_report.rs:1052 for redirect consistency and link_evidence.rs:211–221 → html_content_adapter.rs for mapped extraction. Move the redirect predicate to a graph helper and optional location enrichment above the core evidence extractor. Preserve public names.
+
+### Phase C · Worker provider adapter
+
+Replaced six deep imports with a single private workspace contract and isolated the provider transport. Seven gate findings cleared. Verified the same provider URL, 5 s timeout, 2 MiB limit, JSON body, error and cancellation paths. Knip, package typechecks, 37 worker tests and 15 sidecar tests passed. No published export changed.
