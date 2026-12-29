@@ -216,40 +216,9 @@ fn collect_schema_types(page: &Page) -> Vec<String> {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&block.raw) else {
             continue;
         };
-        collect_schema_types_from_value(&value, &mut types);
+        types.extend(crate::schema_rules::iter_schema_types(&value));
     }
     types.into_iter().collect()
-}
-
-fn collect_schema_types_from_value(value: &serde_json::Value, types: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::Object(map) => {
-            if let Some(value) = map.get("@type") {
-                match value {
-                    serde_json::Value::String(item) => {
-                        types.insert(item.clone());
-                    }
-                    serde_json::Value::Array(items) => {
-                        for item in items {
-                            if let serde_json::Value::String(text) = item {
-                                types.insert(text.clone());
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for nested in map.values() {
-                collect_schema_types_from_value(nested, types);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for nested in items {
-                collect_schema_types_from_value(nested, types);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn markdown_mirror_candidates(route: &str) -> Vec<String> {

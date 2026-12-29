@@ -791,3 +791,7 @@ Shared exact-match argument groups across crawl, verify, profile, perf and Index
 ### Phase C · Layer counts
 
 Rendered the incorrect empty state for populated accessibility findings before remediation. The UI now counts missing buckets through the same primary-layer policy as the server. Legacy rows still use citability. Reviewed local and sitewide rows, display conditions and the unchanged four-entry payload. All 35 targeted tests, both typechecks and lint passed.
+
+### Phase C · JSON-LD traversal
+
+Generation, discovery and the facts prompt use the existing recursive schema type walker. Consolidated traversal with field extraction. Reviewed encounter order, repeated values, malformed blocks and sorted inventories. 47 focused tests passed.
