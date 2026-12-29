@@ -1,3 +1,5 @@
+import { isObject, parseJson } from "../../aexeo-emdash/src/json.js";
+import { isCount, isSourceLocation } from "../../aexeo-emdash/src/finding-schema.js";
 import { addProseRhythmMeasurements, addProseVarianceMeasurements } from "../../aexeo-emdash/src/telemetry.js";
 import { emptyPresetSelectionCounts, selectContentPreset } from "../../aexeo-emdash/src/preset-selection.js";
 /** Optional content evaluation for the sandbox sidecar. */
@@ -19,6 +21,7 @@ const MAX_PROVIDER_BYTES = 2 * 1024 * 1024;
 const PROVIDER_TIMEOUT_MS = 5000;
 
 async function providerResults(provider: NonNullable<ContentPresetEnv["CONTENT_GATE_PROVIDER"]>, input: unknown, preset: string, collection: string | undefined): Promise<string> {
+  if (!isObject(input)) throw new Error("invalid content projection");
   const response = await provider.fetch("https://content-gate.internal/evaluate", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ input, preset, collection: collection ?? null }),
@@ -43,7 +46,7 @@ async function providerResults(provider: NonNullable<ContentPresetEnv["CONTENT_G
   }
   text += decoder.decode();
   let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { throw new Error("content gate provider returned invalid JSON"); }
+  try { parsed = parseJson(text); } catch (cause) { throw new Error("content gate provider returned invalid JSON", { cause }); }
   if (!Array.isArray(parsed)) throw new Error("content gate provider must return an array");
   return text;
 }
@@ -54,19 +57,72 @@ export class PresetConfigurationError extends Error {}
 
 function bindingJson(raw: string, name: string): unknown {
   try {
-    return JSON.parse(raw);
+    return parseJson(raw);
   } catch (cause) {
     throw new PresetConfigurationError(`${name} must be valid JSON`, { cause });
   }
 }
 
+function isMapOf<T>(value: unknown, check: (item: unknown) => item is T): value is Record<string, T> {
+  return isObject(value) && Object.values(value).every(check);
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return isMapOf(value, item => typeof item === "string");
+}
+
 function stringMap(raw: string | undefined, name: string): Record<string, string> {
   if (!raw) return {};
   const value = bindingJson(raw, name);
-  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.values(value).some((item) => typeof item !== "string")) {
+  if (!isStringMap(value)) {
     throw new PresetConfigurationError(`${name} must be a JSON object with string values`);
   }
-  return value as Record<string, string>;
+  return value;
+}
+
+// The local evaluator can return partial gate metadata. Validate the fields
+// consumed here, including coordinates, before publishing any assessment.
+interface Gate {
+  gate_id?: string;
+  status: "passed" | "failed" | "not_checked";
+  blocking?: boolean;
+  scope?: string;
+  required_capability?: string;
+  reason?: string | null;
+  measurements?: Record<string, number>;
+  findings: Record<string, unknown>[];
+}
+
+interface Report {
+  gates: Gate[];
+  source_mapping?: { eligible: number; mapped: number; unmapped: number };
+  source_locations?: Array<{ gate_id: string; finding_index: number; block_index: number; span_index: number; utf16_offset: number }>;
+}
+
+function isGate(value: unknown): value is Gate {
+  return isObject(value)
+    && (value.gate_id === undefined || typeof value.gate_id === "string")
+    && (value.status === "passed" || value.status === "failed" || value.status === "not_checked")
+    && (value.blocking === undefined || typeof value.blocking === "boolean")
+    && (value.scope === undefined || value.scope === "document" || value.scope === "collection" || value.scope === "site")
+    && (value.required_capability === undefined || typeof value.required_capability === "string")
+    && (value.reason == null || typeof value.reason === "string")
+    && (value.measurements === undefined || isMapOf(value.measurements, isCount))
+    && Array.isArray(value.findings) && value.findings.every(isObject);
+}
+
+function isReport(value: unknown): value is Report {
+  if (!isObject(value) || !Array.isArray(value.gates) || !value.gates.every(isGate)) return false;
+  const { source_mapping: mapping, source_locations: locations } = value;
+  return (mapping === undefined || (isObject(mapping) && isCount(mapping.eligible)
+      && isCount(mapping.mapped) && isCount(mapping.unmapped) && mapping.mapped + mapping.unmapped === mapping.eligible))
+    && (locations === undefined || (Array.isArray(locations) && locations.every(item =>
+      isObject(item) && typeof item.gate_id === "string" && isCount(item.finding_index) && isSourceLocation(item))));
+}
+
+function checkedReport(value: unknown): Report {
+  if (!isReport(value)) throw new Error("invalid content report");
+  return value;
 }
 
 export async function contentPresetFindings(
@@ -82,11 +138,10 @@ export async function contentPresetFindings(
   const nestedRaw = env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON
     ? bindingJson(env.CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON, "CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON")
     : {};
-  if (typeof nestedRaw !== "object" || nestedRaw === null || Array.isArray(nestedRaw) ||
-      Object.values(nestedRaw).some((locales) => typeof locales !== "object" || locales === null || Array.isArray(locales) || Object.values(locales).some((value) => typeof value !== "string"))) {
+  if (!isMapOf(nestedRaw, isStringMap)) {
     throw new PresetConfigurationError("CONTENT_PRESET_BY_COLLECTION_LOCALE_JSON must be an object of locale maps with string values");
   }
-  const byCollectionLocale = nestedRaw as Record<string, Record<string, string>>;
+  const byCollectionLocale = nestedRaw;
   const sources = stringMap(env.CONTENT_PRESET_SOURCES_JSON, "CONTENT_PRESET_SOURCES_JSON");
   const evidence = env.CONTENT_EVIDENCE_SOURCES_JSON === undefined ? undefined : stringMap(env.CONTENT_EVIDENCE_SOURCES_JSON, "CONTENT_EVIDENCE_SOURCES_JSON");
   const needsCollections = Object.keys(byCollection).length > 0 || Object.keys(byCollectionLocale).length > 0;
@@ -103,7 +158,8 @@ export async function contentPresetFindings(
   let proseRhythm: ReturnType<typeof addProseRhythmMeasurements>;
   try {
     for (const [index, document] of documents.entries()) {
-      const collection = Array.isArray(collections) ? collections[index] as string | undefined : undefined;
+      const item: unknown = Array.isArray(collections) ? collections[index] : undefined;
+      const collection = typeof item === "string" ? item : undefined;
       const locale = typeof document === "object" && document !== null && "lang" in document && typeof document.lang === "string" ? document.lang : undefined;
       const selected = selectContentPreset(selection, collection, locale);
       if (counts) counts[selected.source]++;
@@ -111,34 +167,35 @@ export async function contentPresetFindings(
       if (name === "" && selected.source !== "fallback") throw new PresetConfigurationError("empty selected preset name");
       if (!name) continue;
       const documentJson = JSON.stringify(document);
-      type Report = {
-        gates: Array<{ gate_id: string; status: string; blocking: boolean; scope: string; required_capability: string; reason: string | null; measurements?: Record<string, number>; findings: unknown[] }>;
-        source_mapping?: { eligible: number; mapped: number; unmapped: number };
-        source_locations?: Array<{ gate_id: string; finding_index: number; block_index: number; span_index: number; utf16_offset: number }>;
-      };
-      let report = JSON.parse(evaluate(documentJson, name, sourcesJson, evidenceJson)) as Report;
-      if (env.CONTENT_GATE_PROVIDER !== undefined && report.gates.some((gate) => gate.required_capability === "extension")) {
+      const local = parseJson(evaluate(documentJson, name, sourcesJson, evidenceJson));
+      let report: Report;
+      if (env.CONTENT_GATE_PROVIDER !== undefined && isObject(local) && Array.isArray(local.gates)
+          && local.gates.some(gate => isObject(gate) && gate.required_capability === "extension")) {
         const started = env.CONTENT_GATE_TELEMETRY === "true" ? performance.now() : 0;
         let status = "error";
         try {
           if (!project) throw new Error("content gate projection is unavailable");
-          const extensionsJson = await providerResults(env.CONTENT_GATE_PROVIDER, JSON.parse(project(documentJson, evidenceJson)), name, collection);
-          report = JSON.parse(evaluate(documentJson, name, sourcesJson, evidenceJson, extensionsJson)) as Report;
+          const extensionsJson = await providerResults(env.CONTENT_GATE_PROVIDER, parseJson(project(documentJson, evidenceJson)), name, collection);
+          report = checkedReport(parseJson(evaluate(documentJson, name, sourcesJson, evidenceJson, extensionsJson)));
           status = "success";
         } catch (error) {
           // Legacy clients cannot represent unchecked gates, so retain their failure.
           if (assessments === undefined) throw error;
-          report = { ...report, gates: report.gates.map((gate) => gate.required_capability === "extension" && gate.status === "not_checked"
+          const fallback = checkedReport(local);
+          report = { ...fallback, gates: fallback.gates.map((gate) => gate.required_capability === "extension" && gate.status === "not_checked"
             ? { ...gate, reason: "external gate provider failed" } : gate) };
         } finally {
           if (env.CONTENT_GATE_TELEMETRY === "true") {
             console.info(JSON.stringify({ event: "external_gate_provider", duration_ms: performance.now() - started, status }));
           }
         }
+      } else {
+        report = checkedReport(local);
       }
       if (env.CONTENT_PROSE_VARIANCE_TELEMETRY === "true") {
-        proseVariance = addProseVarianceMeasurements(report.gates, proseVariance);
-        proseRhythm = addProseRhythmMeasurements(report.gates, proseRhythm);
+        const measured = report.gates.filter((gate): gate is Gate & { required_capability: string } => gate.required_capability !== undefined);
+        proseVariance = addProseVarianceMeasurements(measured, proseVariance);
+        proseRhythm = addProseRhythmMeasurements(measured, proseRhythm);
       }
       if (assessments !== undefined) {
         if (typeof document !== "object" || document === null || !("route" in document) || typeof document.route !== "string") throw new Error("document route is required for assessments");
@@ -154,7 +211,6 @@ export async function contentPresetFindings(
         if (gate.status === "not_checked" && assessments === undefined) throw new PresetConfigurationError("content preset incomplete");
         findings.push(...gate.findings.map((finding, index) => {
           if (assessments === undefined) return finding; // Keep the legacy response shape.
-          if (typeof finding !== "object" || finding === null || Array.isArray(finding)) throw new Error("invalid content finding");
           const location = locations.get(`${gate.gate_id}:${index}`);
           return { ...finding, aexeo_origin: "content_preset",
             ...(location === undefined ? {} : { aexeo_source_location: { block_index: location.block_index, span_index: location.span_index, utf16_offset: location.utf16_offset } }) };
