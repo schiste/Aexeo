@@ -30,9 +30,13 @@ import {
   type Layer,
 } from "../types.js";
 
-async function refreshPage(signal: AbortSignal) {
-  const { payload } = await refreshFindings(signal);
-  return { data: payload, notice: `Refreshed ${payload.totals.routes} routes` };
+export async function refreshPillar(signal: AbortSignal) {
+  const { payload, summary } = await refreshFindings(signal);
+  const errors = summary?.errors.length ?? 0;
+  const notice = errors > 0
+    ? `Refresh completed with ${errors} error${errors === 1 ? "" : "s"}. Some findings may be outdated. Try refreshing again.`
+    : `Refreshed ${payload.totals.routes} routes`;
+  return { data: payload, notice };
 }
 
 export function PillarView({
@@ -44,7 +48,7 @@ export function PillarView({
   // EntityLegitimacy pillar to surface the truth-manifest authoring UI.
   extraSlot?: React.ReactNode;
 }): React.JSX.Element {
-  const { state, retry, refresh } = useResource(loadFindings, refreshPage);
+  const { state, retry, refresh } = useResource(loadFindings, refreshPillar);
   if (state.status === "loading") {
     return <div className="p-4 text-sm text-kumo-subtle">Loading {layerHumanLabel(layer)} findings…</div>;
   }
@@ -116,7 +120,7 @@ export function PillarView({
       </header>
 
       {toast !== null && (
-        <div className="rounded border border-kumo-line bg-kumo-tint p-3 text-sm">
+        <div role="status" className="rounded border border-kumo-line bg-kumo-tint p-3 text-sm">
           {toast}
         </div>
       )}

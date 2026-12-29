@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadFindings, post, readData, refreshFindings } from "../src/admin/api.js";
 import { isFindingsData, isRefreshData } from "../src/admin/findings-data.js";
+import { ManifestStatus } from "../src/admin/Facts.js";
+import { refreshPillar } from "../src/admin/PillarView.js";
 
 const payload = {
   routes: [], findings: [], layerBreakdown: [], sitewideFindings: [],
@@ -37,6 +39,27 @@ describe("admin client", () => {
     await expect(post("data", {}, isFindingsData)).rejects.toBe(aborted);
     await expect(refreshFindings()).rejects.toThrow("busy: Retry");
   });
+
+  it("keeps the refreshed payload and reports partial failures without echoing details", async () => {
+    const summary = { documentsScanned: 0, routesUpdated: 0, totalFindings: 0, errors: ["private detail"] };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: { payload, summary } }))
+      .mockResolvedValueOnce(Response.json({ data: { payload, summary: { ...summary, errors: [] } } })));
+    const { signal } = new AbortController();
+    const partial = await refreshPillar(signal);
+    expect(partial.data).toEqual(payload);
+    expect(partial.notice).toContain("1 error");
+    expect(partial.notice).not.toContain("private detail");
+    await expect(refreshPillar(signal)).resolves.toEqual({ data: payload, notice: "Refreshed 0 routes" });
+  });
+
+  it("offers a retry instead of a loading message after a manifest read failure", () => {
+    const view = ManifestStatus({ data: null, error: "Unavailable", retry: vi.fn() });
+    const rendered = JSON.stringify(view);
+    expect(rendered).toContain("Unavailable");
+    expect(rendered).toContain("Retry");
+    expect(rendered).not.toContain("Loading");
+  });
 });
 
 describe("findings responses", () => {
@@ -49,6 +72,17 @@ describe("findings responses", () => {
   it("rejects unsuccessful responses even with well-formed data", async () => {
     await expect(readData(Response.json({ data: payload }, { status: 500 }), isFindingsData)).rejects.toThrow("HTTP 500");
     await expect(readData(Response.json({ error: { code: "busy", message: "Retry" } }), isFindingsData)).rejects.toThrow("busy: Retry");
+  });
+
+  it("never surfaces server error envelopes or proxy pages for a 5xx response", async () => {
+    for (const response of [
+      Response.json({ error: { code: "private_code", message: "private detail" } }, { status: 500 }),
+      new Response("<html>private detail</html>", { status: 502 }),
+    ]) {
+      await expect(readData(response, isFindingsData)).rejects.toThrow(
+        new Error(`Invalid response (HTTP ${response.status})`),
+      );
+    }
   });
 
   it("does not render malformed findings, counts or coverage", async () => {

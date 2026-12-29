@@ -36,6 +36,8 @@ export async function readData<T>(
   response: Response,
   guard: (value: unknown) => value is T,
 ): Promise<T> {
+  // Server exceptions and proxy HTML can contain infrastructure details.
+  if (response.status >= 500) throw new Error(`Invalid response (HTTP ${response.status})`);
   const body = await readJson(response);
   if (isObject(body) && isObject(body.error) && typeof body.error.message === "string") {
     const prefix = typeof body.error.code === "string" ? `${body.error.code}: ` : "";
